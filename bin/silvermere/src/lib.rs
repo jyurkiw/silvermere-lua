@@ -15,6 +15,7 @@ pub mod gate;
 pub mod moderation;
 pub mod planned;
 pub mod restart;
+pub mod script_world;
 pub mod spectate;
 pub mod stock;
 pub mod store;
@@ -306,12 +307,21 @@ pub async fn serve_snapshot_in_process(
     let db = Db::connect_and_migrate(&cfg.database.url)
         .await
         .with_context(|| format!("opening {}", cfg.database_shown()))?;
-    let snapshot = match snapshot {
+    let mut snapshot = match snapshot {
         Some(s) => s,
         None => bridge::load_snapshot(&db).await?,
     };
+    // the scripts' records go in before the world loads, and again on a world reload
+    let scripted = script_world::prepare(&cfg.scripts, &snapshot)?;
+    if let Some(sw) = &scripted {
+        script_world::apply(sw, &mut snapshot)?;
+    }
+    script_world::set_active(scripted.clone());
     let max_sessions = u16::try_from(cfg.server.max_sessions).unwrap_or(u16::MAX);
     let mut world = World::load(cfg.game.clone(), max_sessions, snapshot)?;
+    if let Some(sw) = &scripted {
+        world.script_help = script_world::help(sw);
+    }
     // The `FILE DESCRIPTION` room files (T-025); without them those rooms show no title.
     let assets = cfg.data_dir.join("assets");
     match silvermere_engine::display::Assets::load_dir(&assets) {

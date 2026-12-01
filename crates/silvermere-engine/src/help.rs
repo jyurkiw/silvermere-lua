@@ -115,9 +115,23 @@ pub fn help_text(
         }
         (Some(t), None) if matches_any_word(t, "Topics") => msgs.push(not_installed()),
         (Some(t), _) => {
-            // The first topic whose words match
+            // The first topic whose words match: a script's, then the installed text's
             let mut shown = false;
-            for h in installed.iter().flat_map(|help| &help.topics) {
+            if let Some((_, text)) = world
+                .script_help
+                .iter()
+                .find(|(words, _)| matches_any_word(t, words))
+            {
+                msgs.push(Msg::HelpBody {
+                    text: fill(world, text),
+                });
+                shown = true;
+            }
+            for h in installed
+                .iter()
+                .flat_map(|help| &help.topics)
+                .filter(|_| !shown)
+            {
                 if matches_any_word(t, &h.words) {
                     msgs.push(Msg::HelpBody {
                         text: fill(world, &h.text),

@@ -1,0 +1,154 @@
+//! The scripts' definitions over the world read from the database.
+//!
+//! At start, after the world is read and before it loads, [`prepare`] runs every script with
+//! `sm.define`, `sm.id` and `sm.stock` over that world's stock names and `ids.lock`, and
+//! [`apply`] puts the defined records into the snapshot. The definitions are kept
+//! ([`set_active`]) so the admin API's world reload applies them again to the world it reads.
+
+use std::path::Path;
+use std::sync::{Arc, RwLock};
+
+use anyhow::Context as _;
+use silvermere_engine::WorldSnapshot;
+use silvermere_rules::rng::SeededRng;
+use silvermere_script::define::install;
+use silvermere_script::{
+    Definitions, IdLock, Kind, Limits, StockNames, Vm, WorldRecords, load_dir,
+};
+
+use crate::config::ScriptsCfg;
+
+/// The definitions scripts made, ready to apply to a snapshot.
+#[derive(Debug, Clone)]
+pub struct ScriptWorld {
+    pub defs: Definitions,
+}
+
+static ACTIVE: RwLock<Option<Arc<ScriptWorld>>> = RwLock::new(None);
+
+/// Keeps `sw` for later world reloads (`None` when scripts are off).
+pub fn set_active(sw: Option<Arc<ScriptWorld>>) {
+    if let Ok(mut a) = ACTIVE.write() {
+        *a = sw;
+    }
+}
+
+/// The definitions kept by [`set_active`].
+pub fn active() -> Option<Arc<ScriptWorld>> {
+    ACTIVE.read().ok().and_then(|a| a.clone())
+}
+
+/// Every stock record's number and name, for `sm.stock` and for keeping new numbers clear.
+pub fn stock_names(s: &WorldSnapshot) -> StockNames {
+    let mut names = StockNames::default();
+    for c in &s.classes {
+        names.add(Kind::Class, i64::from(c.number.0), &c.name);
+    }
+    for i in &s.items {
+        names.add(Kind::Item, i64::from(i.number.0), &i.name);
+    }
+    for sh in &s.shops {
+        names.add(Kind::Shop, i64::from(sh.number.0), &sh.name);
+    }
+    for t in &s.text_blocks {
+        names.add(Kind::Text, i64::from(t.number.0), "");
+    }
+    for m in &s.messages {
+        names.add(Kind::Message, i64::from(m.number.0), "");
+    }
+    names
+}
+
+/// The lock file in the scripts folder.
+pub fn lock_path(dir: &Path) -> std::path::PathBuf {
+    dir.join("ids.lock")
+}
+
+fn read_lock(dir: &Path) -> anyhow::Result<IdLock> {
+    let path = lock_path(dir);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => IdLock::parse(&text).with_context(|| path.display().to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(IdLock::default()),
+        Err(e) => Err(e).with_context(|| path.display().to_string()),
+    }
+}
+
+/// Runs the scripts in `dir` over `stock`: the definitions and the lock after them.
+pub fn define(
+    scripts: &ScriptsCfg,
+    dir: &Path,
+    stock: StockNames,
+) -> anyhow::Result<(Definitions, IdLock)> {
+    let lock = read_lock(dir)?;
+    let vm = Vm::new(Limits {
+        memory: scripts.memory_mb as usize * 1024 * 1024,
+    })?;
+    let collector = install(vm.lua(), lock, stock).map_err(|e| anyhow::anyhow!("{e}"))?;
+    // loading draws from a fixed seed so a script's top level runs the same every start
+    let mut rng = SeededRng::new(0);
+    if let Err(errors) = load_dir(&vm, dir, &mut rng)? {
+        anyhow::bail!("scripts failed to load:\n{errors}");
+    }
+    collector
+        .finish()
+        .map_err(|e| anyhow::anyhow!("scripts failed to load:\n{}", e.join("\n")))
+}
+
+/// Writes the lock when it gained names; a folder that can't be written is only warned
+/// about, since the numbers stay right for this run.
+pub fn save_lock(dir: &Path, lock: &IdLock) {
+    if !lock.changed() {
+        return;
+    }
+    let path = lock_path(dir);
+    match std::fs::write(&path, lock.to_text()) {
+        Ok(()) => tracing::info!(file = %path.display(), "new script record names written"),
+        Err(e) => tracing::warn!(
+            file = %path.display(),
+            "new script record names could not be written ({e}); copy them in by hand or they may change"
+        ),
+    }
+}
+
+/// The start's definitions: nothing when scripts are off.
+pub fn prepare(
+    scripts: &ScriptsCfg,
+    snapshot: &WorldSnapshot,
+) -> anyhow::Result<Option<Arc<ScriptWorld>>> {
+    if !scripts.enabled {
+        return Ok(None);
+    }
+    let (defs, lock) = define(scripts, &scripts.dir, stock_names(snapshot))?;
+    save_lock(&scripts.dir, &lock);
+    tracing::info!(
+        classes = defs.classes.len(),
+        items = defs.items.len(),
+        shops = defs.shops.len(),
+        texts = defs.texts.len(),
+        help = defs.help.len(),
+        "script definitions ready"
+    );
+    Ok(Some(Arc::new(ScriptWorld { defs })))
+}
+
+/// Puts the defined records into `snapshot`.
+pub fn apply(sw: &ScriptWorld, snapshot: &mut WorldSnapshot) -> anyhow::Result<()> {
+    sw.defs
+        .apply(WorldRecords {
+            classes: &mut snapshot.classes,
+            items: &mut snapshot.items,
+            shops: &mut snapshot.shops,
+            text_blocks: &mut snapshot.text_blocks,
+            messages: &mut snapshot.messages,
+        })
+        .map_err(|e| anyhow::anyhow!("script definitions don't fit the world:\n{}", e.join("\n")))
+}
+
+/// The HELP topics the scripts defined, for `World::script_help`.
+pub fn help(sw: &ScriptWorld) -> Vec<(String, String)> {
+    sw.defs
+        .help
+        .iter()
+        .map(|h| (h.words.clone(), h.text.clone()))
+        .collect()
+}

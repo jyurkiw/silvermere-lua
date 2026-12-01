@@ -52,8 +52,6 @@ fn serve_once(cfg: &Config, first_start: bool) -> anyhow::Result<(ExitCode, bool
         cfg.admin.tokens.len(),
         cfg.admin.allow_remote,
     )?;
-    // a script that fails to load stops the start before anything listens
-    let _scripts = super::scripts::load_for_serve(&cfg.scripts)?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;

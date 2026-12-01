@@ -1172,6 +1172,38 @@ fn spells_and_powers_refused() {
 // HELP.
 
 #[test]
+fn script_help_topics_come_first_and_replace_stock_ones() {
+    let mut w = world();
+    let id = aldric(&mut w);
+    w.script_help = vec![
+        (
+            "War Mages".into(),
+            "War Mages fight with steel and spell.".into(),
+        ),
+        ("Bash".into(), "A script's own bash topic.".into()),
+    ];
+    // a new topic
+    silvermere_engine::commands::dispatch(&mut w, id, Cmd::Help, &line("help war mages"));
+    let got = take(&mut w, id);
+    assert!(
+        lines(&got)
+            .iter()
+            .any(|l| l.contains("War Mages fight with steel")),
+        "{:?}",
+        lines(&got)
+    );
+    // a script topic with a stock topic's words replaces it
+    silvermere_engine::commands::dispatch(&mut w, id, Cmd::Help, &line("help bash"));
+    let got = take(&mut w, id);
+    assert!(
+        lines(&got)
+            .iter()
+            .any(|l| l.contains("A script's own bash topic."))
+    );
+    assert!(!lines(&got).iter().any(|l| l.starts_with("Bash <OPPONENT>")));
+}
+
+#[test]
 fn help_overview_topic_unknown_and_topics() {
     let mut w = world();
     let id = aldric(&mut w);
