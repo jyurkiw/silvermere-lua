@@ -115,7 +115,37 @@ that switches a script off after repeated budget hits, and a sysop command
 | Throw and Sweep | `player:extra_blow{target, weapon, mods}`, `room:hostiles()` |
 | Throwing weapons, stock items marked thrown, the Black Steel Chakram | `sm.define.item` |
 | Mjolnir (area lightning, stun), the Gavel (fire, burn) | `extra_blow` with element, `knock_down`, `monster:damage{amount, element}` from a `round_tick` burn |
-| The Gavel in chest tables 9467/9468 | `sm.define.text` replacing the stock blocks |
+| The Gavel in chest tables 9467/9468 | the two stock blocks replaced (`sm.define.text`) by `lua loot.high_weapons` / `lua loot.mid_weapons`, Lua tables that keep the stock odds and add the Gavel with its limit |
+
+### Loot in Lua
+
+Stock loot runs through three things: a monster's carried items (rolled when it's
+generated, left in the room when it dies), chests (an item's spell runs a text block
+whose `random` lines roll percentage tables), and room and talk scripts. PR 11 gives
+Lua a way into each:
+
+| Stock path | Lua way in |
+|---|---|
+| a monster's drops | `monster_loot` hook: at generation and at death, add to, change or replace what it carries |
+| chests and other scripted loot | a `lua <function>` clause in any text block; replace a stock table's block with one line that calls Lua |
+| limited items | `sm.loot` honours the stock limited-copy count and falls back to another entry, as the rod of might's table does by hand |
+
+Tables are plain Lua:
+
+```lua
+sm.loot.table("high_weapons", {
+  { 10, item = 1436 },                       -- cruel bone greatsword
+  {  5, item = 1448 },
+  {  3, item = 1475, limited = true, otherwise = 1448 },
+  {  1, item = INCINERATION_GAVEL, limited = true, otherwise = 1658 },
+  ...
+})
+```
+
+Moving the **whole** stock loot system to Lua is then content work, not engine work:
+a one-off converter that reads the stock `random` tables and writes them as Lua tables,
+after which every chest points at Lua. That converter is a follow-up after point-zero;
+point-zero proves the path with the two high-level chest tables.
 
 `KICK` shares the stock word: a script command only takes a word for a character whose
 `allow` function says so (an Armsman without the stock Kick ability); otherwise the stock
@@ -140,10 +170,11 @@ check.
 | 8 | `lua/08-fighter-blow` | `fighter` and `blow` hooks for player and monster blows; `Fighter.hit_pct` in `silvermere-rules` (default 0); `monster_choice`; `resist` | medium |
 | 9 | `lua/09-combat-api` | `knock_down`, `extra_blow` (Throw), area blows (Sweep, Mjolnir), `counter`, `damage` with element | medium |
 | 10 | `lua/10-casting` | `round_start` (cast-now at a given energy, round adjustments) and `cast` (chance, energy) | medium |
-| 11 | `lua/11-war-mage` | `scripts/classes/war_mage.lua` + tests reproducing the design's worked example | small-medium |
-| 12 | `lua/12-armsman` | `scripts/classes/armsman.lua`: class, tactics, maneuvers + tests | medium |
-| 13 | `lua/13-armsman-weapons` | throwing weapons, stock thrown items, chakram, Mjolnir, the Gavel + chest tables + tests | small-medium |
-| 14 | `lua/14-docs` | `docs/scripting.md`: the API, hooks, tiers, definitions | doc |
+| 11 | `lua/11-loot` | Lua loot: a `lua <function>` clause for stock-style text scripts (so a chest, a room or a talk block can hand off to Lua), a `monster_loot` hook at generation and at death (add to, change or replace a monster's drops), and a loot API (`sm.loot.roll` over weighted tables with the world's RNG, limited-copy checks, give to player or leave in the room, coins) | medium |
+| 12 | `lua/12-war-mage` | `scripts/classes/war_mage.lua` + tests reproducing the design's worked example | small-medium |
+| 13 | `lua/13-armsman` | `scripts/classes/armsman.lua`: class, tactics, maneuvers + tests | medium |
+| 14 | `lua/14-armsman-weapons` | throwing weapons, stock thrown items, chakram, Mjolnir, the Gavel (in Lua loot tables for the high-level chests) + tests | small-medium |
+| 15 | `lua/15-docs` | `docs/scripting.md`: the API, hooks, tiers, definitions, loot | doc |
 
 Scripts for the two classes live in `scripts/` in this repo. With `[scripts]` off (the
 default for a stock config) nothing loads and silvermere behaves exactly as upstream.
@@ -163,7 +194,8 @@ default for a stock config) nothing loads and silvermere behaves exactly as upst
 - **Each hook:** engine tests with a seeded RNG and a tiny test script, checking the
   hook fires, its changes apply, tier limits refuse higher calls, a budget overrun is
   cut off and counted, and the breaker trips.
-- **Classes (PRs 11-13):** engine tests per mechanic (each tactic's numbers, every
+- **Loot (PR 11):** a seeded roll over a Lua table gives the expected item; a limited item falls back once its copies exist; a `lua` clause in a text block runs and its failure stops the line like any clause; with no `monster_loot` hook, drops are stock.
+- **Classes (PRs 12-14):** engine tests per mechanic (each tactic's numbers, every
   maneuver's cooldown, Spellstrike's energy and cast chance from the design's worked
   example, Mjolnir's area stun, the Gavel's burn) and an `insta` snapshot of a round's
   text for each class.
@@ -188,7 +220,7 @@ default for a stock config) nothing loads and silvermere behaves exactly as upst
   them no-ops without scripts, adding no RNG calls, and the full suite are the guard.
 - **API growth.** Each API call is a promise; it grows only from what the two classes
   need.
-- **Scope.** Fifteen PRs is several days of normal work. I'll go in order and report
+- **Scope.** Sixteen PRs is several days of normal work. I'll go in order and report
   where I got to; the order puts the foundation first so whatever lands is usable.
 - **Admin views.** Defined records live in memory, so the admin API and web pages that
   read the database won't list them. Fine for point-zero; noted for later.
