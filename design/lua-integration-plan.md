@@ -72,6 +72,56 @@ in fork ranges (items, monsters, rooms 9000+; text blocks and messages 20000+; s
 Characters store class and item numbers, which stay valid across restarts because the
 definitions are re-applied before anyone logs in.
 
+### Living with numbers
+
+The world is a database of numbered records that point at each other by number, and
+that stays. What point-zero changes is that **scripts don't have to handle the numbers**:
+
+- **Names for new records.** A definition gives a name, `sm.define.item{id =
+  "incineration_gavel", ...}`, and scripts refer to it by that name
+  (`sm.id.item"incineration_gavel"`). The number is allocated from the fork range the
+  first time and written to `scripts/ids.lock`, committed with the scripts, so it never
+  changes. A removed definition leaves its number reserved in the lock, so an old
+  character's item can never turn into a different new item. Two scripts claiming one
+  name, or a lock entry pointing at a stock number, fail `scripts check`.
+- **Stock records by name, looked up at start.** `sm.stock.item"cruel bone greatsword"`
+  finds the stock number in the imported world; an ambiguous or missing name is an error
+  at load, not a silent wrong number. Nothing from the stock data is copied into the
+  repo.
+- **Tags instead of ability codes.** Behaviour flags that only scripts read (thrown,
+  ranged, class-only items) are Lua tags on a record (`tags = { "thrown" }`), not fork
+  ability codes. They cost none of a record's ten ability slots and need no reserved
+  codes. Abilities stay for what the stock engine itself reads.
+- **References by name everywhere in definitions**: a shop's stock, a loot table's
+  entries, a class's titles block, a script line's item, all take names and are turned
+  into numbers at load.
+
+These go into PR 3 (definitions), since every later PR uses them.
+
+### Areas with the same limits
+
+Where else the numbered, fixed-slot design gets in the way, and what point-zero does
+about it:
+
+| Area | The limit | Point-zero | Later |
+|---|---|---|---|
+| Loot | `random` percentage tables in text blocks | Lua loot tables, `monster_loot` hook (PR 11) | converter for all stock tables |
+| Items | fixed fields, 10 ability slots, 10 class slots | `sm.define.item` with names and tags; behaviour in hooks | - |
+| Classes | stock classes fixed; titles in a text block | `sm.define.class` new and changed, titles by list | hiding a stock class at creation |
+| Text and messages | numbered blocks; 2000-byte parts | names, `sm.define.text` new or replaced | - |
+| HELP | a static catalogue | `sm.define.help` | - |
+| Shops | fixed stock lists, room-bound | names, added stock | temporary shops (the caravan) |
+| Quest state | only character abilities and flags | saved per-character state (PR 6) | per-world state |
+| Monsters | 5 attacks, 5 spells, 10 items, numbered groups | drops via `monster_loot`; special attacks via `blow` hooks | `sm.define.monster`, sides, combat away from players |
+| Spells | 10 ability slots, numbered magery levels, scrolls | casting hooks for class mechanics | `sm.define.spell` |
+| Spawning | room groups by code, room monster slots, lair settings | - | spawn hooks and Lua spawn tables |
+| Rooms and exits | map/room numbers, 10 fixed directions, exit types with 4 numbers | - | `sm.define.room`, scripted exits |
+| Timed events | only the engine's own cycles | `round_tick` | `sm.every` timers (the caravan) |
+| Socials | fixed actions table | - | `sm.define.action` |
+
+The "Later" column is Lua-point-one and after, each a small step on the same pattern
+(definitions with names, plus a hook where the engine decides something).
+
 ### Hooks and tiers
 
 The hook sets the tier, the tier sets the instruction budget and which API calls are
@@ -162,7 +212,7 @@ check.
 | 0 | `lua/00-plan` | this plan | doc |
 | 1 | `lua/01-script-crate` | `silvermere-script`: `mlua` (lua54, vendored), VM with sandbox (no `os`/`io`/`debug`/`require`/`load` of source; `math.random` from an injected RNG), instruction budgets, memory cap, error type; `cargo deny` and the Docker musl build verified | small-medium |
 | 2 | `lua/02-loading` | `[scripts]` config (`dir`, on/off), loading `*.lua` in order, `sm.require` within the dir, `silvermere scripts check`; docs (`config.md`, `cli.md`) | small |
-| 3 | `lua/03-definitions` | `sm.define.*`, checks, applied to the `WorldSnapshot` in `bin`; HELP lookup consults defined topics | medium |
+| 3 | `lua/03-definitions` | `sm.define.*` with names, `scripts/ids.lock`, `sm.stock` lookups, tags, checks, applied to the `WorldSnapshot` in `bin`; HELP lookup consults defined topics | medium |
 | 4 | `lua/04-engine-host` | engine module: VM on the engine thread, scoped `&mut World` borrow, player/monster/room/item handles, `tell`/`say`, session state, tiers enforced, profiling, circuit breaker, `/scripts` | medium |
 | 5 | `lua/05-commands-ticks` | `command` hook (with `allow`, before the unknown-command reply), `round_tick`, `login`/`logout` | small |
 | 6 | `lua/06-saved-state` | per-character saved key-value state: migration (SQLite + PostgreSQL), repository, persistence requests, `docs/schema.md` regenerated | small-medium |
