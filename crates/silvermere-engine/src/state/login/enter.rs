@@ -124,6 +124,7 @@ pub fn enter_realm(world: &mut World, id: SessionId, today: i64) {
     ));
     // a sysop's jail (silvermere's own)
     crate::moderation::on_enter_realm(world, id);
+    crate::lua::on_login(world, id);
 }
 
 /// The character's first name, for the events.

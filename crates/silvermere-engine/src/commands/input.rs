@@ -177,6 +177,13 @@ pub fn execute_input(world: &mut World, id: SessionId, line: &str, queued: bool)
         return Outcome::Continue;
     }
 
+    // Before the parser: a script's command (and the sysop's /scripts) may take the word,
+    // even a stock one, for the players its `allow` picks
+    if crate::lua::try_command(world, id, &cl) {
+        prompt(world, id);
+        return Outcome::Continue;
+    }
+
     // Stage 6: the parser and the handlers.
     match handle_commands(world, id, &cl) {
         Handled::Wait => return Outcome::Continue,
