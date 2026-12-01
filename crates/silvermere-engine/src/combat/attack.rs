@@ -701,6 +701,25 @@ pub fn attack_monster_user(
     monnum: ActiveMonsterId,
     id: SessionId,
 ) -> Option<Outcome> {
+    // a monster a script stunned loses this attack
+    if crate::lua::combat::take_stun(world, monnum) {
+        return None;
+    }
+    let out = monster_attacks_user(world, monnum, id);
+    // counters scripts queued during the attack are made once it's over
+    if !world.script_counters.is_empty() {
+        crate::lua::combat::run_counters(world);
+    }
+    out
+}
+
+/// The monster's attack itself (`attack_monster_user` without the scripts' stun and
+/// counters).
+fn monster_attacks_user(
+    world: &mut World,
+    monnum: ActiveMonsterId,
+    id: SessionId,
+) -> Option<Outcome> {
     let mon = monster(world, monnum)?.clone();
     // looked up once: the game keeps this record for the whole attack
     let plr = player(world, id)?.clone();

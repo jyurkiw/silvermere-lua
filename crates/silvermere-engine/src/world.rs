@@ -269,6 +269,10 @@ pub struct World {
     /// the game works out the numbers they change. Lost at a restart: scripts set them
     /// again at login.
     pub script_mods: BTreeMap<String, ScriptMods>,
+    /// Monsters a script stunned, and the attacks each still loses.
+    pub script_stuns: BTreeMap<ActiveMonsterId, i16>,
+    /// Counters queued by scripts during a monster's attack, made when it ends.
+    pub script_counters: Vec<(SessionId, ActiveMonsterId, crate::lua::combat::BlowOpts)>,
     /// The occupied-room table, always [`NOCCROOMS`] entries.
     pub occupied: Vec<OccRoom>,
     /// Whether the room cache has an empty slot after the start-up's walk over every
@@ -399,6 +403,8 @@ impl World {
             script_setup: None,
             script_state: BTreeMap::new(),
             script_mods: BTreeMap::new(),
+            script_stuns: BTreeMap::new(),
+            script_counters: Vec::new(),
             config,
             compat: Compat::default(),
             rooms: BTreeMap::new(),

@@ -12,6 +12,7 @@ use silvermere_script::mlua::{IntoLuaMulti, Lua, Table, Value};
 use super::{Host, fire, has_hooks};
 use crate::World;
 use silvermere_types::ids::{ActiveMonsterId, SessionId};
+use silvermere_types::records::ActiveMonster;
 
 /// One side of a blow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,4 +192,225 @@ pub fn monster_draw(world: &mut World, mon: ActiveMonsterId, target: SessionId) 
         })
         .sum::<i64>()
         .clamp(-1000, 1000) as i32
+}
+
+// ---------------------------------------------------------------------------------------
+// The combat API scripts call: knock-downs, stuns, extra blows, counters, elemental damage.
+
+/// Options for an extra blow (`p:extra_blow`, a counter).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BlowOpts {
+    /// The item the blow is made with instead of the wielded weapon (a thrown weapon).
+    pub weapon: Option<silvermere_types::ids::ItemNo>,
+    /// A change to the hit chance, in percent of it.
+    pub hit_pct: i32,
+    /// A change to the damage, in percent of it.
+    pub damage_pct: i32,
+    /// Points added to the critical chance.
+    pub crit_add: i32,
+}
+
+/// What an extra blow did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlowDone {
+    pub outcome: &'static str,
+    pub damage: i32,
+    pub killed: bool,
+}
+
+/// Knocks `mon` down for at least `rounds` of its own rounds (the game's knock-down: it
+/// fights badly while down and says so as it rises).
+pub fn knock_down(world: &mut World, mon: ActiveMonsterId, rounds: i16) {
+    if let Some(m) = world.active_monsters.peek_mut(mon) {
+        m.flags
+            .insert(silvermere_types::flags::ActiveMonsterFlags::DOWN);
+        m.downrounds = m.downrounds.max(rounds.max(1));
+    }
+    world.active_monsters.mark_dirty(mon);
+}
+
+/// Stuns `mon`: it loses its next `rounds` attacks.
+pub fn stun(world: &mut World, mon: ActiveMonsterId, rounds: i16) {
+    let e = world.script_stuns.entry(mon).or_insert(0);
+    *e = (*e).max(rounds.max(1));
+}
+
+/// Whether `mon` is stunned this round; counts the round off and spends its energy, so it
+/// makes no attack until its pool fills again.
+pub fn take_stun(world: &mut World, mon: ActiveMonsterId) -> bool {
+    let Some(left) = world.script_stuns.get_mut(&mon) else {
+        return false;
+    };
+    *left -= 1;
+    if *left <= 0 {
+        world.script_stuns.remove(&mon);
+    }
+    if let Some(m) = world.active_monsters.peek_mut(mon) {
+        m.energy = 0;
+    }
+    true
+}
+
+/// The resistance ability for an element by its name, as scripts give it.
+fn element_ability(element: &str) -> Option<silvermere_types::enums::Ability> {
+    use silvermere_types::enums::Ability;
+    Some(match element.to_ascii_lowercase().as_str() {
+        "cold" => Ability::ColdDefence,
+        "fire" | "hot" => Ability::HotDefence,
+        "stone" => Ability::ResistStone,
+        "poison" => Ability::PoisonImmune,
+        "water" => Ability::ResistWater,
+        "lightning" => Ability::ResistLightning,
+        _ => return None,
+    })
+}
+
+/// Deals `amount` damage to `mon`, cut by its resistance to `element` when one is given; a
+/// kill by `by` gives the experience and ends the fights against it as a blow's kill would.
+/// Returns the damage dealt and whether it died.
+pub fn damage_monster(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    amount: i32,
+    element: Option<&str>,
+    by: Option<SessionId>,
+) -> Result<(i32, bool), String> {
+    let Some(m) = world.active_monsters.peek(mon).cloned() else {
+        return Ok((0, false));
+    };
+    let mut dealt = amount.max(0);
+    if let Some(e) = element {
+        let ability = element_ability(e).ok_or_else(|| format!("no element `{e}`"))?;
+        let resist = crate::combat::monster_ability(world, &m, ability);
+        dealt = silvermere_rules::spells::resist::apply_element_resistance(dealt, resist).max(0);
+    }
+    dealt = dealt.min(i32::from(m.hp).max(0));
+    if let Some(mm) = world.active_monsters.peek_mut(mon) {
+        mm.hp -= dealt as i16;
+    }
+    world.active_monsters.mark_dirty(mon);
+    let killed = finish_kill(world, mon, &m, by);
+    Ok((dealt, killed))
+}
+
+/// The game's end of a monster brought to 0 hit points: experience to the killer and the
+/// fights against it over.
+fn finish_kill(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    before: &ActiveMonster,
+    by: Option<SessionId>,
+) -> bool {
+    let alive = world.active_monsters.peek(mon).is_some_and(|m| m.hp > 0);
+    if alive {
+        return false;
+    }
+    let exp = world
+        .monsters
+        .get(&before.knownnum)
+        .and_then(|k| {
+            crate::combat::monster_side(
+                world,
+                before,
+                0,
+                Move::Attack,
+                crate::combat::monster_group(k),
+            )
+        })
+        .map_or(0, |(f, _)| f.expval);
+    let key = silvermere_types::ids::RoomKey {
+        map: before.map,
+        room: before.room,
+    };
+    if crate::combat::kill_monster::check_kill_monster(world, mon, by) {
+        crate::combat::kill_monster::distribute_experience(world, by, exp, None, Some(mon), key);
+        crate::combat::autocombat::kill_autocombat_against_monster(world, mon);
+        return true;
+    }
+    false
+}
+
+/// One blow by the player on `id` at `mon`, outside the round and its energy (a throw, a
+/// counter, a sweep): the player's blow built as usual (with `opts.weapon` in hand when
+/// given), changed by `opts`, then rolled. The damage is dealt and a kill finished; the
+/// lines are the script's to send.
+pub fn extra_blow(
+    world: &mut World,
+    id: SessionId,
+    mon: ActiveMonsterId,
+    opts: BlowOpts,
+) -> Option<BlowDone> {
+    let mut plr = crate::combat::player(world, id)?.clone();
+    let m = world.active_monsters.peek(mon)?.clone();
+    if m.room != plr.room || m.map != plr.map {
+        return None;
+    }
+    if let Some(w) = opts.weapon {
+        plr.weapon = w;
+    }
+    let (mut atk, _) = crate::combat::player_side(
+        world,
+        id,
+        &plr,
+        Move::Attack,
+        Move::Attack,
+        silvermere_rules::combat::AlignGroup::Neutral,
+    )?;
+    let (def, _) =
+        crate::combat::monster_side(world, &m, 0, Move::Attack, crate::combat::user_group(&plr))?;
+    atk.hit_pct += opts.hit_pct;
+    atk.crit += opts.crit_add;
+    if opts.damage_pct != 0 {
+        let scale =
+            |v: i32| (i64::from(v) * (100 + i64::from(opts.damage_pct)) / 100).max(0) as i32;
+        atk.mindmg = scale(atk.mindmg);
+        atk.maxdmg = scale(atk.maxdmg).max(atk.mindmg);
+    }
+    let res = silvermere_rules::combat::resolve(&mut atk, &def, Move::Attack, &mut world.rng);
+    let (outcome, damage) = match res.outcome {
+        Outcome::Hit { damage, .. } => ("hit", damage),
+        Outcome::Miss => ("miss", 0),
+        Outcome::Dodged => ("dodged", 0),
+        Outcome::NoDamage => ("nodamage", 0),
+    };
+    let mut killed = false;
+    let mut dealt = 0;
+    if damage > 0 {
+        dealt = damage.min(i32::from(m.hp).max(0));
+        if let Some(mm) = world.active_monsters.peek_mut(mon) {
+            mm.hp -= dealt as i16;
+        }
+        world.active_monsters.mark_dirty(mon);
+        killed = finish_kill(world, mon, &m, Some(id));
+    }
+    Some(BlowDone {
+        outcome,
+        damage: dealt,
+        killed,
+    })
+}
+
+/// Queues a counter by the player on `id` at `mon`, made after the monster's attack ends.
+pub fn queue_counter(world: &mut World, id: SessionId, mon: ActiveMonsterId, opts: BlowOpts) {
+    world.script_counters.push((id, mon, opts));
+}
+
+/// Makes the counters queued during a monster's attack, then fires `counter` hooks with
+/// what each did so scripts can tell the room.
+pub fn run_counters(world: &mut World) {
+    let queued = std::mem::take(&mut world.script_counters);
+    for (id, mon, opts) in queued {
+        if let Some(done) = extra_blow(world, id, mon, opts) {
+            fire(world, "counter", Tier::Action, |h, lua| {
+                (
+                    h.player(id)?,
+                    h.monster(mon)?,
+                    done.outcome,
+                    done.damage,
+                    done.killed,
+                )
+                    .into_lua_multi(lua)
+            });
+        }
+    }
 }

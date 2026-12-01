@@ -57,6 +57,32 @@ local monster_mt = {
 local function monster(id) return setmetatable({ id = id }, monster_mt) end
 sm.monster = monster
 
+function Monster.knock_down(m, rounds) op('knock_down', rawget(m, 'id'), rounds or 1) end
+function Monster.stun(m, rounds) op('stun', rawget(m, 'id'), rounds or 1) end
+function Monster.damage(m, spec)
+  if type(spec) == 'number' then spec = { amount = spec } end
+  local by = spec.by
+  if type(by) == 'table' then by = rawget(by, 'id') end
+  return op('damage', rawget(m, 'id'), spec.amount or 0, spec.element, by)
+end
+
+local function blow_opts(spec)
+  spec = spec or {}
+  local t = spec.target
+  if type(t) == 'table' then t = rawget(t, 'id') end
+  return t, spec.weapon, spec.hit_pct or 0, spec.damage_pct or 0, spec.crit_add or 0
+end
+function Player.extra_blow(p, spec)
+  local outcome, damage, killed = op('extra_blow', rawget(p, 'id'), blow_opts(spec))
+  return { outcome = outcome, damage = damage, killed = killed }
+end
+function Player.counter(p, spec) op('queue_counter', rawget(p, 'id'), blow_opts(spec)) end
+function Player.monsters_here(p)
+  local out = {}
+  for i, n in ipairs(op('room_monsters', rawget(p, 'id'))) do out[i] = monster(n) end
+  return out
+end
+
 -- standing changes a script makes to a character (Duck and Cover's resistance)
 function Player.set_mod(p, name, value) op('set_mod', rawget(p, 'id'), name, value) end
 function Player.mod(p, name) return op('get_mod', rawget(p, 'id'), name) end
@@ -182,11 +208,25 @@ fn session_arg(
         .map_err(|_| silvermere_script::mlua::Error::runtime(format!("{op}: no player {n}")))
 }
 
+fn monster_arg(
+    lua: &Lua,
+    args: &MultiValue,
+    op: &str,
+) -> silvermere_script::mlua::Result<silvermere_types::ids::ActiveMonsterId> {
+    let n: i64 = arg(lua, args, 0, op)?;
+    i32::try_from(n)
+        .map(silvermere_types::ids::ActiveMonsterId)
+        .map_err(|_| silvermere_script::mlua::Error::runtime(format!("{op}: no monster {n}")))
+}
+
 /// The lowest tier an operation may run at: reading and telling are allowed in any hook.
 fn tier_needed(op: &str) -> Tier {
     match op {
         "player_get" | "players" | "tell" | "say_room" | "saved_get" | "wearing" | "carried"
-        | "item_get" | "item_has_tag" | "monster_get" | "get_mod" => Tier::Blow,
+        | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
+        // short effects a blow may leave
+        | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
+        "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // a saved value is a database write: not on every blow
         "saved_set" => Tier::Action,
@@ -303,6 +343,81 @@ impl Host for EngineHost<'_> {
                         .is_some_and(|t| t.contains(&tag))
                 });
                 has.into_lua_multi(lua)
+            }
+            "knock_down" | "stun" => {
+                let n = monster_arg(lua, &args, op)?;
+                let rounds: i64 = arg(lua, &args, 1, op)?;
+                let rounds = rounds.clamp(1, 100) as i16;
+                if op == "stun" {
+                    super::combat::stun(w, n, rounds);
+                } else {
+                    super::combat::knock_down(w, n, rounds);
+                }
+                ().into_lua_multi(lua)
+            }
+            "damage" => {
+                let n = monster_arg(lua, &args, op)?;
+                let amount: i64 = arg(lua, &args, 1, op)?;
+                let element: Option<String> = arg(lua, &args, 2, op)?;
+                let by: Option<i64> = arg(lua, &args, 3, op)?;
+                let by = by.and_then(|b| u16::try_from(b).ok()).map(SessionId);
+                let amount = amount.clamp(0, i64::from(i16::MAX)) as i32;
+                let (dealt, killed) =
+                    super::combat::damage_monster(w, n, amount, element.as_deref(), by)
+                        .map_err(silvermere_script::mlua::Error::runtime)?;
+                (dealt, killed).into_lua_multi(lua)
+            }
+            "extra_blow" | "queue_counter" => {
+                let id = session_arg(lua, &args, op)?;
+                let target: i64 = arg(lua, &args, 1, op)?;
+                let mon = i32::try_from(target)
+                    .map(silvermere_types::ids::ActiveMonsterId)
+                    .map_err(|_| {
+                        silvermere_script::mlua::Error::runtime(format!(
+                            "{op}: no monster {target}"
+                        ))
+                    })?;
+                let weapon: Option<i64> = arg(lua, &args, 2, op)?;
+                let num = |i: usize| -> silvermere_script::mlua::Result<i32> {
+                    let v: i64 = arg(lua, &args, i, op)?;
+                    Ok(v.clamp(-1000, 1000) as i32)
+                };
+                let opts = super::combat::BlowOpts {
+                    weapon: weapon
+                        .and_then(|n| i32::try_from(n).ok())
+                        .map(silvermere_types::ids::ItemNo),
+                    hit_pct: num(3)?,
+                    damage_pct: num(4)?,
+                    crit_add: num(5)?,
+                };
+                if op == "queue_counter" {
+                    super::combat::queue_counter(w, id, mon, opts);
+                    return ().into_lua_multi(lua);
+                }
+                match super::combat::extra_blow(w, id, mon, opts) {
+                    Some(d) => (d.outcome, d.damage, d.killed).into_lua_multi(lua),
+                    None => ("none", 0, false).into_lua_multi(lua),
+                }
+            }
+            "room_monsters" => {
+                let id = session_arg(lua, &args, op)?;
+                let ids: Vec<i64> = w
+                    .session(id)
+                    .and_then(|s| s.player())
+                    .map(|p| silvermere_types::ids::RoomKey {
+                        map: p.map,
+                        room: p.room,
+                    })
+                    .and_then(|k| w.room_state.get(&k))
+                    .map(|st| {
+                        st.monsters
+                            .iter()
+                            .filter(|n| n.0 != 0)
+                            .map(|n| i64::from(n.0))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                ids.into_lua_multi(lua)
             }
             "monster_get" => {
                 let n: i64 = arg(lua, &args, 0, op)?;
