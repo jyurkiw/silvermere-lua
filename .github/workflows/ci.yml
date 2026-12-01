@@ -117,16 +117,22 @@ jobs:
           path: ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
           key: stock-${{ steps.stock.outputs.sha }}
       - name: Configure AWS Credentials
-        if: steps.stock-cache.outputs.cache-hit != 'true'
+        if: steps.stock-cache.outputs.cache-hit != 'true' && env.HAS_AWS_ROLE == 'true'
+        env:
+          HAS_AWS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: us-west-2 # <-- Match your S3 bucket's region
+          aws-region: us-east-2
       - name: Stock data (download when not cached, check)
+        env:
+          HAS_AWS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
         run: |
           if [ ! -f ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip ]; then
-            mkdir -p ~/.cache/silvermere/stock
-            aws s3 cp s3://jyurkiw-mmud-ci-artifacts-618536401898-us-east-2-an/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
+            if [ "$HAS_AWS_ROLE" = "true" ]; then
+              mkdir -p ~/.cache/silvermere/stock
+              aws s3 cp s3://jyurkiw-mmud-ci-artifacts-618536401898-us-east-2-an/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
+            fi
           fi
           tools/differential/fetch-stock.sh
       - run: cargo fmt --all --check
