@@ -22,6 +22,9 @@ pub struct Candidate {
     pub attackers: i32,
     /// `is_combatting_monster`: the player's auto-combat is against this monster.
     pub fighting_me: bool,
+    /// Points a script adds to the roll's threshold for this player (a taunt draws the
+    /// monster's attacks); 0 for the game's own odds. It changes no roll's order.
+    pub draw: i32,
 }
 
 /// Lawful Good, Good and Neutral monsters never start a fight.
@@ -60,9 +63,9 @@ pub fn choose(
                 true
             } else if alignment == Alignment::LawfulEvil {
                 // a candidate not fighting it is attacked only on the roll
-                c.evil < OUTLAW_POINTS && roll(rng, 100, c.attackers)
+                c.evil < OUTLAW_POINTS && roll(rng, 100 + c.draw, c.attackers)
             } else {
-                c.evil >= OUTLAW_POINTS && roll(rng, 100, c.attackers)
+                c.evil >= OUTLAW_POINTS && roll(rng, 100 + c.draw, c.attackers)
             };
             if ok {
                 return Some(i);
@@ -79,7 +82,7 @@ pub fn choose(
             continue;
         }
         lastseen = Some(i);
-        if roll(rng, 50, c.attackers) {
+        if roll(rng, 50 + c.draw, c.attackers) {
             return Some(i);
         }
     }
@@ -96,6 +99,7 @@ mod tests {
             evil,
             attackers,
             fighting_me,
+            draw: 0,
         }
     }
 
@@ -111,6 +115,26 @@ mod tests {
         fn long(&mut self, lo: i64, _hi: i64) -> i64 {
             lo
         }
+    }
+
+    #[test]
+    fn a_draw_raises_the_threshold_without_another_roll() {
+        // 50 - 0 attackers + 20 drawn: a roll of 60 now attacks
+        let mut cands = [c(0, 0, false), c(0, 0, false)];
+        cands[0].draw = 20;
+        let mut r = Fixed(vec![60], 0);
+        assert_eq!(
+            choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
+            Some(0)
+        );
+        assert_eq!(r.1, 1, "one roll, as without the draw");
+        // a negative draw makes the same roll pass to the next candidate
+        cands[0].draw = -20;
+        let mut r = Fixed(vec![35, 10], 0);
+        assert_eq!(
+            choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
+            Some(1)
+        );
     }
 
     #[test]

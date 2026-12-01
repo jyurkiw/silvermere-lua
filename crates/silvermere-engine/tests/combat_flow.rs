@@ -35,13 +35,13 @@ use silvermere_types::ids::{
 };
 use silvermere_types::records::{ActiveMonster, ActiveSpell, Coins, Message};
 
-const ARENA: u32 = 2150;
+pub(crate) const ARENA: u32 = 2150;
 const REINC: u32 = 2189;
 const KANG: RaceNo = RaceNo(11);
 const WITCHUNTER: ClassNo = ClassNo(2);
 const QUARTERSTAFF: ItemNo = ItemNo(100);
 const SHORTSWORD: ItemNo = ItemNo(67);
-const RAT: MonsterNo = MonsterNo(1);
+pub(crate) const RAT: MonsterNo = MonsterNo(1);
 const SLIME: MonsterNo = MonsterNo(5);
 const KOBOLD: MonsterNo = MonsterNo(7);
 
@@ -186,7 +186,7 @@ fn known(
 }
 
 /// The arena, the reincarnation room, the stock records.
-fn world() -> World {
+pub(crate) fn world() -> World {
     let mut s = tiny_snapshot();
     let mut arena = blank::clear_room(RoomKey::new(1, ARENA));
     arena.name = "Newhaven Arena".into();
@@ -304,7 +304,7 @@ fn world() -> World {
 }
 
 /// A level-1 Kang Witchunter in the arena with the quarterstaff wielded.
-fn kang(w: &mut World, name: &str, msglevel: MessageLevel) -> SessionId {
+pub(crate) fn kang(w: &mut World, name: &str, msglevel: MessageLevel) -> SessionId {
     let id = enter(w, name, ARENA, msglevel);
     let s = w.session_mut(id).unwrap();
     s.account = Some(AccountRef {
@@ -331,7 +331,7 @@ fn kang(w: &mut World, name: &str, msglevel: MessageLevel) -> SessionId {
 }
 
 /// An active monster of `known` in `room`, numbered `n`, full of hit points and energy.
-fn spawn(w: &mut World, known: MonsterNo, room: u32, n: u16) -> ActiveMonsterId {
+pub(crate) fn spawn(w: &mut World, known: MonsterNo, room: u32, n: u16) -> ActiveMonsterId {
     let k = w.monsters.get(&known).unwrap().clone();
     let number = ActiveMonsterId(i32::from(n));
     let mon = ActiveMonster {
@@ -386,7 +386,7 @@ fn spawn(w: &mut World, known: MonsterNo, room: u32, n: u16) -> ActiveMonsterId 
 }
 
 /// Everything written to `id` since the last call, ANSI kept.
-fn raw(w: &mut World, id: SessionId) -> String {
+pub(crate) fn raw(w: &mut World, id: SessionId) -> String {
     let prompt = silvermere_engine::tell::prompt_bytes(w, id);
     let palette = silvermere_engine::tell::palette_of(w, id);
     let s = w.session_mut(id).unwrap();
@@ -397,7 +397,7 @@ fn raw(w: &mut World, id: SessionId) -> String {
 
 /// The screen lines written to `id` since the last call: ANSI off, split at line ends,
 /// prompts and empty lines dropped.
-fn lines(w: &mut World, id: SessionId) -> Vec<String> {
+pub(crate) fn lines(w: &mut World, id: SessionId) -> Vec<String> {
     // ANSI_CLRLINE (ESC[79D ESC[K) wipes the prompt the line was written after
     let text = raw(w, id).replace("\x1b[79D\x1b[K", "\r\n");
     let plain = String::from_utf8_lossy(&strip_ansi(text.as_bytes())).into_owned();
@@ -408,12 +408,12 @@ fn lines(w: &mut World, id: SessionId) -> Vec<String> {
         .collect()
 }
 
-fn hp(w: &World, id: SessionId) -> i16 {
+pub(crate) fn hp(w: &World, id: SessionId) -> i16 {
     w.session(id).unwrap().player().unwrap().hp
 }
 
 /// One auto-combat round of the player's: a full pool first, as the energy tick gives it.
-fn round(w: &mut World, id: SessionId, mon: ActiveMonsterId) -> Option<Outcome> {
+pub(crate) fn round(w: &mut World, id: SessionId, mon: ActiveMonsterId) -> Option<Outcome> {
     w.session_mut(id)
         .unwrap()
         .character
@@ -424,14 +424,14 @@ fn round(w: &mut World, id: SessionId, mon: ActiveMonsterId) -> Option<Outcome> 
 }
 
 /// One round of the monster's, with its pool full.
-fn monster_round(w: &mut World, mon: ActiveMonsterId, id: SessionId) -> Option<Outcome> {
+pub(crate) fn monster_round(w: &mut World, mon: ActiveMonsterId, id: SessionId) -> Option<Outcome> {
     if let Some(m) = w.active_monsters.values_mut().find(|m| m.number == mon) {
         m.energy = m.maxenergy as u16;
     }
     attack_monster_user(w, mon, id)
 }
 
-fn alive(w: &World, mon: ActiveMonsterId) -> bool {
+pub(crate) fn alive(w: &World, mon: ActiveMonsterId) -> bool {
     w.active_monsters.values().any(|m| m.number == mon)
 }
 

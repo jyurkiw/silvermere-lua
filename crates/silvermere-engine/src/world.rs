@@ -137,6 +137,13 @@ pub struct GangInvite {
     pub gang: String,
 }
 
+/// A character's standing script changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScriptMods {
+    /// Percent added to the character's resistance to every element of attack spells.
+    pub resist: i32,
+}
+
 /// Everything `World::load` takes: the content tables plus the live records that survive
 /// a restart. `bin` fills it from the repositories; tests build it by hand.
 #[derive(Debug, Clone, Default)]
@@ -258,6 +265,10 @@ pub struct World {
     /// The Lua scripts' saved values per account (`sm.saved`), written back through the
     /// persistence worker as they change.
     pub script_state: BTreeMap<AccountId, BTreeMap<String, String>>,
+    /// Standing changes scripts make to a character, by user-id (`p:set_mod`), read where
+    /// the game works out the numbers they change. Lost at a restart: scripts set them
+    /// again at login.
+    pub script_mods: BTreeMap<String, ScriptMods>,
     /// The occupied-room table, always [`NOCCROOMS`] entries.
     pub occupied: Vec<OccRoom>,
     /// Whether the room cache has an empty slot after the start-up's walk over every
@@ -387,6 +398,7 @@ impl World {
             script_help: Vec::new(),
             script_setup: None,
             script_state: BTreeMap::new(),
+            script_mods: BTreeMap::new(),
             config,
             compat: Compat::default(),
             rooms: BTreeMap::new(),

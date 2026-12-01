@@ -49,6 +49,10 @@ pub struct Fighter {
     /// "Defence Modifier": added to the attacker's hit modifier when this fighter
     /// defends.
     pub defmod: i32,
+    /// A script's change to the blow's final hit chance, in percent of it (`+50` makes a
+    /// 40% blow 60%); the result stays within 10..=99. Not part of the game's fighter
+    /// record; 0 leaves the hit chance exactly as the game works it out.
+    pub hit_pct: i32,
     /// Whether a player's blow was fast enough for the critical bonus. Not part of the
     /// game's fighter record; [`is_weapon_too_fast_for_user`] reads it after a normal blow.
     pub fast: bool,
@@ -588,6 +592,7 @@ pub fn monster_fighter(
         hitverbs: weapon.map_or(MessageNo(0), |w| w.hitmsg),
         missverbs: weapon.map_or(MessageNo(0), |w| w.missmsg),
         defalign: 0,
+        hit_pct: 0,
         fast: false,
     };
 

@@ -69,6 +69,16 @@ pub const fn move_mods(mv: Move) -> MoveMods {
     }
 }
 
+/// `chance` changed by `pct` percent of itself, kept within 10..=99 when changed; an
+/// unchanged chance is returned as it is.
+pub fn scaled_hit_chance(chance: i32, pct: i32) -> i32 {
+    if pct == 0 {
+        return chance;
+    }
+    let scaled = i64::from(chance) * (100 + i64::from(pct)) / 100;
+    scaled.clamp(10, 99) as i32
+}
+
 /// The hit chance of a blow without the negative-dodge roll (see [`resolve`]): a backstab
 /// is `av - dv`; otherwise `atkpower = (av+hitmod)^2/14/10` (two integer divisions in 32
 /// bits) and
@@ -151,7 +161,10 @@ pub fn resolve(atk: &mut Fighter, def: &Fighter, mv: Move, rng: &mut impl Rng) -
     let hitchance = if def.dodge < 0 && i32::from(rng.pct()) > def.dodge + 100 {
         99
     } else {
-        hit_chance(atk.av, hitmod, def.dv, def.defalign, backstab)
+        scaled_hit_chance(
+            hit_chance(atk.av, hitmod, def.dv, def.defalign, backstab),
+            atk.hit_pct,
+        )
     };
 
     // critical hit chances over 40% count only a third above 40.
@@ -204,4 +217,21 @@ pub fn resolve(atk: &mut Fighter, def: &Fighter, mv: Move, rng: &mut impl Rng) -
         return result(Outcome::NoDamage, 0, 0);
     }
     result(Outcome::Hit { damage, critical }, damage, def.expval)
+}
+
+#[cfg(test)]
+mod hit_pct_tests {
+    use super::scaled_hit_chance;
+
+    #[test]
+    fn no_change_is_exactly_the_game_and_a_change_stays_in_range() {
+        for c in [10, 37, 99] {
+            assert_eq!(scaled_hit_chance(c, 0), c);
+        }
+        assert_eq!(scaled_hit_chance(40, 50), 60);
+        assert_eq!(scaled_hit_chance(40, -20), 32);
+        assert_eq!(scaled_hit_chance(90, 50), 99);
+        assert_eq!(scaled_hit_chance(20, -90), 10);
+        assert_eq!(scaled_hit_chance(50, -100), 10);
+    }
 }
