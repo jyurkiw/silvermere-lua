@@ -3,6 +3,7 @@
 //! goes in the list below.
 
 mod budget;
+mod load;
 mod memory;
 mod random;
 mod sandbox;

@@ -1,0 +1,158 @@
+//! Loading a directory of scripts.
+
+use std::path::PathBuf;
+
+use silvermere_script::{ScriptError, load_dir, load_sources, script_files};
+
+use crate::support::{rng, vm};
+
+fn src(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|(p, t)| ((*p).to_string(), (*t).to_string()))
+        .collect()
+}
+
+/// A fresh directory under the system temp dir, removed when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("silvermere-script-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+    fn write(&self, rel: &str, text: &str) {
+        let p = self.0.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn files_run_in_path_order() {
+    let vm = vm();
+    let loaded = load_sources(
+        &vm,
+        &src(&[
+            ("a.lua", "order = (order or '') .. 'a'"),
+            ("b/c.lua", "order = order .. 'c'"),
+        ]),
+        &mut rng(),
+    )
+    .unwrap();
+    assert_eq!(loaded.files, vec!["a.lua", "b/c.lua"]);
+    let order: String = vm.lua().globals().get("order").unwrap();
+    assert_eq!(order, "ac");
+}
+
+#[test]
+fn require_runs_a_file_once_and_returns_its_value() {
+    let vm = vm();
+    load_sources(
+        &vm,
+        &src(&[
+            ("a.lua", "local c = sm.require('lib.common') a_saw = c.n"),
+            ("lib/common.lua", "runs = (runs or 0) + 1 return { n = 42 }"),
+            ("z.lua", "local c = sm.require('lib.common') z_saw = c.n"),
+        ]),
+        &mut rng(),
+    )
+    .unwrap();
+    let g = vm.lua().globals();
+    assert_eq!(g.get::<i64>("runs").unwrap(), 1);
+    assert_eq!(g.get::<i64>("a_saw").unwrap(), 42);
+    assert_eq!(g.get::<i64>("z_saw").unwrap(), 42);
+}
+
+#[test]
+fn every_failure_is_reported_and_the_rest_still_run() {
+    let vm = vm();
+    let errs = load_sources(
+        &vm,
+        &src(&[
+            ("a.lua", "error('first')"),
+            ("b.lua", "fine = true"),
+            ("c.lua", "this is not lua"),
+        ]),
+        &mut rng(),
+    )
+    .unwrap_err();
+    let files: Vec<&str> = errs.0.iter().map(|(f, _)| f.as_str()).collect();
+    assert_eq!(files, vec!["a.lua", "c.lua"]);
+    assert!(vm.lua().globals().get::<bool>("fine").unwrap());
+    let text = errs.to_string();
+    assert!(text.contains("a.lua") && text.contains("first"), "{text}");
+}
+
+#[test]
+fn a_missing_or_circular_require_is_an_error() {
+    let vm = vm();
+    let errs = load_sources(
+        &vm,
+        &src(&[
+            ("a.lua", "sm.require('nope')"),
+            ("b.lua", "sm.require('c')"),
+            ("c.lua", "sm.require('b')"),
+        ]),
+        &mut rng(),
+    )
+    .unwrap_err();
+    let text = errs.to_string();
+    assert!(text.contains("no script nope.lua"), "{text}");
+    assert!(text.contains("require each other"), "{text}");
+}
+
+#[test]
+fn require_refuses_paths() {
+    let vm = vm();
+    let errs = load_sources(
+        &vm,
+        &src(&[("a.lua", "sm.require('../etc/passwd')")]),
+        &mut rng(),
+    )
+    .unwrap_err();
+    assert!(errs.to_string().contains("sm.require takes a name"));
+}
+
+#[test]
+fn an_endless_top_level_is_stopped() {
+    let vm = vm();
+    let errs =
+        load_sources(&vm, &src(&[("spin.lua", "while true do end")]), &mut rng()).unwrap_err();
+    assert!(matches!(errs.0[0].1, ScriptError::Budget { .. }));
+}
+
+#[test]
+fn a_directory_loads_its_lua_files_and_skips_the_rest() {
+    let dir = TempDir::new("dir");
+    dir.write("init.lua", "seen = { 'init' }");
+    dir.write(
+        "classes/war_mage.lua",
+        "sm.require('init') table.insert(seen, 'war_mage')",
+    );
+    dir.write("notes.txt", "not a script");
+    dir.write(".hidden/x.lua", "error('hidden files are skipped')");
+    assert_eq!(
+        script_files(&dir.0).unwrap(),
+        vec!["classes/war_mage.lua", "init.lua"]
+    );
+    let vm = vm();
+    let loaded = load_dir(&vm, &dir.0, &mut rng()).unwrap().unwrap();
+    assert_eq!(loaded.files.len(), 2);
+}
+
+#[test]
+fn a_missing_directory_is_an_error() {
+    let vm = vm();
+    let missing = std::env::temp_dir().join("silvermere-script-no-such-dir");
+    assert!(load_dir(&vm, &missing, &mut rng()).is_err());
+}

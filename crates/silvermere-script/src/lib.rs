@@ -12,10 +12,12 @@
 #![forbid(unsafe_code)]
 
 mod error;
+pub mod load;
 mod rng;
 pub mod vm;
 
 pub use error::ScriptError;
+pub use load::{LoadErrors, Loaded, load_dir, load_sources, script_files};
 pub use vm::{Budget, Limits, Outcome, Tier, Vm};
 
 /// Re-exported so callers build values and functions without naming the `mlua` version.

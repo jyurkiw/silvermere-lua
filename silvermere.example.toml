@@ -115,3 +115,8 @@ at = "04:30"   # local time, in game.cleanup.tz
 keep = 30   # backups kept in data/backups; older ones are deleted
 after = ""   # command run after each backup, e.g. "rclone copy {dir} offsite:bucket/silvermere/"
 after_timeout_secs = 1800   # seconds before that command is killed
+
+[scripts]
+enabled = false   # load the Lua scripts in dir at start
+dir = "./scripts"   # folder of *.lua scripts, relative to the working directory
+memory_mb = 64   # most memory the scripts may hold, in MiB

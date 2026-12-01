@@ -2374,6 +2374,7 @@ dependencies = [
  "silvermere-import",
  "silvermere-net",
  "silvermere-rules",
+ "silvermere-script",
  "silvermere-testkit",
  "silvermere-text",
  "silvermere-types",

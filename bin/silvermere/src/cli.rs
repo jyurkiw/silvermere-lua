@@ -93,6 +93,11 @@ pub enum Command {
         #[command(subcommand)]
         action: crate::commands::web::WebCmd,
     },
+    /// The Lua scripts (silvermere.toml [scripts]).
+    Scripts {
+        #[command(subcommand)]
+        action: crate::commands::scripts::ScriptsCmd,
+    },
     /// The systemd service (Linux): install or uninstall.
     Service {
         #[command(subcommand)]
