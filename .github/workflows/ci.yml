@@ -126,7 +126,7 @@ jobs:
         run: |
           if [ ! -f ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip ]; then
             mkdir -p ~/.cache/silvermere/stock
-            aws s3 cp s3://<YOUR_BUCKET_NAME>/<PATH_TO_ZIP> ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
+            aws s3 cp s3://jyurkiw-mmud-ci-artifacts-618536401898-us-east-2-an/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
           fi
           tools/differential/fetch-stock.sh
       - run: cargo fmt --all --check
