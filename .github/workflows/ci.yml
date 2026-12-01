@@ -63,6 +63,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -109,21 +110,25 @@ jobs:
         id: stock
         run: |
           echo "sha=$(sed -n 's/^pub const SHA256: &str = "\(.*\)";/\1/p' crates/silvermere-import/src/stock.rs)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - name: Cache stock data
+        id: stock-cache
+        uses: actions/cache@v4
         with:
           path: ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
           key: stock-${{ steps.stock.outputs.sha }}
-      # The publisher's server refuses GitHub-hosted runners, so a failed download retries from
-      # the mirror in the SILVERMERE_STOCK_URL secret when one is set; the sha256 is checked either way.
+      - name: Configure AWS Credentials
+        if: steps.stock-cache.outputs.cache-hit != 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-west-2 # <-- Match your S3 bucket's region
       - name: Stock data (download when not cached, check)
-        env:
-          MIRROR: ${{ secrets.SILVERMERE_STOCK_URL }}
         run: |
-          tools/differential/fetch-stock.sh || {
-            [ -n "$MIRROR" ] || { echo "no SILVERMERE_STOCK_URL mirror secret to retry from" >&2; exit 1; }
-            echo "retrying from the SILVERMERE_STOCK_URL mirror" >&2
-            SILVERMERE_STOCK_URL="$MIRROR" tools/differential/fetch-stock.sh
-          }
+          if [ ! -f ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip ]; then
+            mkdir -p ~/.cache/silvermere/stock
+            aws s3 cp s3://<YOUR_BUCKET_NAME>/<PATH_TO_ZIP> ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
+          fi
+          tools/differential/fetch-stock.sh
       - run: cargo fmt --all --check
       - name: clippy
         if: ${{ !cancelled() }}
