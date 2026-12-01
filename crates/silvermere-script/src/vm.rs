@@ -191,6 +191,33 @@ fn sandbox(lua: &Lua, rng_slot: &Table) -> mlua::Result<()> {
         .set_name("=silvermere.random")
         .call(rng_slot.clone())?;
     math.raw_set("random", random)?;
+    // A budget stop must reach the caller: `pcall` and `xpcall` pass every other error to
+    // the script as usual but raise the stop again.
+    let (pcall, xpcall): (Function, Function) = lua
+        .load(
+            "local MARK = ...
+             local raw_pcall, raw_xpcall, tostring, error = pcall, xpcall, tostring, error
+             local function stopped(e)
+               local s = tostring(e)
+               return s ~= nil and s:find(MARK, 1, true) ~= nil
+             end
+             local function pass(ok, ...)
+               if not ok and stopped((...)) then error((...), 0) end
+               return ok, ...
+             end
+             local function safe_pcall(f, ...) return pass(raw_pcall(f, ...)) end
+             local function safe_xpcall(f, h, ...)
+               return pass(raw_xpcall(f, function(e)
+                 if stopped(e) then return e end
+                 return h(e)
+               end, ...))
+             end
+             return safe_pcall, safe_xpcall",
+        )
+        .set_name("=silvermere.pcall")
+        .call(BUDGET_MARK)?;
+    g.raw_set("pcall", pcall)?;
+    g.raw_set("xpcall", xpcall)?;
     let print = lua.create_function(|_, args: mlua::Variadic<Value>| {
         let line: Vec<String> = args
             .iter()

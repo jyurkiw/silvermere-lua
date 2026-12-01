@@ -98,6 +98,35 @@ fn the_state_still_works_after_a_stop() {
 }
 
 #[test]
+fn pcall_cannot_swallow_the_stop() {
+    let vm = vm();
+    vm.load(
+        "escape",
+        "function escape()
+           while true do
+             pcall(function() while true do end end)
+             xpcall(function() while true do end end, function(e) return e end)
+           end
+         end
+         function caught() return pcall(error, 'ordinary') end",
+        &mut rng(),
+    )
+    .unwrap();
+    let f: Function = vm.lua().globals().get("escape").unwrap();
+    let err = vm
+        .call::<()>(&f, (), Budget(20_000), &mut rng())
+        .unwrap_err();
+    assert!(matches!(err, ScriptError::Budget { .. }), "{err:?}");
+    // ordinary errors are still caught as usual
+    let g: Function = vm.lua().globals().get("caught").unwrap();
+    let ok = vm
+        .call::<bool>(&g, (), Budget(20_000), &mut rng())
+        .unwrap()
+        .value;
+    assert!(!ok);
+}
+
+#[test]
 fn tiers_rise_with_rarity() {
     assert!(Tier::Blow.budget().0 < Tier::Action.budget().0);
     assert!(Tier::Action.budget().0 < Tier::Event.budget().0);
