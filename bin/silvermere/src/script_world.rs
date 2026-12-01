@@ -4,6 +4,8 @@
 //! `sm.define`, `sm.id` and `sm.stock` over that world's stock names and `ids.lock`, and
 //! [`apply`] puts the defined records into the snapshot. The definitions are kept
 //! ([`set_active`]) so the admin API's world reload applies them again to the world it reads.
+//! [`setup`] gives the engine the sources to run again on its own thread, where the hooks
+//! live.
 
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -13,7 +15,7 @@ use silvermere_engine::WorldSnapshot;
 use silvermere_rules::rng::SeededRng;
 use silvermere_script::define::install;
 use silvermere_script::{
-    Definitions, IdLock, Kind, Limits, StockNames, Vm, WorldRecords, load_dir,
+    Definitions, IdLock, Kind, Limits, StockNames, Vm, WorldRecords, load_sources, script_files,
 };
 
 use crate::config::ScriptsCfg;
@@ -22,6 +24,12 @@ use crate::config::ScriptsCfg;
 #[derive(Debug, Clone)]
 pub struct ScriptWorld {
     pub defs: Definitions,
+    /// Each script's path and text, for the engine to run them again on its thread.
+    pub sources: Vec<(String, String)>,
+    /// `ids.lock` after the definitions.
+    pub lock: IdLock,
+    /// The memory cap, in bytes.
+    pub memory: usize,
 }
 
 static ACTIVE: RwLock<Option<Arc<ScriptWorld>>> = RwLock::new(None);
@@ -73,10 +81,30 @@ fn read_lock(dir: &Path) -> anyhow::Result<IdLock> {
     }
 }
 
+/// Every script under `dir`: its path and text, in load order.
+pub fn read_sources(dir: &Path) -> anyhow::Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for f in script_files(dir)? {
+        let text = std::fs::read_to_string(dir.join(&f)).with_context(|| f.clone())?;
+        out.push((f, text));
+    }
+    Ok(out)
+}
+
 /// Runs the scripts in `dir` over `stock`: the definitions and the lock after them.
 pub fn define(
     scripts: &ScriptsCfg,
     dir: &Path,
+    stock: StockNames,
+) -> anyhow::Result<(Definitions, IdLock)> {
+    define_sources(scripts, dir, &read_sources(dir)?, stock)
+}
+
+/// [`define`] over sources already read.
+pub fn define_sources(
+    scripts: &ScriptsCfg,
+    dir: &Path,
+    sources: &[(String, String)],
     stock: StockNames,
 ) -> anyhow::Result<(Definitions, IdLock)> {
     let lock = read_lock(dir)?;
@@ -86,7 +114,7 @@ pub fn define(
     let collector = install(vm.lua(), lock, stock).map_err(|e| anyhow::anyhow!("{e}"))?;
     // loading draws from a fixed seed so a script's top level runs the same every start
     let mut rng = SeededRng::new(0);
-    if let Err(errors) = load_dir(&vm, dir, &mut rng)? {
+    if let Err(errors) = load_sources(&vm, sources, &mut rng) {
         anyhow::bail!("scripts failed to load:\n{errors}");
     }
     collector
@@ -118,9 +146,11 @@ pub fn prepare(
     if !scripts.enabled {
         return Ok(None);
     }
-    let (defs, lock) = define(scripts, &scripts.dir, stock_names(snapshot))?;
+    let sources = read_sources(&scripts.dir)?;
+    let (defs, lock) = define_sources(scripts, &scripts.dir, &sources, stock_names(snapshot))?;
     save_lock(&scripts.dir, &lock);
     tracing::info!(
+        scripts = sources.len(),
         classes = defs.classes.len(),
         items = defs.items.len(),
         shops = defs.shops.len(),
@@ -128,7 +158,12 @@ pub fn prepare(
         help = defs.help.len(),
         "script definitions ready"
     );
-    Ok(Some(Arc::new(ScriptWorld { defs })))
+    Ok(Some(Arc::new(ScriptWorld {
+        defs,
+        sources,
+        lock,
+        memory: scripts.memory_mb as usize * 1024 * 1024,
+    })))
 }
 
 /// Puts the defined records into `snapshot`.
@@ -142,6 +177,15 @@ pub fn apply(sw: &ScriptWorld, snapshot: &mut WorldSnapshot) -> anyhow::Result<(
             messages: &mut snapshot.messages,
         })
         .map_err(|e| anyhow::anyhow!("script definitions don't fit the world:\n{}", e.join("\n")))
+}
+
+/// What the engine needs to run the scripts on its thread.
+pub fn setup(sw: &ScriptWorld) -> silvermere_engine::lua::ScriptSetup {
+    silvermere_engine::lua::ScriptSetup {
+        sources: sw.sources.clone(),
+        memory: sw.memory,
+        lock: sw.lock.clone(),
+    }
 }
 
 /// The HELP topics the scripts defined, for `World::script_help`.

@@ -42,6 +42,7 @@ pub mod gmcp;
 pub mod help;
 pub mod ids;
 pub mod items;
+pub mod lua;
 pub mod metrics;
 pub mod moderation;
 pub mod monsters;

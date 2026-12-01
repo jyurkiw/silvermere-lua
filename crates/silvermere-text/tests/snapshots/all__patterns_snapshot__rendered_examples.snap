@@ -3902,6 +3902,11 @@ script_message
   palette 1: \x1b[79D\x1b[KYou pull the lever. Off in the distance you hear a small click.\r\n
   palette 2: \x1b[79D\x1b[KYou pull the lever. Off in the distance you hear a small click.\r\n
   palette 3: \x1b[79D\x1b[KYou pull the lever. Off in the distance you hear a small click.\r\n
+script_text
+  palette 0: You strike with steel and spell!\r\n
+  palette 1: You strike with steel and spell!\r\n
+  palette 2: You strike with steel and spell!\r\n
+  palette 3: You strike with steel and spell!\r\n
 search_found_dir
   palette 0: \x1b[79D\x1b[KYou found an exit to the west!\r\n
   palette 1: \x1b[79D\x1b[KYou found an exit to the west!\r\n

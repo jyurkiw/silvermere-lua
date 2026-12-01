@@ -1,0 +1,219 @@
+//! The world API scripts call: the Lua prelude that defines `sm.*`, and the operations it
+//! reaches through the VM's op entry, carried out here against `World`.
+
+use silvermere_rules::rng::Rng;
+use silvermere_script::mlua::{FromLua, IntoLua, IntoLuaMulti, Lua, MultiValue, Value};
+use silvermere_script::{Host, Tier};
+use silvermere_text::Msg;
+
+use crate::tell::{Noise, TellBlind, tell_room, tell_user};
+use crate::{SessionId, World};
+
+/// Defines `sm.on`, player handles, `sm.players`, `sm.session` and the tell functions over
+/// the op entry it's called with; returns the pieces the engine keeps.
+pub(super) const PRELUDE: &str = r#"
+local op = ...
+local rawget, setmetatable, tostring, type, error = rawget, setmetatable, tostring, type, error
+
+local hooks = {}
+function sm.on(event, fn)
+  if type(event) ~= 'string' or type(fn) ~= 'function' then
+    error('sm.on(event, function)', 2)
+  end
+  local list = hooks[event]
+  if not list then list = {} hooks[event] = list end
+  list[#list + 1] = { fn = fn, file = sm.__file or '?' }
+end
+
+local Player = {}
+local player_mt = {
+  __index = function(t, k)
+    local m = Player[k]
+    if m ~= nil then return m end
+    return op('player_get', rawget(t, 'id'), k)
+  end,
+  __newindex = function() error('player fields are read-only; use the methods', 2) end,
+  __eq = function(a, b) return rawget(a, 'id') == rawget(b, 'id') end,
+  __tostring = function(t) return 'player ' .. tostring(rawget(t, 'id')) end,
+}
+local function player(id) return setmetatable({ id = id }, player_mt) end
+sm.player = player
+
+function Player.tell(p, text) op('tell', rawget(p, 'id'), tostring(text)) end
+function Player.say_room(p, text) op('say_room', rawget(p, 'id'), tostring(text)) end
+
+function sm.players()
+  local out = {}
+  for i, id in ipairs(op('players')) do out[i] = player(id) end
+  return out
+end
+
+local sessions = {}
+function sm.session(p)
+  local id = type(p) == 'table' and rawget(p, 'id') or p
+  local s = sessions[id]
+  if not s then s = {} sessions[id] = s end
+  return s
+end
+local function forget(id) sessions[id] = nil end
+
+return { hooks = hooks, player = player, forget = forget }
+"#;
+
+/// The world lent to one hook call, and the tier the hook runs at.
+pub(super) struct EngineHost<'w> {
+    pub world: &'w mut World,
+    pub tier: Tier,
+}
+
+fn arg<T: FromLua>(
+    lua: &Lua,
+    args: &MultiValue,
+    i: usize,
+    op: &str,
+) -> silvermere_script::mlua::Result<T> {
+    let v = args.get(i).cloned().unwrap_or(Value::Nil);
+    T::from_lua(v, lua).map_err(|e| {
+        silvermere_script::mlua::Error::runtime(format!("{op}: argument {}: {e}", i + 1))
+    })
+}
+
+fn session_arg(
+    lua: &Lua,
+    args: &MultiValue,
+    op: &str,
+) -> silvermere_script::mlua::Result<SessionId> {
+    let n: i64 = arg(lua, args, 0, op)?;
+    u16::try_from(n)
+        .map(SessionId)
+        .map_err(|_| silvermere_script::mlua::Error::runtime(format!("{op}: no player {n}")))
+}
+
+/// The lowest tier an operation may run at: reading and telling are allowed in any hook.
+fn tier_needed(op: &str) -> Tier {
+    match op {
+        "player_get" | "players" | "tell" | "say_room" => Tier::Blow,
+        _ => Tier::Event,
+    }
+}
+
+const fn rank(t: Tier) -> u8 {
+    match t {
+        Tier::Blow => 0,
+        Tier::Action => 1,
+        Tier::Event => 2,
+        Tier::Load => 3,
+    }
+}
+
+impl Host for EngineHost<'_> {
+    fn rng(&mut self) -> &mut dyn Rng {
+        &mut self.world.rng
+    }
+
+    fn op(
+        &mut self,
+        lua: &Lua,
+        op: &str,
+        args: MultiValue,
+    ) -> silvermere_script::mlua::Result<MultiValue> {
+        if rank(tier_needed(op)) > rank(self.tier) {
+            return Err(silvermere_script::mlua::Error::runtime(format!(
+                "`{op}` isn't allowed in a {:?} hook",
+                self.tier
+            )));
+        }
+        let w = &mut *self.world;
+        match op {
+            "player_get" => {
+                let id = session_arg(lua, &args, op)?;
+                let key: String = arg(lua, &args, 1, op)?;
+                player_field(w, lua, id, &key)?.into_lua_multi(lua)
+            }
+            "players" => {
+                let ids: Vec<i64> = w
+                    .session_ids()
+                    .into_iter()
+                    .filter(|&id| w.is_in_game(id))
+                    .map(|id| i64::from(id.0))
+                    .collect();
+                ids.into_lua_multi(lua)
+            }
+            "tell" => {
+                let id = session_arg(lua, &args, op)?;
+                let text: String = arg(lua, &args, 1, op)?;
+                tell_user(w, id, Msg::ScriptText { text });
+                ().into_lua_multi(lua)
+            }
+            "say_room" => {
+                let id = session_arg(lua, &args, op)?;
+                let text: String = arg(lua, &args, 1, op)?;
+                if let Some(p) = w.session(id).and_then(|s| s.player()) {
+                    let room = silvermere_types::ids::RoomKey {
+                        map: p.map,
+                        room: p.room,
+                    };
+                    tell_room(
+                        w,
+                        room,
+                        [Some(id), None],
+                        Noise::Always,
+                        TellBlind::All,
+                        false,
+                        None,
+                        &Msg::ScriptText { text },
+                    );
+                }
+                ().into_lua_multi(lua)
+            }
+            _ => Err(silvermere_script::mlua::Error::runtime(format!(
+                "no world operation `{op}`"
+            ))),
+        }
+    }
+}
+
+/// One field of a player handle; nil for a player not in the game or an unknown field.
+fn player_field(
+    w: &World,
+    lua: &Lua,
+    id: SessionId,
+    key: &str,
+) -> silvermere_script::mlua::Result<Value> {
+    let Some(p) = w.session(id).and_then(|s| s.player()) else {
+        return Ok(Value::Nil);
+    };
+    let int = |n: i64| Ok(Value::Integer(n));
+    match key {
+        "name" => p.firstname.as_str().into_lua(lua),
+        "full_name" => format!("{} {}", p.firstname, p.lastname)
+            .trim()
+            .into_lua(lua),
+        "level" => int(i64::from(p.level)),
+        "class" => int(i64::from(p.class.0)),
+        "class_name" => w
+            .classes
+            .get(&p.class)
+            .map(|c| c.name.clone())
+            .into_lua(lua),
+        "race" => int(i64::from(p.race.0)),
+        "hp" => int(i64::from(p.hp)),
+        "maxhp" => int(i64::from(p.maxhp)),
+        "mana" => int(i64::from(p.mana)),
+        "maxmana" => int(i64::from(p.maxmana)),
+        "energy" => int(i64::from(p.energy)),
+        "maxenergy" => int(i64::from(p.maxenergy)),
+        "map" => int(i64::from(p.map.0)),
+        "room" => int(i64::from(p.room.0)),
+        "str" => int(i64::from(p.str)),
+        "int" => int(i64::from(p.intel)),
+        "wil" => int(i64::from(p.wil)),
+        "agi" => int(i64::from(p.agi)),
+        "hea" => int(i64::from(p.hea)),
+        "cha" => int(i64::from(p.cha)),
+        "evil" => int(i64::from(p.evil)),
+        "exp" => int(i64::from(p.exp)),
+        "weapon" => int(i64::from(p.weapon.0)),
+        _ => Ok(Value::Nil),
+    }
+}

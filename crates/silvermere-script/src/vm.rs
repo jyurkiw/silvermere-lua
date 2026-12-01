@@ -1,12 +1,12 @@
 //! The Lua state: its sandbox, and calls under a budget with a borrowed random source.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use mlua::chunk::ChunkMode;
 use mlua::{
-    FromLuaMulti, Function, HookTriggers, IntoLuaMulti, Lua, LuaOptions, StdLib, Table, Value,
-    VmState,
+    FromLuaMulti, Function, HookTriggers, IntoLuaMulti, Lua, LuaOptions, MultiValue, StdLib, Table,
+    Value, VmState,
 };
 use silvermere_rules::rng::Rng;
 
@@ -75,8 +75,46 @@ pub struct Outcome<R> {
 /// A sandboxed Lua 5.4 state.
 pub struct Vm {
     lua: Lua,
-    /// The table `math.random` reads its source from; set only during a call.
+    /// The table `math.random` and the world operations read their source from (`f`, `op`);
+    /// set only during a call.
     rng_slot: Table,
+    /// [`Vm::op_entry`].
+    op_entry: Function,
+    /// The calls in progress, innermost last.
+    frames: Rc<RefCell<Vec<Frame>>>,
+}
+
+/// What a call lends its script: the random source, and the world's operations.
+///
+/// The engine implements this over `World`; a plain random source ([`RngHost`]) serves when
+/// a call needs no world (loading, tests).
+pub trait Host {
+    /// The random source `math.random` draws from.
+    fn rng(&mut self) -> &mut dyn Rng;
+    /// One world operation a script asked for (`op`, its arguments); the result goes back
+    /// to the script.
+    fn op(&mut self, lua: &Lua, op: &str, args: MultiValue) -> mlua::Result<MultiValue>;
+}
+
+/// A [`Host`] with a random source and no world: every operation is refused.
+pub struct RngHost<'a>(pub &'a mut dyn Rng);
+
+impl Host for RngHost<'_> {
+    fn rng(&mut self) -> &mut dyn Rng {
+        self.0
+    }
+    fn op(&mut self, _lua: &Lua, op: &str, _args: MultiValue) -> mlua::Result<MultiValue> {
+        Err(mlua::Error::runtime(format!(
+            "`{op}` needs the world, which isn't reachable here"
+        )))
+    }
+}
+
+/// One call in progress: instructions used and its budget.
+#[derive(Debug, Clone, Copy)]
+struct Frame {
+    used: u64,
+    limit: u64,
 }
 
 impl Vm {
@@ -88,12 +126,56 @@ impl Vm {
         lua.set_memory_limit(limits.memory).map_err(lua_err)?;
         let rng_slot = lua.create_table().map_err(lua_err)?;
         sandbox(&lua, &rng_slot).map_err(lua_err)?;
-        Ok(Vm { lua, rng_slot })
+        let op_entry: Function = lua
+            .load(
+                "local slot = ...
+                 return function(op, ...)
+                   local f = slot.op
+                   if f == nil then error('the world is not reachable here', 2) end
+                   return f(op, ...)
+                 end",
+            )
+            .set_name("=silvermere.op")
+            .call(rng_slot.clone())
+            .map_err(lua_err)?;
+        // One hook for the state's life: every call in progress counts each step, so a call
+        // made from inside another (a hook firing from a script's own action) spends both
+        // budgets, and the outer call keeps its budget when the inner one returns.
+        let frames: Rc<RefCell<Vec<Frame>>> = Rc::new(RefCell::new(Vec::new()));
+        let counting = Rc::clone(&frames);
+        lua.set_hook(
+            HookTriggers::new().every_nth_instruction(HOOK_EVERY),
+            move |_lua, _debug| {
+                let mut over = false;
+                for f in counting.borrow_mut().iter_mut() {
+                    f.used += u64::from(HOOK_EVERY);
+                    over |= f.used > f.limit;
+                }
+                if over {
+                    Err(mlua::Error::runtime(BUDGET_MARK))
+                } else {
+                    Ok(VmState::Continue)
+                }
+            },
+        )
+        .map_err(lua_err)?;
+        Ok(Vm {
+            lua,
+            rng_slot,
+            op_entry,
+            frames,
+        })
     }
 
     /// The Lua state, for registering functions and building values.
     pub fn lua(&self) -> &Lua {
         &self.lua
+    }
+
+    /// `function(op, ...)`: the entry a prelude's API functions call to reach the
+    /// [`Host`] of the call in progress; an error outside a call.
+    pub fn op_entry(&self) -> Function {
+        self.op_entry.clone()
     }
 
     /// Runs a script's source (text only, never bytecode) under the load budget.
@@ -114,7 +196,7 @@ impl Vm {
     }
 
     /// Calls `f` with `args` under `budget`, with `math.random` drawing from `rng` for the
-    /// length of the call.
+    /// length of the call and no world.
     pub fn call<R: FromLuaMulti>(
         &self,
         f: &Function,
@@ -122,43 +204,57 @@ impl Vm {
         budget: Budget,
         rng: &mut dyn Rng,
     ) -> Result<Outcome<R>, ScriptError> {
-        let used = Rc::new(Cell::new(0u64));
-        let counter = Rc::clone(&used);
+        self.call_host(f, args, budget, &mut RngHost(rng))
+    }
+
+    /// Calls `f` with `args` under `budget`, lending `host` (random source and world
+    /// operations) for the length of the call. Calls nest: the outer call's source and
+    /// operations come back when an inner one returns.
+    pub fn call_host<R: FromLuaMulti>(
+        &self,
+        f: &Function,
+        args: impl IntoLuaMulti,
+        budget: Budget,
+        host: &mut dyn Host,
+    ) -> Result<Outcome<R>, ScriptError> {
         let limit = budget.0;
-        self.lua
-            .set_hook(
-                HookTriggers::new().every_nth_instruction(HOOK_EVERY),
-                move |_lua, _debug| {
-                    let n = counter.get() + u64::from(HOOK_EVERY);
-                    counter.set(n);
-                    if n > limit {
-                        Err(mlua::Error::runtime(BUDGET_MARK))
-                    } else {
-                        Ok(VmState::Continue)
-                    }
-                },
-            )
-            .map_err(lua_err)?;
+        self.frames.borrow_mut().push(Frame { used: 0, limit });
+        let host = RefCell::new(host);
         let result = self.lua.scope(|scope| {
-            let source =
-                scope.create_function_mut(|_, (m, n): (Option<i64>, Option<i64>)| match random(
-                    &mut *rng, m, n,
-                ) {
+            let source = scope.create_function(|_, (m, n): (Option<i64>, Option<i64>)| {
+                let mut h = host.try_borrow_mut().map_err(|_| {
+                    mlua::Error::runtime("math.random can't run inside a world operation")
+                })?;
+                match random(h.rng(), m, n) {
                     Ok(RandomValue::Float(x)) => Ok(Value::Number(x)),
                     Ok(RandomValue::Int(i)) => Ok(Value::Integer(i)),
                     Err(e) => Err(mlua::Error::runtime(e)),
+                }
+            })?;
+            let op = scope.create_function(|lua, (name, args): (String, MultiValue)| {
+                let mut h = host.try_borrow_mut().map_err(|_| {
+                    mlua::Error::runtime("a world operation can't run inside another")
                 })?;
+                h.op(lua, &name, args)
+            })?;
+            let prev_f: Value = self.rng_slot.raw_get("f")?;
+            let prev_op: Value = self.rng_slot.raw_get("op")?;
             self.rng_slot.raw_set("f", source)?;
+            self.rng_slot.raw_set("op", op)?;
             let r = f.call::<R>(args);
-            self.rng_slot.raw_set("f", Value::Nil)?;
+            self.rng_slot.raw_set("f", prev_f)?;
+            self.rng_slot.raw_set("op", prev_op)?;
             r
         });
-        self.lua.remove_hook();
-        let instructions = used.get();
+        let frame = self
+            .frames
+            .borrow_mut()
+            .pop()
+            .unwrap_or(Frame { used: 0, limit });
         result
             .map(|value| Outcome {
                 value,
-                instructions,
+                instructions: frame.used,
             })
             .map_err(|e| ScriptError::from_lua(&e, limit))
     }

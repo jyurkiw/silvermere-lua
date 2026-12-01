@@ -995,6 +995,11 @@ text = "{text}\r"
 example = { text = "Attack <OPPONENT>" }
 note = "A topic text (the message after its topic string) with the say and yell characters filled in."
 
+[messages.script_text]
+text = "{text}\r"
+example = { text = "You strike with steel and spell!" }
+note = "A line a Lua script sends to a player (sm.tell, a room line): the script's own words, not the original's."
+
 [messages.help_topics_head]
 text = "{@ANSI_NORMAL}The following help topics are currently available: \r"
 pattern = "help_topics"
