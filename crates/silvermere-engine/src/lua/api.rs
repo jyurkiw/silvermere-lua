@@ -40,6 +40,25 @@ local function player(id) return setmetatable({ id = id }, player_mt) end
 sm.player = player
 
 function Player.tell(p, text) op('tell', rawget(p, 'id'), tostring(text)) end
+function Player.wearing(p, location) return op('wearing', rawget(p, 'id'), location) end
+function Player.carries(p) return op('carried', rawget(p, 'id')) end
+
+local Item = {}
+local item_mt = {
+  __index = function(t, k)
+    local m = Item[k]
+    if m ~= nil then return m end
+    return op('item_get', rawget(t, 'number'), k)
+  end,
+  __newindex = function() error('item fields are read-only', 2) end,
+  __eq = function(a, b) return rawget(a, 'number') == rawget(b, 'number') end,
+  __tostring = function(t) return 'item ' .. tostring(rawget(t, 'number')) end,
+}
+function sm.item(n)
+  if type(n) ~= 'number' then error('sm.item(number)', 2) end
+  return setmetatable({ number = n }, item_mt)
+end
+function Item.has_tag(it, tag) return op('item_has_tag', rawget(it, 'number'), tag) end
 function Player.say_room(p, text) op('say_room', rawget(p, 'id'), tostring(text)) end
 
 function sm.players()
@@ -148,7 +167,8 @@ fn session_arg(
 /// The lowest tier an operation may run at: reading and telling are allowed in any hook.
 fn tier_needed(op: &str) -> Tier {
     match op {
-        "player_get" | "players" | "tell" | "say_room" | "saved_get" => Tier::Blow,
+        "player_get" | "players" | "tell" | "say_room" | "saved_get" | "wearing" | "carried"
+        | "item_get" | "item_has_tag" => Tier::Blow,
         // a saved value is a database write: not on every blow
         "saved_set" => Tier::Action,
         _ => Tier::Event,
@@ -224,6 +244,47 @@ impl Host for EngineHost<'_> {
                 }
                 ().into_lua_multi(lua)
             }
+            "wearing" => {
+                let id = session_arg(lua, &args, op)?;
+                let loc: String = arg(lua, &args, 1, op)?;
+                let Some(want) = worn_location(&loc) else {
+                    return Err(silvermere_script::mlua::Error::runtime(format!(
+                        "wearing: no worn location `{loc}`"
+                    )));
+                };
+                let found = w.session(id).and_then(|s| s.player()).and_then(|p| {
+                    p.worn
+                        .iter()
+                        .copied()
+                        .filter(|n| n.0 != 0)
+                        .find(|n| w.items.get(n).is_some_and(|i| i.worn == want))
+                });
+                found.map(|n| i64::from(n.0)).into_lua_multi(lua)
+            }
+            "carried" => {
+                let id = session_arg(lua, &args, op)?;
+                let items: Vec<i64> = w
+                    .session(id)
+                    .and_then(|s| s.player())
+                    .map(|p| p.items.iter().map(|n| i64::from(n.0)).collect())
+                    .unwrap_or_default();
+                items.into_lua_multi(lua)
+            }
+            "item_get" => {
+                let n: i64 = arg(lua, &args, 0, op)?;
+                let key: String = arg(lua, &args, 1, op)?;
+                item_field(w, lua, n, &key)?.into_lua_multi(lua)
+            }
+            "item_has_tag" => {
+                let n: i64 = arg(lua, &args, 0, op)?;
+                let tag: String = arg(lua, &args, 1, op)?;
+                let has = super::host().is_some_and(|h| {
+                    h.tags
+                        .get(&(silvermere_script::Kind::Item, n))
+                        .is_some_and(|t| t.contains(&tag))
+                });
+                has.into_lua_multi(lua)
+            }
             "saved_get" => {
                 let id = session_arg(lua, &args, op)?;
                 let key: String = arg(lua, &args, 1, op)?;
@@ -271,6 +332,47 @@ impl Host for EngineHost<'_> {
                 "no world operation `{op}`"
             ))),
         }
+    }
+}
+
+/// A worn location by its name (`"OffHand"`, `"Torso"`, any case).
+fn worn_location(name: &str) -> Option<silvermere_types::enums::WornLocation> {
+    silvermere_types::enums::WornLocation::ALL
+        .iter()
+        .copied()
+        .find(|l| format!("{l:?}").eq_ignore_ascii_case(name))
+}
+
+fn enum_name(v: impl std::fmt::Debug) -> String {
+    format!("{v:?}")
+}
+
+/// One field of an item handle; nil for an item the world lacks or an unknown field.
+fn item_field(w: &World, lua: &Lua, n: i64, key: &str) -> silvermere_script::mlua::Result<Value> {
+    let Some(it) = i32::try_from(n)
+        .ok()
+        .and_then(|n| w.items.get(&silvermere_types::ids::ItemNo(n)))
+    else {
+        return Ok(Value::Nil);
+    };
+    let int = |v: i64| Ok(Value::Integer(v));
+    match key {
+        "name" => it.name.as_str().into_lua(lua),
+        "type" => enum_name(it.item_type).into_lua(lua),
+        "worn" => enum_name(it.worn).into_lua(lua),
+        "weapon_type" => enum_name(it.wpntype).into_lua(lua),
+        "armour_type" => enum_name(it.armtype).into_lua(lua),
+        "mindmg" => int(i64::from(it.mindmg)),
+        "maxdmg" => int(i64::from(it.maxdmg)),
+        "speed" => int(i64::from(it.speed)),
+        "accuracy" => int(i64::from(it.accuracy)),
+        "ac" => int(i64::from(it.ac)),
+        "dr" => int(i64::from(it.dr)),
+        "strreq" => int(i64::from(it.strreq)),
+        "weight" => int(i64::from(it.weight)),
+        "limit" => int(i64::from(it.limit)),
+        "cost" => int(i64::from(it.cost)),
+        _ => Ok(Value::Nil),
     }
 }
 
