@@ -214,6 +214,35 @@ pub fn engage(
     ac.ring.push_back(RingItem::Session(id));
 }
 
+/// The player keeps only the first of their places in the ring (a round a script made may
+/// have queued them more than once).
+pub(crate) fn keep_one_queued(world: &mut World, id: SessionId) {
+    let mut seen = false;
+    world.autocombat.ring.retain(|r| {
+        if *r != RingItem::Session(id) {
+            return true;
+        }
+        let keep = !seen;
+        seen = true;
+        keep
+    });
+}
+
+/// The player's auto-combat entry goes back to casting `spell` (or melee) with move `mv`,
+/// as it was before a round a script made.
+pub(crate) fn restore_entry(
+    world: &mut World,
+    id: SessionId,
+    casting: bool,
+    spell: SpellNo,
+    mv: Move,
+) {
+    let e = world.autocombat.entry_mut(id);
+    e.casting = casting;
+    e.spell = spell;
+    e.mv = mv;
+}
+
 /// Every slot the player holds is freed and energy above one round is cut (every caller
 /// passes `reset` 1). Nothing is said.
 pub fn kill_autocombat(world: &mut World, id: SessionId) {
@@ -526,6 +555,10 @@ pub fn do_autocombat_for_user(world: &mut World, id: SessionId) -> bool {
             }
         }
         Some(AutoTarget::Monster(m)) => {
+            // a script may make this round itself (a class that casts through its weapon)
+            if crate::lua::combat::take_round(world, id, m) {
+                return true;
+            }
             if e.casting {
                 if world.spells.contains_key(&e.spell) {
                     HOOKS.cast(world, id, e.spell, e.target);

@@ -47,6 +47,8 @@ fn to_table(lua: &Lua, f: &Fighter) -> silvermere_script::mlua::Result<Table> {
     t.set("crit", f.crit)?;
     t.set("defmod", f.defmod)?;
     t.set("hit_pct", f.hit_pct)?;
+    // how much of `crit` a fast blow added (read only: changing it changes nothing)
+    t.set("fast_bonus", f.fast_bonus)?;
     Ok(t)
 }
 
@@ -413,4 +415,141 @@ pub fn run_counters(world: &mut World) {
             });
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Rounds scripts run: a class whose rounds work differently (the War Mage casting through
+// a weapon) takes the player's auto-combat round and builds it from these pieces.
+
+/// `autocombat_round(player, monster, spell)`: before the player's auto-combat round against
+/// a monster, a script may take it (returning `true`) and make it itself with
+/// [`cast_now`], [`attack_round`] and friends. A taken round keeps the player's one place in
+/// the ring and the auto-combat entry as it was (casting stays casting). `spell` is nil for a
+/// melee round.
+pub fn take_round(world: &mut World, id: SessionId, mon: ActiveMonsterId) -> bool {
+    if !has_hooks("autocombat_round") {
+        return false;
+    }
+    let entry = world.autocombat.entry(id);
+    let spell = entry.casting.then_some(entry.spell);
+    let answers = fire(world, "autocombat_round", Tier::Action, |h, lua| {
+        (
+            h.player(id)?,
+            h.monster(mon)?,
+            spell.map(|s| i64::from(s.0)),
+        )
+            .into_lua_multi(lua)
+    });
+    let taken = answers.iter().any(|v| matches!(v, Value::Boolean(true)));
+    if taken {
+        crate::combat::autocombat::keep_one_queued(world, id);
+        if world.autocombat.queued(id) {
+            crate::combat::autocombat::restore_entry(
+                world,
+                id,
+                entry.casting,
+                entry.spell,
+                entry.mv,
+            );
+        }
+    }
+    taken
+}
+
+/// What a cast made from a script did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CastDone {
+    /// "refused" (nothing spent), "cast" (cast, failed or resisted and charged), "killed".
+    pub outcome: &'static str,
+    /// The mana it cost.
+    pub mana_spent: i32,
+}
+
+/// Casts `spell` at `mon` now, as an auto-combat cast, with `chance_add` points on the cast
+/// chance for this cast alone. The player's energy is left as it was: a script that wants
+/// the cast to cost energy spends it ([`spend_energy`]).
+pub fn cast_now(
+    world: &mut World,
+    id: SessionId,
+    spell: silvermere_types::ids::SpellNo,
+    mon: ActiveMonsterId,
+    chance_add: i32,
+) -> Option<CastDone> {
+    let plr = crate::combat::player(world, id)?.clone();
+    let spl = world.spells.get(&spell)?.clone();
+    if let Some(p) = crate::combat::player_mut(world, id) {
+        // enough energy for the cast itself; the round's energy comes back after
+        p.energy = p.energy.max(spl.energy);
+        p.spellcast = p
+            .spellcast
+            .saturating_add(chance_add.clamp(-100, 100) as i16);
+    }
+    let r = crate::spells::autocombat_cast(
+        world,
+        id,
+        spell,
+        Some(crate::combat::AutoTarget::Monster(mon)),
+    );
+    let mana_after = crate::combat::player(world, id).map_or(plr.mana, |p| p.mana);
+    if let Some(p) = crate::combat::player_mut(world, id) {
+        p.spellcast = plr.spellcast;
+        p.energy = plr.energy;
+    }
+    let outcome = match r.outcome {
+        crate::spells::cast::CastOutcome::Refused => "refused",
+        crate::spells::cast::CastOutcome::KilledTarget => "killed",
+        _ => "cast",
+    };
+    Some(CastDone {
+        outcome,
+        mana_spent: i32::from(plr.mana) - i32::from(mana_after),
+    })
+}
+
+/// Takes `n` energy from the player (not below 0).
+pub fn spend_energy(world: &mut World, id: SessionId, n: i32) {
+    if let Some(p) = crate::combat::player_mut(world, id) {
+        p.energy = p
+            .energy
+            .saturating_sub(n.clamp(0, i32::from(u16::MAX)) as u16);
+    }
+}
+
+/// The player's blows at `mon` with the energy they have, as an auto-combat round makes
+/// them; with `no_cast_extra` the blows don't cost the after-casting extra.
+pub fn attack_round(world: &mut World, id: SessionId, mon: ActiveMonsterId, no_cast_extra: bool) {
+    let settings = crate::combat::player(world, id).map(|p| p.settings);
+    if no_cast_extra && let Some(p) = crate::combat::player_mut(world, id) {
+        p.settings
+            .insert(silvermere_types::flags::PlayerSettings::CANCAST);
+    }
+    crate::combat::attack_user_monster(
+        world,
+        id,
+        mon,
+        Move::Attack,
+        Move::Attack,
+        crate::combat::Mode::Auto,
+    );
+    if let (Some(p), Some(s)) = (crate::combat::player_mut(world, id), settings) {
+        p.settings = s;
+    }
+}
+
+/// The player's first blow of a round as the game works it out (no after-casting extra):
+/// its energy, the critical chance and how much of that a fast blow added.
+pub fn blow_preview(world: &mut World, id: SessionId) -> Option<(u32, i32, i32)> {
+    let mut fresh = crate::combat::player(world, id)?.clone();
+    fresh
+        .settings
+        .insert(silvermere_types::flags::PlayerSettings::CANCAST);
+    let (f, _) = crate::combat::player_side(
+        world,
+        id,
+        &fresh,
+        Move::Attack,
+        Move::Attack,
+        silvermere_rules::combat::AlignGroup::Neutral,
+    )?;
+    Some((f.energy, f.crit, f.fast_bonus))
 }
