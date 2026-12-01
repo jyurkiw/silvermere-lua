@@ -158,6 +158,8 @@ pub struct WorldSnapshot {
     pub bank_books: Vec<(AccountId, BankBook)>,
     pub profiles: Vec<(AccountId, PermanentRecord)>,
     pub evil_points: Vec<(AccountId, EvilRecord)>,
+    /// The Lua scripts' saved values: (account, key, encoded value).
+    pub script_state: Vec<(AccountId, String, String)>,
     /// The characters with the most experience, best first, for the top list
     /// (`top_by_exp(NTOPLIST)` in `silvermere-db`).
     pub top_characters: Vec<Character>,
@@ -253,6 +255,9 @@ pub struct World {
     /// The Lua scripts to run on the engine thread (`crate::lua::start`); `None` with
     /// scripts off.
     pub script_setup: Option<std::sync::Arc<crate::lua::ScriptSetup>>,
+    /// The Lua scripts' saved values per account (`sm.saved`), written back through the
+    /// persistence worker as they change.
+    pub script_state: BTreeMap<AccountId, BTreeMap<String, String>>,
     /// The occupied-room table, always [`NOCCROOMS`] entries.
     pub occupied: Vec<OccRoom>,
     /// Whether the room cache has an empty slot after the start-up's walk over every
@@ -381,6 +386,7 @@ impl World {
             rng: SeededRng::new(seed),
             script_help: Vec::new(),
             script_setup: None,
+            script_state: BTreeMap::new(),
             config,
             compat: Compat::default(),
             rooms: BTreeMap::new(),
@@ -466,6 +472,13 @@ impl World {
             .collect();
         world.profiles = snapshot.profiles.iter().cloned().collect();
         world.evil_points = snapshot.evil_points.iter().cloned().collect();
+        for (account, key, value) in &snapshot.script_state {
+            world
+                .script_state
+                .entry(*account)
+                .or_default()
+                .insert(key.clone(), value.clone());
+        }
         world.topten = TopTen::rebuild(&snapshot.top_characters);
         world.replace_content(&snapshot);
         world.room_cache_free =
@@ -642,6 +655,11 @@ impl World {
         if !self.touched.contains(&id) {
             self.touched.push(id);
         }
+    }
+
+    /// Takes the outputs queued so far (tests of handlers run without the event loop).
+    pub fn take_outbox(&mut self) -> Vec<crate::event_loop::EngineOutput> {
+        std::mem::take(&mut self.outbox)
     }
 
     /// Announces the session the engine opened for `conn`; goes out before any write of

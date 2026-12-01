@@ -429,6 +429,12 @@ pub enum PersistRequest {
     DeleteProfile(silvermere_types::ids::AccountId),
     /// Delete the account's kept evil points (the sysop menu's C, T-055).
     DeleteEvilPoints(silvermere_types::ids::AccountId),
+    /// A Lua script's saved value for a character (`sm.saved`): set, or deleted (`None`).
+    ScriptState {
+        account: silvermere_types::ids::AccountId,
+        key: String,
+        value: Option<String>,
+    },
     /// A sysop's jail ended: delete its `account_sanctions` row, unless the row now holds
     /// another one (its `until`, Unix seconds, differs).
     LiftSanction {
