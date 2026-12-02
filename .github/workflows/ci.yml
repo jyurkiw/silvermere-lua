@@ -84,6 +84,12 @@ jobs:
     name: ci (lint, test sqlite, test postgres subset)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The stock zip's private mirror (S3, reached through the AWS_ROLE_ARN role by OIDC). Set
+    # at the job so a step's `if` can read it: a step's own `env` isn't there yet when its
+    # `if` is decided.
+    env:
+      HAS_AWS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
+      STOCK_S3: s3://jyurkiw-mmud-ci-artifacts-618536401898-us-east-2-an/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
     services:
       postgres:
         image: postgres:16
@@ -118,21 +124,19 @@ jobs:
           key: stock-${{ steps.stock.outputs.sha }}
       - name: Configure AWS Credentials
         if: steps.stock-cache.outputs.cache-hit != 'true' && env.HAS_AWS_ROLE == 'true'
-        env:
-          HAS_AWS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: us-east-2
-      - name: Stock data (download when not cached, check)
-        env:
-          HAS_AWS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
+      # The publisher's server refuses GitHub-hosted runners: a cache miss copies the zip from
+      # the private mirror when the role is set; fetch-stock.sh then checks its sha256 (and
+      # downloads from the publisher only when there's still no good copy).
+      - name: Stock data (copy from the mirror when not cached, check)
         run: |
-          if [ ! -f ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip ]; then
-            if [ "$HAS_AWS_ROLE" = "true" ]; then
-              mkdir -p ~/.cache/silvermere/stock
-              aws s3 cp s3://jyurkiw-mmud-ci-artifacts-618536401898-us-east-2-an/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
-            fi
+          zip=~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
+          if [ ! -f "$zip" ] && [ "$HAS_AWS_ROLE" = "true" ]; then
+            mkdir -p "$(dirname "$zip")"
+            aws s3 cp --no-progress "$STOCK_S3" "$zip"
           fi
           tools/differential/fetch-stock.sh
       - run: cargo fmt --all --check
