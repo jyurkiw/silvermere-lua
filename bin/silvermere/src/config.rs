@@ -30,6 +30,31 @@ pub struct Config {
     pub backup: BackupCfg,
     /// `[admin]`: the admin API's tokens (`[[admin.tokens]]`).
     pub admin: AdminCfg,
+    /// `[scripts]`: the Lua scripts (classes, items, loot) and their limits.
+    pub scripts: ScriptsCfg,
+}
+
+/// `[scripts]`: Lua scripts loaded at start. Off by default, so a stock settings file
+/// behaves as before scripting existed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScriptsCfg {
+    /// Load the scripts in `dir` at start.
+    pub enabled: bool,
+    /// The folder of `*.lua` scripts; relative to the working directory.
+    pub dir: PathBuf,
+    /// The most memory the scripts may hold, in MiB.
+    pub memory_mb: u32,
+}
+
+impl Default for ScriptsCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            dir: PathBuf::from("./scripts"),
+            memory_mb: 64,
+        }
+    }
 }
 
 /// `[admin]`.
@@ -286,6 +311,7 @@ impl Default for Config {
             logging: LoggingCfg::default(),
             backup: BackupCfg::default(),
             admin: AdminCfg::default(),
+            scripts: ScriptsCfg::default(),
         }
     }
 }
@@ -571,6 +597,12 @@ impl Config {
         }
         if let Err(e) = crate::backups::hook::split(&b.after) {
             return Err(format!("backup.after: {e}"));
+        }
+        if !(1..=4096).contains(&self.scripts.memory_mb) {
+            return Err(format!(
+                "scripts.memory_mb = {} is out of range; allowed 1..=4096",
+                self.scripts.memory_mb
+            ));
         }
         for (i, t) in self.admin.tokens.iter().enumerate() {
             if t.name.trim().is_empty() || t.scopes.is_empty() {

@@ -1,0 +1,186 @@
+//! Loading a directory of scripts.
+//!
+//! Every `*.lua` file under the directory (dot files and dot directories skipped) runs once,
+//! in order of its path, each under the load budget. A file can pull another in first with
+//! `sm.require("classes.common")` (dots for slashes, no extension); it runs once and
+//! `sm.require` returns what it returned (or `true`), the same value every later time. A
+//! file that fails is reported and the rest still run, so `scripts check` lists every
+//! problem at once.
+
+use std::path::{Path, PathBuf};
+
+use mlua::chunk::ChunkMode;
+use mlua::{Function, Table, Value};
+use silvermere_rules::rng::Rng;
+
+use crate::{ScriptError, Tier, Vm};
+
+/// The scripts a directory held, in the order they ran.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Loaded {
+    /// Each file's path under the directory, with `/` separators.
+    pub files: Vec<String>,
+}
+
+/// The files that failed, each with its error, in the order they ran.
+#[derive(Debug, Default)]
+pub struct LoadErrors(pub Vec<(String, ScriptError)>);
+
+impl std::fmt::Display for LoadErrors {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, (file, e)) in self.0.iter().enumerate() {
+            if i > 0 {
+                writeln!(f)?;
+            }
+            write!(f, "{file}: {e}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for LoadErrors {}
+
+/// Why a directory couldn't be read at all.
+#[derive(Debug, thiserror::Error)]
+#[error("scripts directory {dir}: {source}")]
+pub struct DirError {
+    pub dir: PathBuf,
+    #[source]
+    pub source: std::io::Error,
+}
+
+/// The `*.lua` files under `dir`, as sorted relative paths with `/` separators.
+pub fn script_files(dir: &Path) -> Result<Vec<String>, DirError> {
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out).map_err(|source| DirError {
+        dir: dir.to_path_buf(),
+        source,
+    })?;
+    out.sort();
+    Ok(out)
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            walk(root, &path, out)?;
+        } else if name.ends_with(".lua") {
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            let parts: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            out.push(parts.join("/"));
+        }
+    }
+    Ok(())
+}
+
+/// Reads and runs every script under `dir` into `vm`.
+pub fn load_dir(
+    vm: &Vm,
+    dir: &Path,
+    rng: &mut dyn Rng,
+) -> Result<Result<Loaded, LoadErrors>, DirError> {
+    let files = script_files(dir)?;
+    let mut sources = Vec::with_capacity(files.len());
+    for f in &files {
+        let text = std::fs::read_to_string(dir.join(f)).map_err(|source| DirError {
+            dir: dir.join(f),
+            source,
+        })?;
+        sources.push((f.clone(), text));
+    }
+    Ok(load_sources(vm, &sources, rng))
+}
+
+/// Runs `sources` (path, text) into `vm`, in the order given.
+pub fn load_sources(
+    vm: &Vm,
+    sources: &[(String, String)],
+    rng: &mut dyn Rng,
+) -> Result<Loaded, LoadErrors> {
+    let runner = match install_require(vm, sources) {
+        Ok(r) => r,
+        Err(e) => {
+            return Err(LoadErrors(vec![(
+                "(loader)".into(),
+                ScriptError::from_lua(&e, 0),
+            )]));
+        }
+    };
+    let mut loaded = Loaded::default();
+    let mut errors = LoadErrors::default();
+    for (path, _) in sources {
+        match vm.call::<Value>(&runner, path.as_str(), Tier::Load.budget(), rng) {
+            Ok(_) => loaded.files.push(path.clone()),
+            Err(e) => errors.0.push((path.clone(), e)),
+        }
+    }
+    if errors.0.is_empty() {
+        Ok(loaded)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Puts `sm.require` in place over `sources` and returns the function that runs one file
+/// by its path.
+fn install_require(vm: &Vm, sources: &[(String, String)]) -> mlua::Result<Function> {
+    let lua = vm.lua();
+    let src: Table = lua.create_table()?;
+    for (path, text) in sources {
+        src.raw_set(path.as_str(), text.as_str())?;
+    }
+    let compile = lua.create_function(|lua, (path, text): (String, String)| {
+        lua.load(text)
+            .set_name(format!("@{path}"))
+            .set_mode(ChunkMode::Text)
+            .into_function()
+    })?;
+    let sm: Table = match lua.globals().raw_get::<Value>("sm")? {
+        Value::Table(t) => t,
+        _ => {
+            let t = lua.create_table()?;
+            lua.globals().raw_set("sm", t.clone())?;
+            t
+        }
+    };
+    let (require, run): (Function, Function) = lua
+        .load(
+            "local sources, compile = ...
+             local loaded, loading = {}, {}
+             local function run(path)
+               local v = loaded[path]
+               if v ~= nil then return v end
+               if loading[path] then error('scripts require each other: ' .. path, 0) end
+               local text = sources[path]
+               if text == nil then error('no script ' .. path, 0) end
+               loading[path] = true
+               local ok, r = pcall(function() return compile(path, text)() end)
+               loading[path] = nil
+               if not ok then error(r, 0) end
+               if r == nil then r = true end
+               loaded[path] = r
+               return r
+             end
+             local function require(name)
+               if type(name) ~= 'string' or name:find('[/\\\\]') or name:find('%.%.') then
+                 error('sm.require takes a name like \"classes.common\"', 2)
+               end
+               return run((name:gsub('%.', '/')) .. '.lua')
+             end
+             return require, run",
+        )
+        .set_name("=silvermere.require")
+        .call((src, compile))?;
+    sm.raw_set("require", require)?;
+    Ok(run)
+}

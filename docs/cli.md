@@ -77,6 +77,14 @@ silvermere setup [--yes]
 
 Refuses while a server runs on the store (it writes the world).
 
+## `silvermere scripts`
+
+The Lua scripts in `[scripts] dir` (see [config.md](config.md)).
+
+| Command | What it does |
+|---|---|
+| `silvermere scripts check [--dir DIR]` | Loads every `*.lua` script the way `serve` does at start, without a database or a server, and prints each file that fails with its error, or how many loaded. `--dir` checks another folder than `scripts.dir`. Exits 1 when any script fails. |
+
 ## `silvermere service`
 
 The systemd service (Linux): `install` or `uninstall`. Details:

@@ -856,6 +856,7 @@ pub fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> anyhow::Result
             &config::config_target(cli.data_dir.as_deref(), &cli.overrides()),
         ),
         Healthcheck(a) => Ok(commands::healthcheck::run(a)),
+        Scripts { action } => commands::scripts::run(&cfg, action),
         Service { .. } | Settings { .. } | Web { .. } => unreachable!("dispatched above"),
     }
 }

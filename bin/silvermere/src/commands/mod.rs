@@ -11,6 +11,7 @@ pub mod healthcheck;
 pub mod import;
 pub mod migrate;
 pub mod restore;
+pub mod scripts;
 pub mod serve;
 pub mod service;
 pub mod sysop;
