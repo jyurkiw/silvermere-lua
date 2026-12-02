@@ -4,6 +4,8 @@
 //! without starting the server, and lists each problem. Stock names (`sm.stock`) are looked
 //! up in the imported world when the database has one; without a world those lookups fail
 //! and say so. New record names are written to `ids.lock` as at start.
+//!
+//! `scripts install` and `scripts list` manage script packs (see `crate::packs`).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -24,6 +26,14 @@ pub enum ScriptsCmd {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
+    /// Install a script pack and the packs it needs from a git host or an archive link,
+    /// e.g. `jyurkiw/silvermere-modules:armsman`.
+    Install {
+        /// `[host/]owner/repo[:folder][@ref]`, or a link to a `.tar.gz`.
+        source: String,
+    },
+    /// List the installed script packs.
+    List,
 }
 
 /// Runs a `scripts` subcommand.
@@ -41,6 +51,31 @@ pub fn run(cfg: &Config, action: &ScriptsCmd) -> anyhow::Result<ExitCode> {
                 stock.unwrap_or_default(),
                 &mut std::io::stdout(),
             ))
+        }
+        ScriptsCmd::Install { source } => {
+            let stock = read_stock_names(cfg);
+            if stock.is_none() {
+                println!("no imported world found: stock names (sm.stock) can't be checked");
+            }
+            let fetcher = crate::packs::fetch::Fetcher::default();
+            let mut out = std::io::stdout();
+            match crate::packs::install::install(
+                &cfg.scripts,
+                source,
+                stock.unwrap_or_default(),
+                &fetcher,
+                &mut out,
+            ) {
+                Ok(_) => Ok(ExitCode::SUCCESS),
+                Err(e) => {
+                    eprintln!("{e:#}");
+                    Ok(ExitCode::from(1))
+                }
+            }
+        }
+        ScriptsCmd::List => {
+            crate::packs::install::list(&cfg.scripts.dir, &mut std::io::stdout())?;
+            Ok(ExitCode::SUCCESS)
         }
     }
 }

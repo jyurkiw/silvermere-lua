@@ -115,7 +115,22 @@ depends = ["armsman-weapons"]  # other packs it needs
 - **The checks:** before any script runs, at start and in `scripts check`, each folder under `scripts/packs/` must have a `pack.toml` whose `name` is the folder. `requires` must include this build's script API version (1), and every pack in `depends` must be installed. Any problem stops the start, naming the pack.
 - `scripts check` lists the packs it loaded, with their versions.
 
-Installing packs from a git host is designed in [design/script-packs.md](../design/script-packs.md) and not built yet. Until it is, copy a pack's folder into `scripts/packs/`.
+#### Installing packs
+
+```bash
+silvermere scripts install jyurkiw/silvermere-modules:armsman   # a folder of a GitHub repo
+silvermere scripts install gitlab.com/me/packs:loot@v2.0.0      # another host, at a tag
+silvermere scripts install http://pi.lan:3000/me/classes        # a self-hosted Gitea or Forgejo
+silvermere scripts install https://example.com/armsman.tar.gz   # an archive link
+silvermere scripts list
+```
+
+- **A source** is `[host/]owner/repo[:folder][@ref]`. With no host it's `scripts.packs.default_host` (GitHub). With no folder the whole repository is the pack. With no ref it's the newest release tag, or the default branch when the repository has no tags. GitHub, GitLab, Bitbucket, Gitea and Forgejo are known; a self-hosted host is recognised by asking it, or named under `[scripts.packs.hosts]` with its `kind` and a `token_env` for private repositories (see [config.md](config.md)).
+- **What `install` does:** it downloads the archive once, unpacks the pack and each pack in its `depends` (a folder beside it in the same repository first, else the `source` the manifest gives) into `scripts/packs/<name>/`, then runs the same check as `scripts check`. If anything fails, the new folders are removed and nothing changes. Otherwise it writes the packs to `scripts/packs.lock` (full URL, ref, commit, checksum) and their new names to `ids.lock`. A pack already installed is refused. Restart the server to load what was installed.
+- **What's unpacked:** `.lua` files, `pack.toml`, and text files such as README and LICENSE. A path that would land outside the pack's folder stops the install, as does an archive over 64 MiB.
+- **Plain `http://`** works, with a warning: anyone between you and the host can change what you get.
+- **`scripts list`** shows each pack's version, ref, commit and source, and flags a pack edited since it was installed, one copied in by hand (not in `packs.lock`), and one whose folder is gone.
+- A pack can still be copied into `scripts/packs/` by hand. `update` and `remove` come next ([design/script-packs.md](../design/script-packs.md)); until then, delete a pack's folder and its `packs.lock` entry to remove it.
 
 ## Hooks
 
