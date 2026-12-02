@@ -75,7 +75,8 @@ token_env = "PI_GITEA_TOKEN"          # optional: the variable holding a token, 
 ```
 
 - **Tokens** come from the environment variable a host names, never from the file. GitHub falls back to `GITHUB_TOKEN`, GitLab to `GITLAB_TOKEN`.
-- **Plain HTTP** is allowed for hosts under `[scripts.packs.hosts]` and for sources written with `http://`. Anywhere else, `https://` is used. A typo can't fetch scripts unencrypted from the internet, and a Gitea on the home network works. (Open: see Decisions.)
+- **HTTP and HTTPS** both work, for any host. A source or a configured `url` written with `http://` or `https://` uses that scheme. A host given without one (`pi.lan:3000/jeff/classes`) uses `https://`, with no quiet fall-back to `http://`, so an attacker can't downgrade the connection. Write `http://` (or configure the host) to use it.
+- **HTTP warning:** a download over plain `http://` prints a warning naming the host. The lock file's checksum still has to match on every reinstall.
 
 ## Commands
 
@@ -163,6 +164,10 @@ silvermere-classes/
 
 ## Decisions
 
-1. **Plain HTTP:** only for configured hosts and explicit `http://` (proposed), or anywhere with a warning?
-2. **No `@ref`:** the newest release tag (proposed), or the default branch?
-3. **A registry** (a list of known packs, so `scripts install armsman` works with no source): later, not now (proposed).
+Settled: HTTP and HTTPS both work for any host (see silvermere.toml), and `//` separates the folder.
+
+Open:
+
+
+1. **No `@ref`:** the newest release tag (proposed), or the default branch?
+2. **A registry** (a list of known packs, so `scripts install armsman` works with no source): later, not now (proposed).
