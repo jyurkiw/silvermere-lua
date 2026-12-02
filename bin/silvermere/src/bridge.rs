@@ -47,6 +47,7 @@ async fn read_snapshot(db: &Db) -> anyhow::Result<WorldSnapshot> {
         profiles: Vec::new(),
         evil_points: Vec::new(),
         script_state: db.script_state().all().await?,
+        script_world_state: db.script_world_state().all().await?,
         top_characters: db
             .characters()
             .top_by_exp(NTOPLIST)

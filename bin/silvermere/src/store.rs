@@ -306,6 +306,9 @@ async fn handle(
                 })
                 .await?;
         }
+        Job::Persist(PersistRequest::ScriptWorldState { key, value }) => {
+            persist.send(Write::ScriptWorldState { key, value }).await?;
+        }
         Job::Persist(PersistRequest::LiftSanction {
             account,
             kind,

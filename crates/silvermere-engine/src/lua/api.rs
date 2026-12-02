@@ -180,6 +180,33 @@ function sm.saved(p, pack)
   return setmetatable({ [SAVED_ID] = id, [SAVED_PACK] = pack }, saved_mt)
 end
 
+-- values for the whole world: the same, with no character
+local world_methods = {}
+function world_methods.update(t, k, fn)
+  local v = fn(t[k])
+  t[k] = v
+  return v
+end
+function world_methods.keys(t)
+  return op('saved_world_keys', rawget(t, SAVED_PACK))
+end
+local world_mt = {
+  __index = function(t, k)
+    local m = world_methods[k]
+    if m ~= nil then return m end
+    return op('saved_world_get', tostring(k), nil, rawget(t, SAVED_PACK))
+  end,
+  __newindex = function(t, k, v)
+    if world_methods[k] ~= nil then
+      error("sm.saved_world: '" .. k .. "' is a method, so it can't be a key", 2)
+    end
+    op('saved_world_set', tostring(k), v, rawget(t, SAVED_PACK))
+  end,
+}
+function sm.saved_world(pack)
+  return setmetatable({ [SAVED_PACK] = pack }, world_mt)
+end
+
 -- clauses a text script's `lua <name>` runs
 local clauses = {}
 function sm.clause(name, fn)
@@ -303,7 +330,8 @@ fn monster_arg(
 /// The lowest tier an operation may run at: reading and telling are allowed in any hook.
 fn tier_needed(op: &str) -> Tier {
     match op {
-        "player_get" | "players" | "tell" | "say_room" | "saved_get" | "saved_keys" | "wearing" | "carried"
+        "player_get" | "players" | "tell" | "say_room" | "saved_get" | "saved_keys"
+        | "saved_world_get" | "saved_world_keys" | "wearing" | "carried"
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
@@ -312,7 +340,7 @@ fn tier_needed(op: &str) -> Tier {
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // a saved value is a database write: not on every blow
-        "saved_set" => Tier::Action,
+        "saved_set" | "saved_world_set" => Tier::Action,
         _ => Tier::Event,
     }
 }
@@ -624,15 +652,7 @@ impl Host for EngineHost<'_> {
                 let scope = saved_scope(lua, &args, 1, op)?;
                 let keys: Vec<String> = account_of(w, id)
                     .and_then(|a| w.script_state.get(&a))
-                    .map(|m| {
-                        m.keys()
-                            .filter_map(|k| match (&scope, k.split_once(':')) {
-                                (Some(p), Some((kp, rest))) if kp == p => Some(rest.to_string()),
-                                (None, None) => Some(k.clone()),
-                                _ => None,
-                            })
-                            .collect()
-                    })
+                    .map(|m| m.keys().filter_map(|k| scoped_key(&scope, k)).collect())
                     .unwrap_or_default();
                 keys.into_lua_multi(lua)
             }
@@ -663,6 +683,56 @@ impl Host for EngineHost<'_> {
                 }
                 ().into_lua_multi(lua)
             }
+            "saved_world_get" => {
+                let key = SavedKey::from(lua, &args, 0, 2, op, "sm.saved_world")?;
+                match w.script_world_state.get(&key.stored) {
+                    Some(text) => silvermere_script::saved::decode(lua, text)?.into_lua_multi(lua),
+                    None => ().into_lua_multi(lua),
+                }
+            }
+            "saved_world_keys" => {
+                let scope = saved_scope(lua, &args, 0, op)?;
+                let keys: Vec<String> = w
+                    .script_world_state
+                    .keys()
+                    .filter_map(|k| scoped_key(&scope, k))
+                    .collect();
+                keys.into_lua_multi(lua)
+            }
+            "saved_world_set" => {
+                let key = SavedKey::from(lua, &args, 0, 2, op, "sm.saved_world")?;
+                if !key.own {
+                    return Err(silvermere_script::mlua::Error::runtime(format!(
+                        "sm.saved_world: pack `{}`'s values can only be read by other scripts",
+                        key.pack.as_deref().unwrap_or("")
+                    )));
+                }
+                let raw = args.get(1).cloned().unwrap_or(Value::Nil);
+                let value = silvermere_script::saved::encode(&raw).map_err(|e| {
+                    silvermere_script::mlua::Error::runtime(format!(
+                        "sm.saved_world: {}: {e}",
+                        key.bare
+                    ))
+                })?;
+                let changed = match &value {
+                    Some(v) => {
+                        w.script_world_state
+                            .insert(key.stored.clone(), v.clone())
+                            .as_ref()
+                            != Some(v)
+                    }
+                    None => w.script_world_state.remove(&key.stored).is_some(),
+                };
+                if changed {
+                    w.outbox.push(crate::event_loop::EngineOutput::Persist(
+                        crate::event_loop::PersistRequest::ScriptWorldState {
+                            key: key.stored,
+                            value,
+                        },
+                    ));
+                }
+                ().into_lua_multi(lua)
+            }
             _ => Err(silvermere_script::mlua::Error::runtime(format!(
                 "no world operation `{op}`"
             ))),
@@ -687,19 +757,32 @@ impl SavedKey {
     /// From an operation's arguments: the session, the key, the value (for a write), then
     /// the pack a script named with `sm.saved(p, pack)`, if any.
     fn new(lua: &Lua, args: &MultiValue, op: &str) -> silvermere_script::mlua::Result<SavedKey> {
-        let bare: String = arg(lua, args, 1, op)?;
+        SavedKey::from(lua, args, 1, 3, op, "sm.saved")
+    }
+
+    /// The key from argument `key_at` and the named pack from argument `pack_at`; `what`
+    /// names the call in errors.
+    fn from(
+        lua: &Lua,
+        args: &MultiValue,
+        key_at: usize,
+        pack_at: usize,
+        op: &str,
+        what: &str,
+    ) -> silvermere_script::mlua::Result<SavedKey> {
+        let bare: String = arg(lua, args, key_at, op)?;
         if bare.is_empty() || bare.len() > 64 || bare.contains(':') {
             return Err(silvermere_script::mlua::Error::runtime(format!(
-                "sm.saved: `{bare}`: a key is 1-64 characters, with no `:`"
+                "{what}: `{bare}`: a key is 1-64 characters, with no `:`"
             )));
         }
         let caller = silvermere_script::define::script_pack(lua);
-        let named: Option<String> = arg(lua, args, 3, op)?;
+        let named: Option<String> = arg(lua, args, pack_at, op)?;
         if let Some(p) = &named
             && !silvermere_script::pack::valid_pack_name(p)
         {
             return Err(silvermere_script::mlua::Error::runtime(format!(
-                "sm.saved: `{p}` isn't a pack name"
+                "{what}: `{p}` isn't a pack name"
             )));
         }
         let own = named.is_none() || named == caller;
@@ -739,6 +822,16 @@ fn saved_scope(
         ),
         Some(p) => Ok(Some(p)),
         None => Ok(silvermere_script::define::script_pack(lua)),
+    }
+}
+
+/// The script's key for stored key `k` if it belongs to `scope` (a pack, or `None` for
+/// loose scripts' bare keys).
+fn scoped_key(scope: &Option<String>, k: &str) -> Option<String> {
+    match (scope, k.split_once(':')) {
+        (Some(p), Some((kp, rest))) if kp == p => Some(rest.to_string()),
+        (None, None) => Some(k.to_string()),
+        _ => None,
     }
 }
 

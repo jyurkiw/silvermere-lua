@@ -450,7 +450,7 @@ and a real place to keep state.
 |---|---|---|
 | The `lua` clause in any text block, reached from room commands and exits, `ASK`/`GREET` answers, spell and item text blocks, and death texts | `scripts/actions.rs`, run by `movement/move_user.rs`, `commands/ask_greet.rs`, `spells/cast.rs`, `combat/kill_user.rs` | quest steps at the places and people the stock quests use |
 | Lua and stock clauses on one line: `checkitem 1234:takeitem 1234:lua reward`; a failed check or a `false` stops the line | `scripts/actions.rs` | stock item checks and removal, Lua logic |
-| `sm.saved(p)`: strings, numbers and booleans kept with the character, written by the persist worker | migration `1000_script_state`, `db/src/repo/script_state.rs`, `db/src/persist.rs` | quest progress that survives logoff and restarts, without ability slots or flags |
+| `sm.saved(p)`: strings, numbers, booleans and tables of them kept with the character, and `sm.saved_world()` for the whole world, written by the persist worker | migrations `1000_script_state` and `1001_script_world_state`, `db/src/repo/script_state.rs`, `db/src/repo/script_world_state.rs`, `db/src/persist.rs` | quest progress that survives logoff and restarts, without ability slots or flags; state shared by everyone |
 | `monster_loot` with the killer | `combat/kill_monster.rs` | kill counts |
 | `sm.command`, with `p.map` and `p.room` | `commands/input.rs` | new quest verbs, in a place or anywhere (`QUESTS` to list progress) |
 | `p:give(item)`, `p:carries()`, `p:tell`, `p:say_room` | `lua/api.rs` | rewards, checks, dialogue |

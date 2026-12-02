@@ -48,6 +48,8 @@ struct Stored {
     evil_points: Vec<(AccountId, EvilRecord)>,
     #[serde(default)]
     script_state: Vec<(AccountId, String, String)>,
+    #[serde(default)]
+    script_world_state: Vec<(String, String)>,
     top_characters: Vec<Character>,
 }
 
@@ -71,6 +73,7 @@ impl From<WorldSnapshot> for Stored {
             profiles,
             evil_points,
             script_state,
+            script_world_state,
             top_characters,
         } = s;
         Self {
@@ -91,6 +94,7 @@ impl From<WorldSnapshot> for Stored {
             profiles,
             evil_points,
             script_state,
+            script_world_state,
             top_characters,
         }
     }
@@ -116,6 +120,7 @@ impl From<Stored> for WorldSnapshot {
             profiles,
             evil_points,
             script_state,
+            script_world_state,
             top_characters,
         } = s;
         Self {
@@ -136,6 +141,7 @@ impl From<Stored> for WorldSnapshot {
             profiles,
             evil_points,
             script_state,
+            script_world_state,
             top_characters,
         }
     }

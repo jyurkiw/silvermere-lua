@@ -350,3 +350,111 @@ fn another_packs_values_are_read_only_and_keys_have_no_colon() {
     drop(stats);
     lua::stop();
 }
+
+const HARVEST: &str = r#"
+sm.on('w_set', function(p)
+  local w = sm.saved_world()
+  w.day = 3
+  w.top = { 'Gorin', 'Kai' }
+end)
+sm.on('w_get', function(p)
+  local w = sm.saved_world()
+  local top = w.top
+  top[1] = 'nobody'   -- a copy
+  local after = w:update('day', function(d) return d + 1 end)
+  return { w.day, after, w.top[1], table.concat(w:keys(), ',') }
+end)
+sm.on('w_clear', function(p) sm.saved_world().day = nil end)
+"#;
+
+const OTHER: &str = r#"
+sm.on('w_peek', function(p) return sm.saved_world('harvest').day end)
+sm.on('w_poke', function(p) sm.saved_world('harvest').day = 99 end)
+sm.on('w_mine', function(p)
+  sm.saved_world().day = 1
+  return table.concat(sm.saved_world():keys(), ',')
+end)
+"#;
+
+fn world_writes(world: &mut World) -> Vec<(String, Option<String>)> {
+    world
+        .take_outbox()
+        .into_iter()
+        .filter_map(|o| match o {
+            EngineOutput::Persist(PersistRequest::ScriptWorldState { key, value }) => {
+                Some((key, value))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn world_values_are_shared_per_pack_and_saved() {
+    let mut w = tiny_world(4);
+    scripted_files(
+        &mut w,
+        &[("packs/harvest/main.lua", HARVEST), ("loose.lua", OTHER)],
+    );
+    let aldric = player_with_account(&mut w, "Aldric", 7);
+    let brenna = player_with_account(&mut w, "Brenna", 8);
+    fire(&mut w, "w_set", Tier::Action, aldric);
+    let mut writes = world_writes(&mut w);
+    writes.sort();
+    assert_eq!(
+        writes,
+        vec![
+            ("harvest:day".into(), Some("i3".into())),
+            ("harvest:top".into(), Some("j[\"Gorin\",\"Kai\"]".into())),
+        ]
+    );
+    // another player sees the same values
+    let out = fire(&mut w, "w_get", Tier::Action, brenna);
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    assert_eq!(t.get::<i64>(1).unwrap(), 4);
+    assert_eq!(t.get::<i64>(2).unwrap(), 4);
+    assert_eq!(
+        t.get::<String>(3).unwrap(),
+        "Gorin",
+        "changing a copy saved nothing"
+    );
+    assert_eq!(t.get::<String>(4).unwrap(), "day,top");
+    assert_eq!(
+        world_writes(&mut w),
+        vec![("harvest:day".into(), Some("i4".into()))]
+    );
+
+    // other scripts read it, can't write it, and have keys of their own
+    let peek = fire(&mut w, "w_peek", Tier::Action, aldric);
+    assert!(matches!(peek.first(), Some(Value::Integer(4))), "{peek:?}");
+    fire(&mut w, "w_poke", Tier::Action, aldric);
+    assert!(world_writes(&mut w).is_empty());
+    let mine = fire(&mut w, "w_mine", Tier::Action, aldric);
+    assert_eq!(string_of(&mine).as_deref(), Some("day"));
+    assert_eq!(
+        world_writes(&mut w),
+        vec![("day".into(), Some("i1".into()))]
+    );
+
+    fire(&mut w, "w_clear", Tier::Action, aldric);
+    assert_eq!(world_writes(&mut w), vec![("harvest:day".into(), None)]);
+    let h = lua::host().unwrap();
+    let errors = h.stats.borrow().hooks[&("loose.lua".to_string(), "w_poke".to_string())].errors;
+    assert_eq!(errors, 1);
+    lua::stop();
+}
+
+#[test]
+fn world_values_load_from_the_snapshot_and_blow_hooks_cant_write_them() {
+    let mut w = tiny_world(4);
+    w.script_world_state
+        .insert("harvest:day".into(), "i9".into());
+    scripted_files(&mut w, &[("packs/harvest/main.lua", HARVEST)]);
+    let id = player_with_account(&mut w, "Aldric", 7);
+    fire(&mut w, "w_set", Tier::Blow, id);
+    assert!(world_writes(&mut w).is_empty());
+    assert_eq!(w.script_world_state["harvest:day"], "i9");
+    lua::stop();
+}
