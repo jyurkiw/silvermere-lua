@@ -2560,6 +2560,7 @@ dependencies = [
  "mlua",
  "proptest",
  "serde",
+ "serde_json",
  "silvermere-rules",
  "silvermere-types",
  "thiserror",

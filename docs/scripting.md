@@ -220,7 +220,11 @@ A clause that returns `false` stops the line, as a failed check does.
   - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.
   - `sm.spell(n)`: `name`, `short`, `energy`, `mana`, `diff`, `level`, `type`, `target`, `element`, `damages`.
 - **State:**
-  - `sm.saved(p)` is a table kept with the character across logoffs: strings, numbers and booleans, set to nil to remove.
+  - `sm.saved(p)` is a table kept with the character across logoffs. Assigning a key saves it, and nil removes it. Keys are 1-64 characters.
+    - **Values:** strings, numbers (an integer stays an integer, a float a float), booleans, and tables of them: lists (`{ 'attack', 'stay' }`, keys 1, 2, 3... with no gaps) and tables with string keys, nested up to 16 deep. At most 64 KiB a value. Functions, handles (save a player's or monster's id instead), tables with both kinds of key, and tables that contain themselves are refused with an error naming where in the value the problem is.
+    - **Reading gives a copy:** `s.pet.hp = 25` changes only the copy. Assign the value back to save it, or use `s:update('pet', function(pet) pet.hp = 25; return pet end)`, which reads, calls the function, saves what it returns, and returns it.
+    - `s:keys()` lists the character's keys in order. `update` and `keys` can't be used as keys.
+    - Every script shares one set of keys for now; keys kept apart per pack, and values for the whole world, are designed in [design/script-store.md](../design/script-store.md).
   - `sm.session(p)` is a plain table for this login, gone at logoff.
 - **Loot:**
   - `sm.loot.table(name, { { 10, item = n }, { 1, item = m, limited = true, otherwise = n }, { 89, nothing = true } })` defines a weighted table.

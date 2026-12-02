@@ -150,35 +150,34 @@ local function run_command(i, p, words, rest)
   return c.run(p, words, rest) ~= false
 end
 
--- saved values: strings, numbers and booleans, kept with the character across logoffs
-local function encode(v)
-  local t = type(v)
-  if t == 'string' then return 's' .. v
-  elseif t == 'boolean' then return v and 'b1' or 'b0'
-  elseif math.type(v) == 'integer' then return 'i' .. tostring(v)
-  elseif t == 'number' then return 'f' .. string.format('%.17g', v)
-  end
-  error('sm.saved keeps strings, numbers and booleans, not ' .. t, 3)
+-- saved values, kept with the character across logoffs: strings, numbers, booleans and
+-- tables of them (design/script-store.md). Reading gives a copy; assigning saves.
+local SAVED_ID = {}
+local saved_methods = {}
+function saved_methods.update(t, k, fn)
+  local v = fn(t[k])
+  t[k] = v
+  return v
 end
-local function decode(s)
-  if s == nil then return nil end
-  local tag, rest = s:sub(1, 1), s:sub(2)
-  if tag == 's' then return rest
-  elseif tag == 'b' then return rest == '1'
-  elseif tag == 'i' then return math.tointeger(tonumber(rest))
-  elseif tag == 'f' then return tonumber(rest)
-  end
-  return nil
+function saved_methods.keys(t)
+  return op('saved_keys', rawget(t, SAVED_ID))
 end
 local saved_mt = {
-  __index = function(t, k) return decode(op('saved_get', rawget(t, 'id'), tostring(k))) end,
+  __index = function(t, k)
+    local m = saved_methods[k]
+    if m ~= nil then return m end
+    return op('saved_get', rawget(t, SAVED_ID), tostring(k))
+  end,
   __newindex = function(t, k, v)
-    op('saved_set', rawget(t, 'id'), tostring(k), v ~= nil and encode(v) or nil)
+    if saved_methods[k] ~= nil then
+      error("sm.saved: '" .. k .. "' is a method, so it can't be a key", 2)
+    end
+    op('saved_set', rawget(t, SAVED_ID), tostring(k), v)
   end,
 }
 function sm.saved(p)
   local id = type(p) == 'table' and rawget(p, 'id') or p
-  return setmetatable({ id = id }, saved_mt)
+  return setmetatable({ [SAVED_ID] = id }, saved_mt)
 end
 
 -- clauses a text script's `lua <name>` runs
@@ -304,7 +303,7 @@ fn monster_arg(
 /// The lowest tier an operation may run at: reading and telling are allowed in any hook.
 fn tier_needed(op: &str) -> Tier {
     match op {
-        "player_get" | "players" | "tell" | "say_room" | "saved_get" | "wearing" | "carried"
+        "player_get" | "players" | "tell" | "say_room" | "saved_get" | "saved_keys" | "wearing" | "carried"
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
@@ -606,22 +605,31 @@ impl Host for EngineHost<'_> {
                 let key: String = arg(lua, &args, 1, op)?;
                 let value = account_of(w, id)
                     .and_then(|a| w.script_state.get(&a).and_then(|m| m.get(&key)).cloned());
-                value.into_lua_multi(lua)
+                match value {
+                    Some(text) => silvermere_script::saved::decode(lua, &text)?.into_lua_multi(lua),
+                    None => ().into_lua_multi(lua),
+                }
+            }
+            "saved_keys" => {
+                let id = session_arg(lua, &args, op)?;
+                let keys: Vec<String> = account_of(w, id)
+                    .and_then(|a| w.script_state.get(&a))
+                    .map(|m| m.keys().cloned().collect())
+                    .unwrap_or_default();
+                keys.into_lua_multi(lua)
             }
             "saved_set" => {
                 let id = session_arg(lua, &args, op)?;
                 let key: String = arg(lua, &args, 1, op)?;
-                let value: Option<String> = arg(lua, &args, 2, op)?;
                 if key.is_empty() || key.len() > 64 {
                     return Err(silvermere_script::mlua::Error::runtime(
                         "sm.saved: a key is 1-64 characters",
                     ));
                 }
-                if value.as_ref().is_some_and(|v| v.len() > 4096) {
-                    return Err(silvermere_script::mlua::Error::runtime(
-                        "sm.saved: a value is at most 4096 bytes",
-                    ));
-                }
+                let raw = args.get(2).cloned().unwrap_or(Value::Nil);
+                let value = silvermere_script::saved::encode(&raw).map_err(|e| {
+                    silvermere_script::mlua::Error::runtime(format!("sm.saved: {key}: {e}"))
+                })?;
                 let Some(account) = account_of(w, id) else {
                     return ().into_lua_multi(lua);
                 };

@@ -17,6 +17,7 @@ pub mod ids;
 pub mod load;
 pub mod pack;
 mod rng;
+pub mod saved;
 pub mod vm;
 
 pub use define::{Collector, Definitions, StockNames, WorldRecords};

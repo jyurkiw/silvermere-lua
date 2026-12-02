@@ -72,7 +72,21 @@ end)
 sm.on('clear', function(p) sm.saved(p).tactic = nil end)
 sm.on('same', function(p) sm.saved(p).tactic = 'Defensive' end)
 sm.on('blow_write', function(p) sm.saved(p).tactic = 'Aggressive' end)
-sm.on('table', function(p) sm.saved(p).bad = {} end)
+sm.on('func', function(p) sm.saved(p).bad = { print } end)
+sm.on('pet', function(p)
+  local s = sm.saved(p)
+  s.pet = { name = 'Grey', hp = 30, knows = { 'attack', 'stay' } }
+  s.id = 'a key named id'
+end)
+sm.on('read_pet', function(p)
+  local s = sm.saved(p)
+  local pet = s.pet
+  pet.hp = 1   -- a copy: not saved
+  local again = s.pet
+  local after = s:update('pet', function(v) v.hp = v.hp - 5; return v end)
+  return { again.hp, after.hp, s.pet.hp, #s.pet.knows, s.id, table.concat(s:keys(), ',') }
+end)
+sm.on('method_key', function(p) sm.saved(p).keys = 1 end)
 "#;
 
 #[test]
@@ -139,12 +153,48 @@ fn values_load_from_the_snapshot_and_belong_to_the_account() {
 }
 
 #[test]
-fn a_blow_hook_cannot_write_and_tables_are_refused() {
+fn tables_are_saved_and_reading_gives_a_copy() {
+    let mut w = tiny_world(4);
+    scripted(&mut w, SCRIPT);
+    let id = player_with_account(&mut w, "Aldric", 7);
+    fire(&mut w, "pet", Tier::Action, id);
+    let mut writes = saved_writes(&mut w);
+    writes.sort();
+    assert_eq!(writes[0], (7, "id".into(), Some("sa key named id".into())));
+    assert_eq!(writes[1].1, "pet");
+    let text = writes[1].2.clone().unwrap();
+    assert!(
+        text.starts_with("j{") && text.contains("\"knows\":[\"attack\",\"stay\"]"),
+        "{text}"
+    );
+
+    let out = fire(&mut w, "read_pet", Tier::Action, id);
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        t.get::<i64>(1).unwrap(),
+        30,
+        "changing a copy saved nothing"
+    );
+    assert_eq!(t.get::<i64>(2).unwrap(), 25, "update returns what it saved");
+    assert_eq!(t.get::<i64>(3).unwrap(), 25, "and it reads back");
+    assert_eq!(t.get::<i64>(4).unwrap(), 2);
+    assert_eq!(t.get::<String>(5).unwrap(), "a key named id");
+    assert_eq!(t.get::<String>(6).unwrap(), "id,pet");
+    let writes = saved_writes(&mut w);
+    assert_eq!(writes.len(), 1, "only update wrote: {writes:?}");
+    lua::stop();
+}
+
+#[test]
+fn a_blow_hook_cannot_write_and_functions_and_method_names_are_refused() {
     let mut w = tiny_world(4);
     scripted(&mut w, SCRIPT);
     let id = player_with_account(&mut w, "Aldric", 7);
     fire(&mut w, "blow_write", Tier::Blow, id);
-    fire(&mut w, "table", Tier::Action, id);
+    fire(&mut w, "func", Tier::Action, id);
+    fire(&mut w, "method_key", Tier::Action, id);
     assert!(saved_writes(&mut w).is_empty());
     let h = lua::host().unwrap();
     let stats = h.stats.borrow();
@@ -153,7 +203,11 @@ fn a_blow_hook_cannot_write_and_tables_are_refused() {
         1
     );
     assert_eq!(
-        stats.hooks[&("saved.lua".to_string(), "table".to_string())].errors,
+        stats.hooks[&("saved.lua".to_string(), "func".to_string())].errors,
+        1
+    );
+    assert_eq!(
+        stats.hooks[&("saved.lua".to_string(), "method_key".to_string())].errors,
         1
     );
     drop(stats);
