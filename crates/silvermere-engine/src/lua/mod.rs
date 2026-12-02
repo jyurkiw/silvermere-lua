@@ -12,15 +12,17 @@
 //! off) [`fire`] returns at once and nothing changes.
 
 mod api;
+mod commands;
 mod stats;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use silvermere_rules::rng::SeededRng;
-use silvermere_script::mlua::{Function, Lua, MultiValue, Table, Value};
+use silvermere_script::mlua::{Function, IntoLuaMulti, Lua, MultiValue, Table, Value};
 use silvermere_script::{IdLock, Kind, Limits, StockNames, Tier, Vm, load_sources};
 
+pub use commands::{CommandSpec, try_command};
 pub use stats::{HookStats, ScriptStats, TRIP_AFTER};
 
 /// Budget stops in a row that switch a script off.
@@ -50,6 +52,10 @@ pub struct Host {
     pub(crate) player_ctor: Function,
     /// `sm.__forget`: drops a session's `sm.session` table.
     forget: Function,
+    /// The scripts' commands, read after they loaded.
+    pub(crate) commands: Vec<CommandSpec>,
+    /// Runs script command `i` for a player: `(i, player, words, rest)`, true when taken.
+    pub(crate) run_command: Function,
     pub stats: RefCell<ScriptStats>,
 }
 
@@ -106,6 +112,8 @@ pub fn start(world: &mut World) -> Result<(), String> {
     let hooks: Table = prelude.get("hooks").map_err(|e| e.to_string())?;
     let player_ctor: Function = prelude.get("player").map_err(|e| e.to_string())?;
     let forget: Function = prelude.get("forget").map_err(|e| e.to_string())?;
+    let command_list: Table = prelude.get("commands").map_err(|e| e.to_string())?;
+    let run_command: Function = prelude.get("run_command").map_err(|e| e.to_string())?;
     // the top levels draw from a fixed seed, as at start
     let mut rng = SeededRng::new(0);
     load_sources(&vm, &setup.sources, &mut rng).map_err(|e| e.to_string())?;
@@ -114,6 +122,8 @@ pub fn start(world: &mut World) -> Result<(), String> {
         hooks,
         player_ctor,
         forget,
+        commands: commands::read_specs(&command_list),
+        run_command,
         stats: RefCell::new(ScriptStats::default()),
     };
     HOST.with(|h| *h.borrow_mut() = Some(Rc::new(host)));
@@ -124,6 +134,14 @@ impl Host {
     /// A player handle (`sm.player(id)`) for a hook's arguments.
     pub fn player(&self, id: crate::SessionId) -> silvermere_script::mlua::Result<Value> {
         self.player_ctor.call(i64::from(id.0))
+    }
+
+    /// A script global's value (sysop tools, tests).
+    pub fn global<T: silvermere_script::mlua::FromLua>(
+        &self,
+        name: &str,
+    ) -> silvermere_script::mlua::Result<T> {
+        self.vm.lua().globals().get(name)
     }
 }
 
@@ -162,33 +180,70 @@ pub fn fire(
         ) else {
             continue;
         };
-        if host.stats.borrow().is_off(&file) {
-            continue;
-        }
-        let Ok(a) = args(&host, host.vm.lua()) else {
-            continue;
-        };
-        let mut api = api::EngineHost {
-            world: &mut *world,
-            tier,
-        };
-        let result = host.vm.call_host::<Value>(&f, a, tier.budget(), &mut api);
-        let tripped = host.stats.borrow_mut().record(&file, event, &result);
-        match result {
-            Ok(o) => out.push(o.value),
-            Err(e) => {
-                tracing::warn!(target: "silvermere::script", file, event, "script hook failed: {e}")
-            }
-        }
-        if tripped {
-            tracing::error!(
-                target: "silvermere::script",
-                file,
-                "script switched off after running past its budget repeatedly; /scripts on {file} switches it back on"
-            );
+        if let Some(v) = call_one(world, &file, event, tier, &f, &args) {
+            out.push(v);
         }
     }
     out
+}
+
+/// Calls one script function `f` (from `file`, counted under `event`) at `tier` with the
+/// arguments `args` builds; what it returned, or `None` when it failed, ran out of budget or
+/// its script is switched off.
+pub(crate) fn call_one(
+    world: &mut World,
+    file: &str,
+    event: &str,
+    tier: Tier,
+    f: &Function,
+    args: impl Fn(&Host, &Lua) -> silvermere_script::mlua::Result<MultiValue>,
+) -> Option<Value> {
+    let host = host()?;
+    if host.stats.borrow().is_off(file) {
+        return None;
+    }
+    let a = args(&host, host.vm.lua()).ok()?;
+    let mut api = api::EngineHost { world, tier };
+    let result = host.vm.call_host::<Value>(f, a, tier.budget(), &mut api);
+    let tripped = host.stats.borrow_mut().record(file, event, &result);
+    if tripped {
+        tracing::error!(
+            target: "silvermere::script",
+            file,
+            "script switched off after running past its budget repeatedly; /scripts on {file} switches it back on"
+        );
+    }
+    match result {
+        Ok(o) => Some(o.value),
+        Err(e) => {
+            tracing::warn!(target: "silvermere::script", file, event, "script hook failed: {e}");
+            None
+        }
+    }
+}
+
+/// A player entered the game: `login` hooks, with the player.
+pub fn on_login(world: &mut World, id: crate::SessionId) {
+    fire(world, "login", Tier::Event, |h, lua| {
+        h.player(id)?.into_lua_multi(lua)
+    });
+}
+
+/// A player is leaving the game: `logout` hooks while the character is still there, then
+/// the session's script state goes.
+pub fn on_logout(world: &mut World, id: crate::SessionId) {
+    fire(world, "logout", Tier::Event, |h, lua| {
+        h.player(id)?.into_lua_multi(lua)
+    });
+    forget_session(id);
+}
+
+/// A combat round ended: `round_tick` hooks, with no arguments (scripts walk
+/// `sm.players()` for what they track).
+pub fn on_round(world: &mut World) {
+    fire(world, "round_tick", Tier::Event, |_, lua| {
+        ().into_lua_multi(lua)
+    });
 }
 
 /// Drops a session's script state (`sm.session`) when it leaves the game.

@@ -102,6 +102,7 @@ fn dismiss_users_angels(world: &mut World, id: SessionId) {
 /// for it with `World::logoff`, which keeps the session until its last write and `Close`
 /// have gone out; the loop calls this at the end of the flush. Nothing is punished.
 pub fn on_logoff(world: &mut World, id: SessionId) {
+    crate::lua::on_logout(world, id);
     if let Some(s) = world.session_mut(id) {
         s.ust.forgets.clear();
     }

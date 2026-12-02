@@ -48,6 +48,30 @@ function sm.players()
   return out
 end
 
+local commands = {}
+function sm.command(spec)
+  if type(spec) ~= 'table' or type(spec.word) ~= 'string' or type(spec.run) ~= 'function' then
+    error('sm.command{ word = "name", run = function(player, words, rest) ... end }', 2)
+  end
+  if spec.allow ~= nil and type(spec.allow) ~= 'function' then
+    error('sm.command: allow is a function(player) returning true or false', 2)
+  end
+  local word = spec.word:lower()
+  if not word:match('^[%a/][%w_]*$') then error('sm.command: a word is letters and digits', 2) end
+  local min = spec.min or #word
+  if type(min) ~= 'number' or min < 1 or min > #word then
+    error('sm.command: min is 1 to the length of the word', 2)
+  end
+  commands[#commands + 1] = { word = word, min = min, run = spec.run, allow = spec.allow,
+                              file = sm.__file or '?' }
+end
+local function run_command(i, p, words, rest)
+  local c = commands[i]
+  if c == nil then return false end
+  if c.allow ~= nil and not c.allow(p) then return false end
+  return c.run(p, words, rest) ~= false
+end
+
 local sessions = {}
 function sm.session(p)
   local id = type(p) == 'table' and rawget(p, 'id') or p
@@ -57,7 +81,8 @@ function sm.session(p)
 end
 local function forget(id) sessions[id] = nil end
 
-return { hooks = hooks, player = player, forget = forget }
+return { hooks = hooks, player = player, forget = forget, commands = commands,
+         run_command = run_command }
 "#;
 
 /// The world lent to one hook call, and the tier the hook runs at.

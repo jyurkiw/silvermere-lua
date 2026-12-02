@@ -56,6 +56,7 @@ mod info_commands;
 mod inventory;
 mod lifecycle;
 mod login_flow;
+mod lua_commands;
 mod lua_host;
 mod m2_fight;
 mod make_character;

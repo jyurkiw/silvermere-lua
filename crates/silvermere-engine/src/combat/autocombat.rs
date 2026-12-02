@@ -685,5 +685,6 @@ pub fn background_energy(world: &mut World) -> bool {
             }
         }
     }
+    crate::lua::on_round(world);
     players_first
 }
