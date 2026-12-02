@@ -13,6 +13,7 @@ pub mod config;
 pub mod console;
 pub mod gate;
 pub mod moderation;
+pub mod packs;
 pub mod planned;
 pub mod restart;
 pub mod script_world;

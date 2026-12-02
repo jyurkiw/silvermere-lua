@@ -47,6 +47,8 @@ pub struct ScriptsCfg {
     pub memory_mb: u32,
     /// `[scripts.budgets]`: each tier's instruction budget.
     pub budgets: BudgetsCfg,
+    /// `[scripts.packs]`: where `silvermere scripts install` fetches packs from.
+    pub packs: PacksCfg,
 }
 
 /// `[scripts.budgets]`: how many Lua instructions one call into the scripts may run, by
@@ -78,6 +80,25 @@ impl Default for BudgetsCfg {
     }
 }
 
+/// `[scripts.packs]`: installing script packs from git hosts (design/script-packs.md).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PacksCfg {
+    /// The host a source with no host of its own (`owner/repo`) comes from.
+    pub default_host: String,
+    /// `[scripts.packs.hosts.NAME]`: hosts a source can name by `NAME/owner/repo`.
+    pub hosts: std::collections::BTreeMap<String, HostCfg>,
+}
+
+impl Default for PacksCfg {
+    fn default() -> Self {
+        Self {
+            default_host: "https://github.com".into(),
+            hosts: Default::default(),
+        }
+    }
+}
+
 impl ScriptsCfg {
     /// The VM limits these settings give: the memory cap in bytes and the budgets.
     pub fn limits(&self) -> silvermere_script::Limits {
@@ -94,6 +115,20 @@ impl ScriptsCfg {
     }
 }
 
+/// `[scripts.packs.hosts.NAME]`: a git host by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostCfg {
+    /// `http://` or `https://`, with the port if any.
+    pub url: String,
+    /// `github`, `gitea` (or `forgejo`), `gitlab` or `bitbucket`; asked from the host when
+    /// left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The environment variable holding a token, for private repositories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_env: Option<String>,
+}
+
 impl Default for ScriptsCfg {
     fn default() -> Self {
         Self {
@@ -101,6 +136,7 @@ impl Default for ScriptsCfg {
             dir: PathBuf::from("./scripts"),
             memory_mb: 64,
             budgets: BudgetsCfg::default(),
+            packs: PacksCfg::default(),
         }
     }
 }
@@ -795,6 +831,29 @@ action = 100
             )
             .is_ok()
         );
+    }
+
+    /// `[scripts.packs.hosts.NAME]` reads from the file, and a source can name the host.
+    #[test]
+    fn pack_hosts_come_from_the_file() {
+        let cfg = Config::check_file_text(
+            "[scripts.packs]
+default_host = \"https://codeberg.org\"
+             [scripts.packs.hosts.pi]
+url = \"http://192.168.1.50:3000\"
+kind = \"gitea\"
+",
+        )
+        .unwrap();
+        let p = &cfg.scripts.packs;
+        assert_eq!(p.default_host, "https://codeberg.org");
+        assert_eq!(p.hosts["pi"].kind.as_deref(), Some("gitea"));
+        let crate::packs::source::Source::Repo(r) =
+            crate::packs::source::parse("pi/jeff/classes", p).unwrap()
+        else {
+            panic!("a repo")
+        };
+        assert_eq!(r.base, "http://192.168.1.50:3000");
     }
 
     /// T-108: `{:?}` of the config shows the database URL without its password.
