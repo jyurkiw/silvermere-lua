@@ -56,6 +56,8 @@ pub struct Host {
     pub(crate) commands: Vec<CommandSpec>,
     /// Runs script command `i` for a player: `(i, player, words, rest)`, true when taken.
     pub(crate) run_command: Function,
+    /// Script tags on records (`tags = { "thrown" }` in a definition).
+    pub(crate) tags: std::collections::BTreeMap<(Kind, i64), Vec<String>>,
     pub stats: RefCell<ScriptStats>,
 }
 
@@ -102,7 +104,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let lua = vm.lua();
     // sm.define, sm.id and sm.stock as at start; what they collect now is dropped
-    silvermere_script::define::install(lua, setup.lock.clone(), stock_names(world))
+    let collector = silvermere_script::define::install(lua, setup.lock.clone(), stock_names(world))
         .map_err(|e| e.to_string())?;
     let prelude: Table = lua
         .load(api::PRELUDE)
@@ -117,6 +119,11 @@ pub fn start(world: &mut World) -> Result<(), String> {
     // the top levels draw from a fixed seed, as at start
     let mut rng = SeededRng::new(0);
     load_sources(&vm, &setup.sources, &mut rng).map_err(|e| e.to_string())?;
+    // the definitions' records are in the world already; their tags are kept for scripts
+    let tags = collector
+        .finish()
+        .map(|(defs, _)| defs.tags)
+        .map_err(|e| e.join("; "))?;
     let host = Host {
         vm,
         hooks,
@@ -124,6 +131,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
         forget,
         commands: commands::read_specs(&command_list),
         run_command,
+        tags,
         stats: RefCell::new(ScriptStats::default()),
     };
     HOST.with(|h| *h.borrow_mut() = Some(Rc::new(host)));
@@ -236,6 +244,39 @@ pub fn on_logout(world: &mut World, id: crate::SessionId) {
         h.player(id)?.into_lua_multi(lua)
     });
     forget_session(id);
+}
+
+/// May the player on `id` use `item` (`how`: "wear" or "wield")? `None` lets it be; a
+/// `can_use` hook that returns `false` refuses with the stock line (`Some(None)`), one that
+/// returns a string refuses with that line.
+pub fn refuse_use(
+    world: &mut World,
+    id: crate::SessionId,
+    item: silvermere_types::ids::ItemNo,
+    how: &str,
+) -> Option<Option<silvermere_text::Msg>> {
+    let answers = fire(world, "can_use", Tier::Action, |h, lua| {
+        (h.player(id)?, i64::from(item.0), how).into_lua_multi(lua)
+    });
+    for a in answers {
+        match a {
+            Value::Boolean(false) => return Some(None),
+            Value::String(s) => {
+                return Some(Some(silvermere_text::Msg::ScriptText {
+                    text: s.to_string_lossy(),
+                }));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The player's worn or wielded items changed: `equip_changed` hooks, with the player.
+pub fn on_equip_changed(world: &mut World, id: crate::SessionId) {
+    fire(world, "equip_changed", Tier::Event, |h, lua| {
+        h.player(id)?.into_lua_multi(lua)
+    });
 }
 
 /// A combat round ended: `round_tick` hooks, with no arguments (scripts walk

@@ -1,0 +1,231 @@
+//! Items and scripts: the `can_use` hook refusing what a class may not wear or wield, the
+//! `equip_changed` event, item handles and script tags.
+
+use crate::common;
+
+use std::sync::Arc;
+
+use common::{enter, install_text, test_config, tiny_snapshot};
+use silvermere_engine::items::equip::{ready_weapon, remove_armour, wear_armour};
+use silvermere_engine::items::inventory::add_item_to_inventory;
+use silvermere_engine::lua::{self, ScriptSetup};
+use silvermere_engine::tell::palette_of;
+use silvermere_engine::world::blank;
+use silvermere_engine::{SessionId, World};
+use silvermere_script::mlua::{IntoLuaMulti, Value};
+use silvermere_script::{IdLock, Tier};
+use silvermere_types::enums::{
+    ArmourType, ItemType, MessageLevel, WeaponClass, WeaponType, WornLocation,
+};
+use silvermere_types::ids::{ClassNo, ItemNo};
+
+const ROOM: u32 = 1;
+const SHIELD: i32 = 10;
+const CLOAK: i32 = 11;
+const DAGGER: i32 = 12;
+
+fn world() -> World {
+    install_text();
+    let mut s = tiny_snapshot();
+    let mut shield = blank::clear_item(ItemNo(SHIELD));
+    shield.name = "shield".into();
+    shield.item_type = ItemType::Armour;
+    shield.armtype = ArmourType::Robes;
+    shield.worn = WornLocation::OffHand;
+    shield.ac = 6;
+    shield.dr = 1;
+    let mut cloak = blank::clear_item(ItemNo(CLOAK));
+    cloak.name = "cloak".into();
+    cloak.item_type = ItemType::Armour;
+    cloak.armtype = ArmourType::Robes;
+    cloak.worn = WornLocation::Back;
+    let mut dagger = blank::clear_item(ItemNo(DAGGER));
+    dagger.name = "dagger".into();
+    dagger.item_type = ItemType::Weapon;
+    dagger.wpntype = WeaponType::ALL[0];
+    dagger.mindmg = 1;
+    dagger.maxdmg = 5;
+    dagger.speed = 900;
+    s.items.extend([shield, cloak, dagger]);
+    for c in s.classes.iter_mut() {
+        c.weapon = WeaponClass::All;
+        c.armour = ArmourType::Platemail;
+    }
+    World::load(test_config(), 8, s).expect("world loads")
+}
+
+fn scripted(world: &mut World, source: &str) {
+    world.script_setup = Some(Arc::new(ScriptSetup {
+        sources: vec![("items.lua".into(), source.into())],
+        memory: 16 * 1024 * 1024,
+        lock: IdLock::default(),
+    }));
+    lua::start(world).expect("scripts start");
+}
+
+fn carrying(world: &mut World, name: &str) -> SessionId {
+    let id = enter(world, name, ROOM, MessageLevel::High);
+    let c = world.session_mut(id).unwrap().character.as_mut().unwrap();
+    c.class = ClassNo(1);
+    // nothing readied: the fixture character's 0 would mark inventory slot 0 as in use
+    c.readied = -1;
+    for n in [SHIELD, CLOAK, DAGGER] {
+        assert!(
+            add_item_to_inventory(world, id, ItemNo(n), -2),
+            "item {n} fits"
+        );
+    }
+    text_of(world, id);
+    id
+}
+
+fn text_of(world: &mut World, id: SessionId) -> String {
+    let palette = palette_of(world, id);
+    let s = world.session_mut(id).unwrap();
+    let out = s.output.render(palette, b"");
+    s.output.clear();
+    String::from_utf8_lossy(&silvermere_text::strip_ansi(&out)).into_owned()
+}
+
+fn wearing(world: &World, id: SessionId, n: i32) -> bool {
+    world
+        .session(id)
+        .and_then(|s| s.player())
+        .is_some_and(|p| p.worn.contains(&ItemNo(n)))
+}
+
+const NO_SHIELD: &str = r#"
+sm.on('can_use', function(p, item, how)
+  if p.name == 'Wilf' and sm.item(item).worn == 'OffHand' then
+    return 'A War Mage needs that hand free.'
+  end
+  if p.name == 'Mute' and how == 'wield' then return false end
+end)
+changes = 0
+sm.on('equip_changed', function(p) changes = changes + 1 end)
+"#;
+
+#[test]
+fn a_script_refuses_a_shield_with_its_own_line() {
+    let mut w = world();
+    scripted(&mut w, NO_SHIELD);
+    let wilf = carrying(&mut w, "Wilf");
+    text_of(&mut w, wilf);
+    assert!(!wear_armour(&mut w, wilf, "shield", None));
+    assert!(!wearing(&w, wilf, SHIELD));
+    assert!(text_of(&mut w, wilf).contains("A War Mage needs that hand free."));
+    // other things are fine, and other players may wear the shield
+    assert!(wear_armour(&mut w, wilf, "cloak", None));
+    let ann = carrying(&mut w, "Ann");
+    assert!(wear_armour(&mut w, ann, "shield", None));
+    assert!(wearing(&w, ann, SHIELD));
+    lua::stop();
+}
+
+#[test]
+fn false_refuses_with_the_stock_line() {
+    let mut w = world();
+    scripted(&mut w, NO_SHIELD);
+    let mute = carrying(&mut w, "Mute");
+    text_of(&mut w, mute);
+    assert!(!ready_weapon(&mut w, mute, Some(("dagger", None))));
+    let refused = text_of(&mut w, mute);
+    assert!(
+        w.session(mute).and_then(|s| s.player()).unwrap().weapon == ItemNo(0),
+        "not wielded"
+    );
+    lua::stop();
+    // the stock refusal's own line: a class that may wield nothing
+    let mut w2 = world();
+    for c in w2.classes.values_mut() {
+        c.weapon = WeaponClass::ALL[0];
+    }
+    let other = carrying(&mut w2, "Mute");
+    w2.items.get_mut(&ItemNo(DAGGER)).unwrap().wpntype = WeaponType::ALL[3];
+    text_of(&mut w2, other);
+    if !ready_weapon(&mut w2, other, Some(("dagger", None))) {
+        assert_eq!(refused, text_of(&mut w2, other));
+    }
+}
+
+#[test]
+fn equipping_fires_equip_changed() {
+    let mut w = world();
+    scripted(&mut w, NO_SHIELD);
+    let ann = carrying(&mut w, "Ann");
+    assert!(wear_armour(&mut w, ann, "shield", None));
+    remove_armour(&mut w, ann, "shield", false);
+    assert!(ready_weapon(&mut w, ann, Some(("dagger", None))));
+    ready_weapon(&mut w, ann, None);
+    let changes: i64 = lua::host().unwrap().global("changes").unwrap();
+    assert_eq!(changes, 4);
+    lua::stop();
+}
+
+#[test]
+fn without_scripts_wearing_is_stock() {
+    let mut w = world();
+    lua::start(&mut w).unwrap();
+    let wilf = carrying(&mut w, "Wilf");
+    let ok = wear_armour(&mut w, wilf, "shield", None);
+    assert!(ok, "{}", text_of(&mut w, wilf));
+    assert!(wearing(&w, wilf, SHIELD));
+}
+
+#[test]
+fn item_handles_and_what_a_player_wears_and_carries() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        r#"sm.on('look', function(p)
+             local s = sm.item(p:wearing('OffHand'))
+             return { s.name, s.ac, s.dr, s.worn, #p:carries(), p:wearing('Back') == nil,
+                      sm.item(9999).name == nil }
+           end)"#,
+    );
+    let ann = carrying(&mut w, "Ann");
+    assert!(wear_armour(&mut w, ann, "shield", None));
+    let out = lua::fire(&mut w, "look", Tier::Event, |h, lua| {
+        h.player(ann)?.into_lua_multi(lua)
+    });
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    assert_eq!(t.get::<String>(1).unwrap(), "shield");
+    assert_eq!((t.get::<i64>(2).unwrap(), t.get::<i64>(3).unwrap()), (6, 1));
+    assert_eq!(t.get::<String>(4).unwrap(), "OffHand");
+    assert!(t.get::<i64>(5).unwrap() >= 2);
+    assert!(t.get::<bool>(6).unwrap());
+    assert!(t.get::<bool>(7).unwrap());
+    lua::stop();
+}
+
+#[test]
+fn tags_from_definitions_are_readable_at_run_time() {
+    let mut w = world();
+    w.script_setup = Some(Arc::new(ScriptSetup {
+        sources: vec![(
+            "tags.lua".into(),
+            r#"
+            sm.define.item{ id = "knife", like = 12, tags = { "thrown" } }
+            sm.on('tag', function()
+              return { sm.item(sm.id.item('knife')):has_tag('thrown'),
+                       sm.item(12):has_tag('thrown') }
+            end)"#
+                .into(),
+        )],
+        memory: 16 * 1024 * 1024,
+        lock: IdLock::parse("item knife = 9000\n").unwrap(),
+    }));
+    lua::start(&mut w).unwrap();
+    let ann = carrying(&mut w, "Ann");
+    let out = lua::fire(&mut w, "tag", Tier::Event, |h, lua| {
+        h.player(ann)?.into_lua_multi(lua)
+    });
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    assert!(t.get::<bool>(1).unwrap());
+    assert!(!t.get::<bool>(2).unwrap());
+    lua::stop();
+}

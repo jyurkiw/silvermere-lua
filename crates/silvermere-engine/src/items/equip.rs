@@ -237,6 +237,11 @@ pub fn wear_armour(
             tell_user(world, id, Msg::WearForbidden);
             break 'done;
         }
+        // a script may refuse it too (a class that may not carry a shield)
+        if let Some(why) = crate::lua::refuse_use(world, id, itemno, "wear") {
+            tell_user(world, id, why.unwrap_or(Msg::WearForbidden));
+            break 'done;
+        }
         // Take off whatever is in the way
         let ring = |l: WornLocation| matches!(l, WornLocation::Finger | WornLocation::Finger2);
         let wrist = |l: WornLocation| matches!(l, WornLocation::Wrist | WornLocation::Wrist2);
@@ -322,6 +327,9 @@ pub fn wear_armour(
         tell_user(world, id, Msg::WearOk { item: itm.name });
     }
     recalc(world, id);
+    if worn {
+        crate::lua::on_equip_changed(world, id);
+    }
     worn
 }
 
@@ -432,6 +440,7 @@ pub fn remove_armour(world: &mut World, id: SessionId, name: &str, force: bool) 
         }
     }
     recalc(world, id);
+    crate::lua::on_equip_changed(world, id);
 }
 
 /// Wields `item` (EQUIP's find) or the unworn
@@ -480,6 +489,7 @@ pub fn ready_weapon(
             plr.weapon = ItemNo(0);
         }
         recalc(world, id);
+        crate::lua::on_equip_changed(world, id);
         return true;
     };
     let item = match item {
@@ -500,6 +510,11 @@ pub fn ready_weapon(
         };
         if itm.item_type != ItemType::Weapon {
             tell_user(world, id, Msg::NotAWeapon { item: itm.name });
+            break 'done;
+        }
+        // a script may refuse it; asked before the stock checks, which hold the record
+        if let Some(why) = crate::lua::refuse_use(world, id, itm.number, "wield") {
+            tell_user(world, id, why.unwrap_or(Msg::WeaponForbidden));
             break 'done;
         }
         let Some(plr) = world.sessions.get(&id).and_then(|s| s.player()) else {
@@ -585,5 +600,8 @@ pub fn ready_weapon(
         equip_apply_item_abilities(world, id, &itm);
     }
     recalc(world, id);
+    if rc {
+        crate::lua::on_equip_changed(world, id);
+    }
     rc
 }
