@@ -474,7 +474,9 @@ impl CasterInfo {
 /// The element resistance of a player to an attack spell.
 pub(crate) fn user_element_resist(world: &World, p: &Character, spl: &Spell) -> i32 {
     match element_ability(spl) {
-        Some(a) => user_ability(world, p, a),
+        Some(a) => {
+            user_ability(world, p, a) + world.script_mods.get(&p.userid).map_or(0, |m| m.resist)
+        }
         None => 0,
     }
 }

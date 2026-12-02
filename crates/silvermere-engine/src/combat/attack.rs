@@ -7,6 +7,7 @@
 //! while the attacker's energy lasts. A function returns the outcome of the last blow
 //! struck, or `None` when nothing was fought or the round was cut short.
 
+use crate::lua::combat::Side as LuaSide;
 use silvermere_rules::Rng;
 use silvermere_rules::combat::{self, AlignGroup, Fighter, MAX_BLOWS, Move, Outcome, resolve};
 use silvermere_text::{Msg, ansi};
@@ -470,6 +471,8 @@ pub fn attack_user_monster(
     pick_random_attack_move(&mut world.rng);
     let (mut atk, verbs) = player_side(world, id, &plr, mv, mtype, AlignGroup::Neutral)?;
     let (mut def, _) = monster_side(world, &mon, 0, mv, user_group(&plr))?;
+    let sides = (LuaSide::Player(id), LuaSide::Monster(monnum));
+    crate::lua::combat::shape(world, sides.0, sides.1, mv, &mut atk, &mut def);
     let penalty = world.config.smash_penalty as i32;
     // a smashed monster counts down its rounds on the floor
     if mon.flags.contains(ActiveMonsterFlags::DOWN) {
@@ -509,7 +512,6 @@ pub fn attack_user_monster(
         rounds += 1;
         let mon = monster(world, monnum).cloned()?;
         let res = resolve(&mut atk, &def, mv, &mut world.rng);
-        last = Some(res.outcome);
         // a backstab is only the first blow
         if mv == Move::Backstab {
             mv = Move::Attack;
@@ -528,6 +530,9 @@ pub fn attack_user_monster(
         if let Some(p) = player_mut(world, id) {
             p.energy -= res.energy;
         }
+        // a blow that happens, as scripts would have it
+        let res = crate::lua::combat::after_blow(world, sides.0, sides.1, mv, res);
+        last = Some(res.outcome);
         // the damage, at most the monster's hit points
         let mut damage = match res.outcome {
             Outcome::Hit { damage, .. } => damage,
@@ -662,6 +667,7 @@ pub fn attack_user_monster(
             let (d, _) = monster_side(world, &mon, 0, mv, user_group(&plr))?;
             atk = a;
             def = d;
+            crate::lua::combat::shape(world, sides.0, sides.1, mv, &mut atk, &mut def);
             verbs = v;
         }
     }
@@ -851,7 +857,7 @@ pub fn attack_monster_user(
         }
         let plr = player(world, id)?.clone();
         let (mut atk, verbs) = monster_side(world, &mon, slot, Move::Attack, AlignGroup::Neutral)?;
-        let (def, _) = player_side(
+        let (mut def, _) = player_side(
             world,
             id,
             &plr,
@@ -859,6 +865,8 @@ pub fn attack_monster_user(
             Move::Attack,
             monster_group(&kmon),
         )?;
+        let sides = (LuaSide::Monster(monnum), LuaSide::Player(id));
+        crate::lua::combat::shape(world, sides.0, sides.1, Move::Attack, &mut atk, &mut def);
         // a knocked-down monster
         if mon.flags.contains(ActiveMonsterFlags::DOWN) {
             let up = world.active_monsters.peek_mut(monnum).map(|m| {
@@ -893,6 +901,8 @@ pub fn attack_monster_user(
             }
         }
         world.active_monsters.mark_dirty(monnum);
+        // a blow that happens, as scripts would have it
+        let res = crate::lua::combat::after_blow(world, sides.0, sides.1, Move::Attack, res);
         last = Some(res.outcome);
         let damage = match res.outcome {
             Outcome::Hit { damage, .. } => damage,

@@ -43,6 +43,24 @@ function Player.tell(p, text) op('tell', rawget(p, 'id'), tostring(text)) end
 function Player.wearing(p, location) return op('wearing', rawget(p, 'id'), location) end
 function Player.carries(p) return op('carried', rawget(p, 'id')) end
 
+local Monster = {}
+local monster_mt = {
+  __index = function(t, k)
+    local m = Monster[k]
+    if m ~= nil then return m end
+    return op('monster_get', rawget(t, 'id'), k)
+  end,
+  __newindex = function() error('monster fields are read-only; use the methods', 2) end,
+  __eq = function(a, b) return rawget(a, 'id') == rawget(b, 'id') end,
+  __tostring = function(t) return 'monster ' .. tostring(rawget(t, 'id')) end,
+}
+local function monster(id) return setmetatable({ id = id }, monster_mt) end
+sm.monster = monster
+
+-- standing changes a script makes to a character (Duck and Cover's resistance)
+function Player.set_mod(p, name, value) op('set_mod', rawget(p, 'id'), name, value) end
+function Player.mod(p, name) return op('get_mod', rawget(p, 'id'), name) end
+
 local Item = {}
 local item_mt = {
   __index = function(t, k)
@@ -131,7 +149,7 @@ function sm.session(p)
 end
 local function forget(id) sessions[id] = nil end
 
-return { hooks = hooks, player = player, forget = forget, commands = commands,
+return { hooks = hooks, player = player, monster = monster, forget = forget, commands = commands,
          run_command = run_command }
 "#;
 
@@ -168,7 +186,8 @@ fn session_arg(
 fn tier_needed(op: &str) -> Tier {
     match op {
         "player_get" | "players" | "tell" | "say_room" | "saved_get" | "wearing" | "carried"
-        | "item_get" | "item_has_tag" => Tier::Blow,
+        | "item_get" | "item_has_tag" | "monster_get" | "get_mod" => Tier::Blow,
+        "set_mod" => Tier::Action,
         // a saved value is a database write: not on every blow
         "saved_set" => Tier::Action,
         _ => Tier::Event,
@@ -285,6 +304,46 @@ impl Host for EngineHost<'_> {
                 });
                 has.into_lua_multi(lua)
             }
+            "monster_get" => {
+                let n: i64 = arg(lua, &args, 0, op)?;
+                let key: String = arg(lua, &args, 1, op)?;
+                monster_field(w, lua, n, &key)?.into_lua_multi(lua)
+            }
+            "get_mod" | "set_mod" => {
+                let id = session_arg(lua, &args, op)?;
+                let name: String = arg(lua, &args, 1, op)?;
+                let Some(userid) = w
+                    .session(id)
+                    .and_then(|s| s.player())
+                    .map(|p| p.userid.clone())
+                else {
+                    return ().into_lua_multi(lua);
+                };
+                if op == "get_mod" {
+                    let m = w.script_mods.get(&userid).copied().unwrap_or_default();
+                    return match name.as_str() {
+                        "resist" => m.resist.into_lua_multi(lua),
+                        _ => Err(silvermere_script::mlua::Error::runtime(format!(
+                            "no character modifier `{name}`"
+                        ))),
+                    };
+                }
+                let value: i64 = arg(lua, &args, 2, op)?;
+                let value = value.clamp(-100, 100) as i32;
+                let m = w.script_mods.entry(userid.clone()).or_default();
+                match name.as_str() {
+                    "resist" => m.resist = value,
+                    _ => {
+                        return Err(silvermere_script::mlua::Error::runtime(format!(
+                            "no character modifier `{name}`"
+                        )));
+                    }
+                }
+                if *m == crate::world::ScriptMods::default() {
+                    w.script_mods.remove(&userid);
+                }
+                ().into_lua_multi(lua)
+            }
             "saved_get" => {
                 let id = session_arg(lua, &args, op)?;
                 let key: String = arg(lua, &args, 1, op)?;
@@ -372,6 +431,36 @@ fn item_field(w: &World, lua: &Lua, n: i64, key: &str) -> silvermere_script::mlu
         "weight" => int(i64::from(it.weight)),
         "limit" => int(i64::from(it.limit)),
         "cost" => int(i64::from(it.cost)),
+        _ => Ok(Value::Nil),
+    }
+}
+
+/// One field of a monster handle; nil for a monster no longer in the world.
+fn monster_field(
+    w: &World,
+    lua: &Lua,
+    n: i64,
+    key: &str,
+) -> silvermere_script::mlua::Result<Value> {
+    let Some(m) = i32::try_from(n).ok().and_then(|n| {
+        w.active_monsters
+            .peek(silvermere_types::ids::ActiveMonsterId(n))
+    }) else {
+        return Ok(Value::Nil);
+    };
+    let int = |v: i64| Ok(Value::Integer(v));
+    match key {
+        "name" => m.name.as_str().into_lua(lua),
+        "number" => int(i64::from(m.knownnum.0)),
+        "level" => int(i64::from(m.level)),
+        "hp" => int(i64::from(m.hp)),
+        "maxhp" => int(i64::from(m.maxhp)),
+        "map" => int(i64::from(m.map.0)),
+        "room" => int(i64::from(m.room.0)),
+        "down" => m
+            .flags
+            .contains(silvermere_types::flags::ActiveMonsterFlags::DOWN)
+            .into_lua(lua),
         _ => Ok(Value::Nil),
     }
 }

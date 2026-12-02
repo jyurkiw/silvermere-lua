@@ -160,8 +160,15 @@ fn monster_turn(world: &mut World, order: &[SessionId], room: RoomKey, n: Active
                 evil: p.evil,
                 attackers: p.attackers,
                 fighting_me: is_combatting_monster(world, v, n),
+                draw: 0,
             });
             seen.push(v);
+        }
+        // a script may make a player likelier to draw the attack (a taunt)
+        if crate::lua::has_hooks("monster_choice") {
+            for (c, &v) in cands.iter_mut().zip(&seen) {
+                c.draw = crate::lua::combat::monster_draw(world, n, v);
+            }
         }
         if let Some(i) = choose(mon.montype, mon.alignment, &cands, &mut world.rng) {
             strike(world, n, seen[i]);

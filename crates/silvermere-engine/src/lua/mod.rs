@@ -12,6 +12,7 @@
 //! off) [`fire`] returns at once and nothing changes.
 
 mod api;
+pub mod combat;
 mod commands;
 mod stats;
 
@@ -50,6 +51,8 @@ pub struct Host {
     hooks: Table,
     /// `sm.player`: a player handle from a session id.
     pub(crate) player_ctor: Function,
+    /// `sm.monster`: a monster handle from an active monster's number.
+    pub(crate) monster_ctor: Function,
     /// `sm.__forget`: drops a session's `sm.session` table.
     forget: Function,
     /// The scripts' commands, read after they loaded.
@@ -113,6 +116,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let hooks: Table = prelude.get("hooks").map_err(|e| e.to_string())?;
     let player_ctor: Function = prelude.get("player").map_err(|e| e.to_string())?;
+    let monster_ctor: Function = prelude.get("monster").map_err(|e| e.to_string())?;
     let forget: Function = prelude.get("forget").map_err(|e| e.to_string())?;
     let command_list: Table = prelude.get("commands").map_err(|e| e.to_string())?;
     let run_command: Function = prelude.get("run_command").map_err(|e| e.to_string())?;
@@ -128,6 +132,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
         vm,
         hooks,
         player_ctor,
+        monster_ctor,
         forget,
         commands: commands::read_specs(&command_list),
         run_command,
@@ -142,6 +147,14 @@ impl Host {
     /// A player handle (`sm.player(id)`) for a hook's arguments.
     pub fn player(&self, id: crate::SessionId) -> silvermere_script::mlua::Result<Value> {
         self.player_ctor.call(i64::from(id.0))
+    }
+
+    /// A monster handle (`sm.monster(n)`) for a hook's arguments.
+    pub fn monster(
+        &self,
+        n: silvermere_types::ids::ActiveMonsterId,
+    ) -> silvermere_script::mlua::Result<Value> {
+        self.monster_ctor.call(i64::from(n.0))
     }
 
     /// A script global's value (sysop tools, tests).
