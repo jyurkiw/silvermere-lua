@@ -47,7 +47,9 @@ depends = ["armsman-weapons"]  # other packs it needs (optional)
 - **The host:** the first part is a host when it has a dot or a port, is an IP address or `localhost`, or is a name configured under `[scripts.packs.hosts]`. Otherwise it's an owner on the default host. Go's module paths use the same rule.
 - **`:folder`:** the folder in the repo that holds `pack.toml`, which may be nested (`classes:packs/war-mage`). A separate mark is needed because GitLab's nested groups (`group/subgroup/repo`) make a single `/` ambiguous. With no folder, the pack is the repo's root.
 - **Colons:** a colon in the host part, before the first `/`, is a port (`pi.lan:3000`); one in `http://` or `https://` is the scheme's. The first colon after the repo path starts the folder: `pi.lan:3000/jeff/classes:war-mage@v2`. Git itself writes a path inside a commit the same way, `git show v1.2.0:armsman/pack.toml`.
-- **`@ref`:** a tag, branch or commit. With none, the newest release tag (by version order; the newest tag by date when the tags aren't versions).
+- **`@ref`:** a tag, branch or commit. With none:
+  - **Tags:** the newest release tag, by version order, or the newest by date when the tags aren't versions.
+  - **No tags:** the head of the repo's default branch (usually `main`), pinned to that commit like any other install. `update` moves it to the branch's new head.
 
 ## Forges
 
@@ -165,10 +167,14 @@ silvermere-classes/
 
 ## Decisions
 
-Settled: HTTP and HTTPS both work for any host (see silvermere.toml), and `:` separates the folder.
+Settled:
 
-Open:
-
-
-1. **No `@ref`:** the newest release tag (proposed), or the default branch?
-2. **A registry** (a list of known packs, so `scripts install armsman` works with no source): later, not now (proposed).
+- **HTTP and HTTPS** both work for any host (see silvermere.toml).
+- **`:`** separates the folder in a repo.
+- **No `@ref`:** the newest release tag, or the default branch's head when the repo has no tags.
+- **Registries come later.** A registry is a list of known packs, so `scripts install armsman` works with no source. When they're built, silvermere.toml takes a list of them, searched in order, not a single one:
+  ```toml
+  [scripts.packs]
+  registries = ["http://pi.lan:3000/jeff/registry", "https://github.com/jyurkiw/silvermere-registry"]
+  ```
+  The first registry that knows the name wins, and `install` says which one it used. Until then, every install names its source.
