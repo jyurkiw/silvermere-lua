@@ -9,6 +9,8 @@ mod engine_common;
 // `crate::stock` for the engine helpers above (they install the stock text)
 #[allow(unused_imports)]
 use silvermere_testkit::stock;
+// `crate::fixtures` for the same helpers (the base world they re-export)
+use silvermere_testkit::fixtures;
 #[path = "support/stock_records.rs"]
 mod stock_records;
 
