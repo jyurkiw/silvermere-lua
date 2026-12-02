@@ -13,7 +13,7 @@ The two classes' scripts and design notes have since moved to their own repo,
 
 - [Goals and limits](#goals-and-limits)
 - [Shape of the change](#shape-of-the-change)
-- [What the two classes need](#what-the-two-classes-need)
+- [What scripts can add](#what-scripts-can-add): classes, spells, items, monsters, chests and loot, quests, events
 - [The PRs](#the-prs)
 - [Testing](#testing)
 - [Working method](#working-method)
@@ -131,78 +131,426 @@ The hook sets the tier, the tier sets the instruction budget and which API calls
 allowed. Budgets count VM instructions (`set_hook` every N instructions), so a script is
 cut off at the same point on every machine.
 
-| Tier | Budget (start) | Hooks | May call |
+| Tier | Budget | Hooks | May call |
 |---|---|---|---|
-| **blow** | 10,000 | `fighter`, `blow`, `monster_choice`, `resist` | read state, change the blow/fighter, short effects, combat lines |
-| **action** | 100,000 | `command`, `round_start`, `cast`, `can_use` | the above, plus cast-now, extra blows, area blows, knock-downs, damage |
-| **event** | 1,000,000 | `round_tick`, `login`, `logout` | everything, including persisted state |
+| **blow** | 10,000 | `fighter`, `blow`, `monster_choice` | read state, change the blow or fighter, `tell`, `knock_down`, `stun`, `counter` |
+| **action** | 100,000 | commands, `can_use`, `counter`, `cast`, `swing` | the above, plus `give`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` |
+| **event** | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `lua` clauses | everything |
+| **load** | 10,000,000 | loading a file | definitions |
 
 Per-script counters (calls, instructions, worst call, budget hits), a circuit breaker
 that switches a script off after repeated budget hits, and a sysop command
 (`/scripts`) to list them and switch scripts back on.
 
-## What the two classes need
+## What scripts can add
 
-### War Mage ([war-mage.md](https://github.com/jyurkiw/silvermere-modules/blob/main/war-mage/design/war-mage.md))
+Point-zero was built to rebuild two classes, but nothing in it is about those two: every
+change is a general way in for a kind of content. This section goes through each kind
+(classes, spells, items, monsters, chests and loot, quests, events). For each, it lists
+the engine changes that support it, gives an example script, and says what isn't
+supported yet. The War Mage and the Armsman, at the end of [Classes](#classes), show the
+pieces used together.
+
+The API itself is documented in [docs/scripting.md](../docs/scripting.md). The examples
+here use stock record numbers where a real pack would look them up with `sm.stock`.
+
+### Classes
+
+A new class is a class record plus the rules that make it play differently. Its record
+comes from a definition. Its rules come from hooks that let a script change the numbers
+the engine already works with: blows, casts, rounds and equipment.
+
+| Change | Where | What it gives a class |
+|---|---|---|
+| `sm.define.class`: a new class record, or changes to a stock one (name, HP range, exp, magic, fighting, weapons, armour, abilities) | `silvermere-script/src/define.rs`, applied to the `WorldSnapshot` before `World::load` | the class at character creation; nothing written to the database |
+| Class numbers from 16, kept in `scripts/ids.lock` (`sm.id.class`) | `silvermere-script/src/ids.rs` | characters keep their class across restarts and pack updates |
+| `titles = { { from = 1, title = ... } }` written as the class's titles text block | `define.rs` (`titles_text`) | titles without hand-writing a text block |
+| `sm.define.help`: new HELP topics, or replacements for stock ones | `define.rs`, the help catalogue | `HELP <class>` |
+| `sm.command{ word, min, allow, run }`: commands tried before the stock ones, with `allow` deciding who gets them | `engine/src/commands/input.rs` (`try_command`), `lua/commands.rs` | class verbs, including taking over a stock word (`KICK`) for one class only |
+| `can_use` hook on wear and wield, and the `equip_changed` event | `engine/src/items/equip.rs` | equipment rules (no shield, one-handed only) and reacting to gear changes |
+| `fighter` hook: the numbers a blow is rolled from (`av`, `dv`, `dr`, `energy`, damage range, `dodge`, `crit`, `hit_pct`, `fast_bonus`) | `engine/src/combat/attack.rs` (`lua::combat::shape`) | to-hit, crit, damage and defence rules, on the class's own blows and on blows against it |
+| `Fighter.hit_pct`: a flat change to the hit chance, which stays within 10–99 | `silvermere-rules/src/combat/fighter.rs`, `combat/attack.rs` | accuracy changes that the stock numbers can't express; the one change in `-rules` |
+| `blow` hook: a blow's outcome and damage, after the roll | `attack.rs` (`after_blow`) | damage bonuses, procs, reacting to hits and misses |
+| `monster_choice` hook: a number added to a monster's odds of attacking a player | `engine/src/monsters/combat_ai.rs` | taunts, threat, stealth |
+| `p:extra_blow{}`, `p:counter{}` and the `counter` event | `lua/combat.rs`, `World::script_counters` | maneuvers, area attacks, counter-attacks |
+| `m:knock_down(n)`, `m:stun(n)`, `m:damage{ amount, element, by }` | `lua/api.rs`, `attack.rs` (`take_stun`) | stuns, knock-downs, damage over time |
+| `cast` hook: a cast's chance, its energy price, cancelling it, and blows after it (`then_melee`) | `engine/src/spells/cast.rs` (`hooked_cast`, `melee_after_cast`); `CastResult` gains `then_melee` and `cancelled` | casting classes with their own rules (Spellstrike) |
+| `swing` hook: ending an auto-combat round before a blow | `attack.rs`, the blow loop | rounds a script makes itself (Sweep) |
+| `sm.saved(p)` (kept with the character) and `sm.session(p)` (this login) | migration `1000_script_state`, `db/src/repo/script_state.rs`, the persist worker | chosen stances and unlocks; cooldowns and charges |
+| `round_tick`, `login`, `logout` | `combat/autocombat.rs`, `state/login/enter.rs`, `session/hangup.rs` | cooldowns, buffs that wear off, restoring state at login |
+| `p:set_mod('resist', n)` | `spells/cast.rs` (`user_element_resist`) | standing resistance to spell damage |
+| Player fields `class`, `class_name`, `level`, the six stats, `weapon`, `spellcast`, `his`, `target` | `lua/api.rs` | the facts class rules test |
+
+A small class, the Duelist: one-handed weapons, nothing in the off hand, sharper blows,
+and a `RIPOSTE` that answers the next miss with a free blow:
+
+```lua
+sm.define.class{ id = 'duelist', name = 'Duelist', hp = '6-10', exp = 160,
+  magic = 'None', fighting = 4, weapons = 'AnyOneHand', armour = 'RigidLeather',
+  titles = { { from = 1, title = 'Fencer' }, { from = 10, title = 'Duelist' },
+             { from = 20, title = 'Blademaster' } } }
+sm.define.help{ words = 'Duelists',
+  text = 'Duelists fight with one blade and keep the other hand free. RIPOSTE readies a counter.' }
+
+local DUELIST = sm.id.class('duelist')
+local function duelist(h) return h.class == DUELIST end
+
+-- nothing in the off hand
+sm.on('can_use', function(p, item, how)
+  if how == 'wear' and duelist(p) and sm.item(item).worn == 'OffHand' then
+    return 'A duelist keeps the off hand free.'
+  end
+end)
+
+-- a free hand makes for sharper blows
+sm.on('fighter', function(att, def, a, d, move)
+  if duelist(att) then
+    a.crit = a.crit + 5
+    a.hit_pct = a.hit_pct + att.level // 5
+  end
+end)
+
+-- RIPOSTE: the next monster blow that misses is answered, once every 5 rounds
+sm.command{ word = 'riposte', min = 3, allow = duelist, run = function(p)
+  local s = sm.session(p)
+  if (s.cooldown or 0) > 0 then p:tell('You are not ready to riposte.') return end
+  s.riposte, s.cooldown = true, 5
+  p:tell('You set yourself to riposte.')
+end }
+
+sm.on('blow', function(att, def, b, move)
+  if att.class == nil and duelist(def) and b.outcome ~= 'hit' and sm.session(def).riposte then
+    sm.session(def).riposte = nil
+    def:counter{ target = att, crit_add = 10 }
+  end
+end)
+
+sm.on('round_tick', function()
+  for _, p in ipairs(sm.players()) do
+    local s = sm.session(p)
+    if duelist(p) and (s.cooldown or 0) > 0 then s.cooldown = s.cooldown - 1 end
+  end
+end)
+```
+
+**Not yet:**
+- Hiding or retiring a stock class at character creation.
+- Race definitions (`sm.define.race`).
+- Blows between players don't run `fighter` and `blow`, so class rules don't apply in PvP.
+- A class can't grant spells of its own: spells come from the stock spell records and magery levels (see [Spells](#spells)).
+- Player HP, mana and stats can be read but not changed (no heal, drain or buff call).
+
+#### Worked examples: the War Mage and the Armsman
+
+The War Mage ([war-mage.md](https://github.com/jyurkiw/silvermere-modules/blob/main/war-mage/design/war-mage.md)):
 
 | Mechanic | Lua via |
 |---|---|
 | Class 16: HP, fighting, magic, titles, HELP | `sm.define.class`, `sm.define.help` |
 | No shield | `can_use` hook refusing off-hand armour, with the stock refusal line |
-| Spellstrike: a single-target attack spell with a weapon replaces the first blow, at a discounted blow cost, cast chance plus the speed bonus (capped 98), the remainder as crit for the round's blows, no after-cast extra | `cast` pre-hook: cast chance, the energy price, and blows after the cast (`then_melee`, PR 16, which replaced the round takeover); `fighter` hook: the crit for the round |
-| The lead-in lines | `player:tell`, `room:say` |
+| Spellstrike: a single-target attack spell cast with a weapon replaces the first blow, at a discounted blow cost, with the speed bonus moved to the cast chance (capped at 98) and no after-cast extra | `cast` hook (`chance_add`, `energy`, `energy_if_failed`, `then_melee`); `fighter` hook for the round's crit |
+| The lead-in lines | `p:tell`, `p:say_room` |
 
-### Armsman ([Armsman.md](https://github.com/jyurkiw/silvermere-modules/blob/main/armsman/design/Armsman.md), [armsman-plan.md](https://github.com/jyurkiw/silvermere-modules/blob/main/armsman/design/armsman-plan.md))
+The Armsman ([Armsman.md](https://github.com/jyurkiw/silvermere-modules/blob/main/armsman/design/Armsman.md), [armsman-plan.md](https://github.com/jyurkiw/silvermere-modules/blob/main/armsman/design/armsman-plan.md)):
 
 | Mechanic | Lua via |
 |---|---|
 | Class 21, titles, HELP | definitions |
-| `TACTIC`, unlock levels, change cooldown, shield rules, kept across logout | `command` hook; `can_use`/equip events to drop to Balanced; persisted per-character state |
-| Tactic effects: speed, crit, no-crit, hit-chance %, damage range, shield doubled/ignored, AC/DR | `fighter` hook (needs one new `Fighter` field: `hit_pct`, default 0) |
-| Threatening / Stomp draw | `monster_choice` hook (adds to the roll's threshold, no extra rolls) |
-| Aegis / Kick enemy accuracy | `fighter` hook on monster blows |
-| Duck and Cover | `resist` hook |
-| Aggressive knock-down | `blow` hook + `monster:knock_down(rounds)` |
-| Counter Attack | `blow` hook on monster blows + `player:counter{target, mods}` (queued, run after the monster's blow) |
-| Maneuvers and cooldowns (STRIKE, KICK, STOMP, THROW, SWEEP), Destroyer/Aegis second charges | `command` hook, session state, `round_tick` |
-| Throw and Sweep | `player:extra_blow{target, weapon, mods}`, `room:hostiles()` |
-| Throwing weapons, stock items marked thrown, the Black Steel Chakram | `sm.define.item` |
-| Mjolnir (area lightning, stun), the Gavel (fire, burn) | `extra_blow` with element, `knock_down`, `monster:damage{amount, element}` from a `round_tick` burn |
-| The Gavel in chest tables 9467/9468 | the two stock blocks replaced (`sm.define.text`) by `lua loot.high_weapons` / `lua loot.mid_weapons`, Lua tables that keep the stock odds and add the Gavel with its limit |
+| `TACTIC`, unlock levels, change cooldown, shield rules, kept across logout | `sm.command`; `equip_changed` to drop to Balanced; `sm.saved` |
+| Tactic effects: speed, crit, no-crit, hit chance, damage range, shield doubled or ignored, AC/DR | `fighter` hook (`hit_pct`) |
+| Threatening, Stomp | `monster_choice` |
+| Aegis, Kick: enemy accuracy | `fighter` hook on monster blows |
+| Duck and Cover | `p:set_mod('resist', n)` |
+| Aggressive knock-down | `blow` hook and `m:knock_down` |
+| Counter Attack | `blow` hook on monster blows and `p:counter{}` |
+| Maneuvers and cooldowns (STRIKE, KICK, STOMP, THROW, SWEEP) | `sm.command`, `sm.session`, `round_tick`; `KICK` only for an Armsman without the stock Kick ability (`allow`) |
+| Throw, Sweep | `p:extra_blow{}`, `p:monsters_here()`, the `swing` hook |
+| Mjolnir, the Gavel | `extra_blow`, `knock_down`, `m:damage{}` from a `round_tick` burn |
 
-### Loot in Lua
+### Spells
 
-Stock loot runs through three things: a monster's carried items (rolled when it's
-generated, left in the room when it dies), chests (an item's spell runs a text block
-whose `random` lines roll percentage tables), and room and talk scripts. PR 11 gives
-Lua a way into each:
+There are no scripted spell records yet. What scripts can do is change how stock spells
+are cast, and give a spell's effect a Lua part through its text block.
 
-| Stock path | Lua way in |
-|---|---|
-| a monster's drops | `monster_loot` hook: at generation and at death, add to, change or replace what it carries |
-| chests and other scripted loot | a `lua <function>` clause in any text block; replace a stock table's block with one line that calls Lua |
-| limited items | `sm.loot` honours the stock limited-copy count and falls back to another entry, as the rod of might's table does by hand |
+| Change | Where | What it gives |
+|---|---|---|
+| `cast` hook before every player cast, by hand or in auto-combat (item and chained casts excluded) | `spells/cast.rs` (`hooked_cast`) | per-class, per-spell or per-room cast rules |
+| `c.chance_add`, `c.energy`, `c.energy_if_failed` | `hooked_cast` | easier or harder casts, cheaper or dearer ones, a failed cast that costs less |
+| `return false` cancels the cast with nothing spent; in auto-combat at a monster the round becomes melee | `CastResult.cancelled`, `autocombat_cast` | forbidden spells, out-of-mana fallbacks |
+| `c.then_melee`: weapon blows on the energy left after the cast | `CastResult.then_melee`, `melee_after_cast` (with `World::script_round`, `keep_one_queued`, `restore_entry`) | spell-and-sword rounds |
+| Read-only `c.auto`, `c.at`, `c.blow_energy`, `c.fast_bonus` | `lua::combat::blow_numbers` (`player_fighter_side` works out a blow without drawing from the RNG) | pricing a cast against a weapon blow |
+| `sm.spell(n)`: `name`, `short`, `energy`, `mana`, `diff`, `level`, `type`, `target`, `element`, `damages` | `lua/api.rs` | testing what a spell is |
+| `p:set_mod('resist', n)`, added to the element resistance | `spells/cast.rs` (`user_element_resist`) | wards against spell damage |
+| The `lua` clause in a spell's text block | `scripts/actions.rs` (`Keyword::Lua`), run by `spells/cast.rs` and `monsters/cast.rs` | a spell whose effect runs Lua |
 
-Tables are plain Lua:
+Druids cast cold spells more easily, and no damage spell works in the temple:
 
 ```lua
-sm.loot.table("high_weapons", {
+local TEMPLE = { map = 13, room = 1 }   -- the stock Temple Entrance
+
+sm.on('cast', function(p, target, spell, c)
+  local s = sm.spell(spell)
+  if p.class_name == 'Druid' and s.element == 'Cold' then
+    c.chance_add = c.chance_add + 10
+  end
+  if s.damages and p.map == TEMPLE.map and p.room == TEMPLE.room then
+    p:tell('The temple stills your hands.')
+    return false
+  end
+end)
+```
+
+**Not yet:**
+- `sm.define.spell`: new spell records, with names in `ids.lock` like items.
+- Granting a spell to a class or a character from Lua (the stock `learnspell` text clause can).
+- A hook on a spell's effect when it lands (damage dealt, the target's resistance roll).
+- Monster casts and item casts don't fire `cast`.
+
+### Items
+
+Items have the fullest support: definitions for the record, tags for script-only
+behaviour, and hooks for what an item does when it's worn or swung.
+
+| Change | Where | What it gives |
+|---|---|---|
+| `sm.define.item`: `id` for a new item, `like = n` to copy one, `change = n` to change a stock one | `define.rs` (`ItemDef`), applied to the snapshot | new weapons and armour, rebalanced stock items |
+| Fields: `name`, `desc` (up to 6 lines), `cost`, `weapon_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `strreq`, `weight`, `limit`, `ac`, `dr`, `classes`, `abilities` | `define.rs` | everything the stock item record holds that a pack is likely to set |
+| Item numbers from 9000, kept in `ids.lock` (`sm.id.item`) | `ids.rs` | characters keep their items across restarts and pack updates; a removed item's number is never reused |
+| `sm.stock.item('long sword')`: stock records by name, ambiguous names an error | `define.rs` (`StockNames`) | packs that don't hard-code stock numbers |
+| `tags = { 'thrown' }` and `sm.item(n):has_tag(tag)` | `define.rs` (`tags_of`), `lua/api.rs` | script-only behaviour flags that use none of the 10 ability slots |
+| `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, damage, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost` | `lua/api.rs` | testing what an item is |
+| `can_use` (wear, wield) and `equip_changed` | `items/equip.rs` | class-only items, items that need a quest, set bonuses |
+| `p:wearing(location)`, `p:carries()`, `p:give(item)` | `lua/api.rs` | checking and handing out items |
+| Limited items: `p:give` and `sm.loot` honour the stock copy count | `lua/api.rs` (`item_available`) | unique items that stay unique |
+| `sm.define.shop`: new shops, or items added to a stock shop's free slots | `define.rs` (`ShopDef`) | selling the new items |
+
+A weapon that bites harder on bigger prey, sold in a stock shop:
+
+```lua
+sm.define.item{ id = 'giantsbane', like = sm.stock.item('bastard sword'), name = 'giantsbane',
+  mindmg = 4, maxdmg = 14, limit = 3, tags = { 'giantsbane' },
+  desc = { 'A long, plain blade with a notch for every giant it has felled.' } }
+sm.define.shop{ change = 10, items = { sm.id.item('giantsbane') } }
+
+-- half again the damage on a monster above the wielder's level
+sm.on('blow', function(att, def, b, move)
+  if att.class ~= nil and b.outcome == 'hit' and def.class == nil
+      and sm.item(att.weapon):has_tag('giantsbane') and def.level > att.level then
+    b.damage = b.damage * 3 // 2
+  end
+end)
+```
+
+**Not yet:**
+- An item's own use: a hook for `USE`, `READ` or a scripted spell when an item is used (the stock item spell and its text block, with a `lua` clause, are the way in today).
+- Taking an item from a player in Lua (the stock `takeitem` clause can, on the same text line).
+- Room items and hidden items placed by scripts.
+- Temporary shops (the caravan).
+
+### Monsters
+
+Scripts can't define monsters yet. They can change how stock monsters fight, choose
+targets and die.
+
+| Change | Where | What it gives |
+|---|---|---|
+| `fighter` and `blow` run on monster blows as well as player ones; a monster handle has no `class` | `combat/attack.rs` (`Side`) | monster-specific armour, weaknesses and special hits |
+| `monster_choice`: a number added to a monster's odds of attacking a player | `monsters/combat_ai.rs` (`monster_draw`) | targeting rules |
+| `sm.monster(id)` and `p:monsters_here()`: `name`, `number`, `level`, `hp`, `maxhp`, `map`, `room`, `down` | `lua/api.rs` | testing which monster this is and its state |
+| `m:stun(n)`: the monster loses its next rounds | `attack.rs` (`take_stun`) | stuns |
+| `m:knock_down(n)` | `lua/api.rs` | knock-downs others can test with `m.down` |
+| `m:damage{ amount, element, by }`, cut by the monster's resistance | `lua/api.rs` | damage from outside a blow: burns, traps, auras |
+| `m:drop(item)` and the `monster_loot` hook at death | `combat/kill_monster.rs` (`on_monster_loot`) | drops (see [Chests and loot tables](#chests-and-loot-tables)) |
+| `p:counter{}` and the `counter` event | `attack.rs` (`run_counters`) | answering a monster's blow |
+
+A stone golem that blunt weapons hurt and blades barely scratch, and monsters that go
+for the wounded:
+
+```lua
+local STONE_GOLEM = 110   -- the stock stone golem
+
+sm.on('blow', function(att, def, b, move)
+  if att.class ~= nil and def.number == STONE_GOLEM and b.outcome == 'hit' then
+    local wt = sm.item(att.weapon).weapon_type
+    if wt == 'OneHandBlunt' or wt == 'TwoHandBlunt' then
+      b.damage = b.damage * 3 // 2
+    else
+      b.damage = b.damage // 2
+    end
+  end
+end)
+
+sm.on('monster_choice', function(m, p)
+  if p.hp * 4 < p.maxhp then return 15 end
+  return 0
+end)
+```
+
+**Not yet:**
+- `sm.define.monster`: new monsters, or changes to stock ones, with names in `ids.lock`.
+- Scripted monster attacks and spells (the record's 5 attacks and 5 spells are all there is).
+- Spawning: spawn hooks and Lua spawn tables in place of room groups and lair settings.
+- Blows between monsters, and sides (monsters fighting for a player or each other).
+- Taking away a monster's stock drops in `monster_loot`.
+
+### Chests and loot tables
+
+Stock loot runs through three things:
+- **a monster's carried items:** rolled when it's generated and left in the room when it dies;
+- **chests:** an item's spell runs a text block whose `random` lines roll percentage tables;
+- **room and talk scripts.**
+
+Lua has a way into each:
+
+| Change | Where | What it gives |
+|---|---|---|
+| `monster_loot` hook at a monster's death, with the killer | `combat/kill_monster.rs` | extra drops for any monster, conditional on the killer |
+| A `lua <function>` clause in any text block (`sm.clause`); a clause that returns `false` stops the line | `scripts/mod.rs` (`Keyword::Lua`), `scripts/actions.rs` | chests, room scripts and talk scripts that run Lua |
+| `sm.define.text{ replace = n }`: replace a stock block, such as a chest's table, with a line that calls Lua | `define.rs` (`TextDef`) | moving a stock table to Lua without touching the database |
+| `sm.loot.table`, `sm.loot.roll`, `sm.loot.give`, `sm.loot.drop`: weighted tables, `limited = true` with an `otherwise` fallback | `lua/api.rs` (prelude), `item_available` | loot tables that read like lists and keep unique items unique |
+
+A chest table moved to Lua, with a new item added at the stock odds:
+
+```lua
+sm.loot.table('high_weapons', {
   { 10, item = 1436 },                       -- cruel bone greatsword
   {  5, item = 1448 },
   {  3, item = 1475, limited = true, otherwise = 1448 },
-  {  1, item = INCINERATION_GAVEL, limited = true, otherwise = 1658 },
-  ...
+  {  1, item = sm.id.item('incineration_gavel'), limited = true, otherwise = 1658 },
+  { 81, nothing = true },
 })
+-- a chest block is a `random` table: 100 means the line always runs
+sm.define.text{ replace = 9467, text = '100:lua high_weapons_chest' }
+sm.clause('high_weapons_chest', function(p) sm.loot.give(p, 'high_weapons') end)
+
+-- and a monster that sometimes carries something from it
+sm.on('monster_loot', function(m, killer)
+  if m.number == 110 and math.random(1, 100) <= 5 then sm.loot.drop(m, 'high_weapons') end
+end)
 ```
 
-Moving the **whole** stock loot system to Lua is then content work, not engine work:
-a one-off converter that reads the stock `random` tables and writes them as Lua tables,
-after which every chest points at Lua. That converter is a follow-up after point-zero;
-point-zero proves the path with the two high-level chest tables.
+Moving the **whole** stock loot system to Lua is then content work, not engine work. A
+one-off converter reads the stock `random` tables and writes them as Lua tables, after
+which every chest points at Lua. That converter is a follow-up; point-zero proves the
+path with the two high-level chest tables (9467 and 9468), where the Gavel comes from a `lua` clause.
 
-`KICK` shares the stock word: a script command only takes a word for a character whose
-`allow` function says so (an Armsman without the stock Kick ability); otherwise the stock
-command runs.
+**Not yet:**
+- The converter for the stock tables.
+- `monster_loot` at generation (what a monster carries while alive), and removing stock drops.
+- Coins from Lua (the stock `givecoins` clause can).
+
+### Quests
+
+A quest is a sequence of steps a character moves through, remembered between logins,
+with checks and rewards along the way. Stock MajorMUD quests are text-block scripts with
+character abilities and flags as their memory. Point-zero gives them Lua for the logic
+and a real place to keep state.
+
+| Change | Where | What it gives |
+|---|---|---|
+| The `lua` clause in any text block, reached from room commands and exits, `ASK`/`GREET` answers, spell and item text blocks, and death texts | `scripts/actions.rs`, run by `movement/move_user.rs`, `commands/ask_greet.rs`, `spells/cast.rs`, `combat/kill_user.rs` | quest steps at the places and people the stock quests use |
+| Lua and stock clauses on one line: `checkitem 1234:takeitem 1234:lua reward`; a failed check or a `false` stops the line | `scripts/actions.rs` | stock item checks and removal, Lua logic |
+| `sm.saved(p)`: strings, numbers and booleans kept with the character, written by the persist worker | migration `1000_script_state`, `db/src/repo/script_state.rs`, `db/src/persist.rs` | quest progress that survives logoff and restarts, without ability slots or flags |
+| `monster_loot` with the killer | `combat/kill_monster.rs` | kill counts |
+| `sm.command`, with `p.map` and `p.room` | `commands/input.rs` | new quest verbs, in a place or anywhere (`QUESTS` to list progress) |
+| `p:give(item)`, `p:carries()`, `p:tell`, `p:say_room` | `lua/api.rs` | rewards, checks, dialogue |
+| `login` | `state/login/enter.rs` | reminders at login |
+
+Ten kobolds for the guard captain. The captain's `GREET` text block holds one line,
+`lua captain`:
+
+```lua
+local KOBOLD = 7
+sm.define.item{ id = 'captains_ring', like = sm.stock.item('silver ring'),
+  name = "captain's ring" }
+
+sm.clause('captain', function(p)
+  local q = sm.saved(p)
+  if q.kobolds_done then
+    p:tell('The captain nods. "The sewers are quiet, thanks to you."')
+  elseif (q.kobolds or 0) >= 10 then
+    q.kobolds_done = true
+    p:give(sm.id.item('captains_ring'))
+    p:tell('"Ten. Good work." The captain hands you a ring.')
+  elseif q.kobolds then
+    p:tell('"' .. (10 - q.kobolds) .. ' more, then come back."')
+  else
+    q.kobolds = 0
+    p:tell('"Kobolds in the sewers. Kill ten and I\'ll make it worth your while."')
+  end
+end)
+
+sm.on('monster_loot', function(m, killer)
+  if not killer or m.number ~= KOBOLD then return end
+  local q = sm.saved(killer)
+  if q.kobolds and not q.kobolds_done and q.kobolds < 10 then
+    q.kobolds = q.kobolds + 1
+    if q.kobolds == 10 then killer:tell('That makes ten. Back to the captain.') end
+  end
+end)
+```
+
+**Not yet:**
+- Per-world state (a quest one character finishes for everyone, a door that stays open).
+- A hook for entering or leaving a room, or for talking (today a quest step needs a text block line to run from).
+- Moving a player, or opening exits, from Lua (the stock `teleport` clause can).
+- Taking items, or adding experience, from Lua (the stock `takeitem` and `addexp` clauses can, on the same line).
+- A shared quest-log format, so `QUESTS` can list every pack's quests.
+
+### Events
+
+Events are things that happen on their own: on a timer, when someone logs in, or across
+the whole world. Point-zero has the engine's own moments as hooks, and the round as a
+clock.
+
+| Change | Where | What it gives |
+|---|---|---|
+| `round_tick`: once per combat round, for every script | `combat/autocombat.rs` (`lua::on_round`) | timers, cooldowns, effects that wear off, world events |
+| `login`, and `logout` (the player is still in the game) | `state/login/enter.rs`, `session/hangup.rs` | greetings, restoring and saving state |
+| `equip_changed` | `items/equip.rs` | reacting to gear |
+| `monster_loot` (a monster died) and `counter` (a counter-attack was made) | `combat/kill_monster.rs`, `combat/attack.rs` | death and combat events |
+| `sm.players()` | `lua/api.rs` | announcements to everyone, effects on everyone in the game |
+| `sm.session(p)` and Lua locals | `lua/api.rs` | event state for the running server |
+
+A blood moon every 500 rounds: everyone is told, and for the next 50 rounds every
+monster may drop something from a special table:
+
+```lua
+local tick, moon_left = 0, 0
+
+sm.define.item{ id = 'moonstone', like = sm.stock.item('agate stone'), name = 'moonstone' }
+sm.loot.table('blood_moon', {
+  { 2, item = sm.id.item('moonstone') },
+  { 98, nothing = true },
+})
+
+local function everyone(text)
+  for _, p in ipairs(sm.players()) do p:tell(text) end
+end
+
+sm.on('round_tick', function()
+  tick = tick + 1
+  if moon_left > 0 then
+    moon_left = moon_left - 1
+    if moon_left == 0 then everyone('The red light fades from the sky.') end
+  elseif tick % 500 == 0 then
+    moon_left = 50
+    everyone('The moon rises, red as blood.')
+  end
+end)
+
+sm.on('monster_loot', function(m, killer)
+  if moon_left > 0 then sm.loot.drop(m, 'blood_moon') end
+end)
+```
+
+The counters are Lua locals, so a restart resets them; per-world state would keep them.
+
+**Not yet:**
+- `sm.every(seconds, fn)`: timers by the clock, not the round (the caravan).
+- Per-world state that survives a restart.
+- Hooks for a player's death, a level gained, entering a room, and the day/night cycle.
+- A broadcast call that uses the stock gossip or system-message channels.
 
 ## The PRs
 
