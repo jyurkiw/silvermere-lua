@@ -24,28 +24,29 @@ depends = ["armsman-weapons"]  # other packs it needs (optional)
 - **`requires`** is a script API version. silvermere bumps it when a hook or API call changes in a way that breaks scripts. A pack that needs a newer API is refused, with the version it needs.
 - **`depends`** names other packs by `name`. `install` fetches them from the same repo first, then from any source the manifest gives:
   ```toml
-  depends = [{ name = "weapons", source = "jyurkiw/silvermere-classes//weapons@v1" }]
+  depends = [{ name = "weapons", source = "jyurkiw/silvermere-classes:weapons@v1" }]
   ```
 
 ## Naming a source
 
 ```
-[host/]owner/repo[//folder][@ref]
+[host/]owner/repo[:folder][@ref]
 ```
 
 | Source | Where it comes from |
 |---|---|
-| `jyurkiw/silvermere-classes//armsman@v1.2.0` | the default host (GitHub unless configured) |
-| `gitlab.com/jyurkiw/classes//armsman` | GitLab |
+| `jyurkiw/silvermere-classes:armsman@v1.2.0` | the default host (GitHub unless configured) |
+| `gitlab.com/jyurkiw/classes:armsman` | GitLab |
 | `bitbucket.org/jyurkiw/classes` | Bitbucket |
-| `pi.lan:3000/jeff/classes//war-mage@v2` | a self-hosted Gitea |
+| `pi.lan:3000/jeff/classes:war-mage@v2` | a self-hosted Gitea |
 | `192.168.1.50:3000/jeff/classes` | the same, by IP address |
 | `pi/jeff/classes` | a host named in silvermere.toml (below) |
 | `http://gitea/jeff/classes` | a bare hostname, as a full URL |
 | `https://example.com/packs/armsman-1.2.tar.gz` | a direct archive link: no tags, no `@` |
 
 - **The host:** the first part is a host when it has a dot or a port, is an IP address or `localhost`, or is a name configured under `[scripts.packs.hosts]`. Otherwise it's an owner on the default host. Go's module paths use the same rule.
-- **`//folder`:** the folder in the repo that holds `pack.toml`. It's `//` because GitLab's nested groups (`group/subgroup/repo`) make a single `/` ambiguous. With no folder, the pack is the repo's root.
+- **`:folder`:** the folder in the repo that holds `pack.toml`, which may be nested (`classes:packs/war-mage`). A separate mark is needed because GitLab's nested groups (`group/subgroup/repo`) make a single `/` ambiguous. With no folder, the pack is the repo's root.
+- **Colons:** a colon in the host part, before the first `/`, is a port (`pi.lan:3000`); one in `http://` or `https://` is the scheme's. The first colon after the repo path starts the folder: `pi.lan:3000/jeff/classes:war-mage@v2`. Git itself writes a path inside a commit the same way, `git show v1.2.0:armsman/pack.toml`.
 - **`@ref`:** a tag, branch or commit. With none, the newest release tag (by version order; the newest tag by date when the tags aren't versions).
 
 ## Forges
@@ -115,7 +116,7 @@ The server loads packs at start, and on an admin reload. None of these commands 
 [[pack]]
 name = "armsman"
 version = "1.2.0"
-source = "https://github.com/jyurkiw/silvermere-classes//armsman"
+source = "https://github.com/jyurkiw/silvermere-classes:armsman"
 ref = "v1.2.0"
 commit = "5acae41..."
 kind = "github"
@@ -164,7 +165,7 @@ silvermere-classes/
 
 ## Decisions
 
-Settled: HTTP and HTTPS both work for any host (see silvermere.toml), and `//` separates the folder.
+Settled: HTTP and HTTPS both work for any host (see silvermere.toml), and `:` separates the folder.
 
 Open:
 
