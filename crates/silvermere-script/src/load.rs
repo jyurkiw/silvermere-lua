@@ -164,7 +164,10 @@ fn install_require(vm: &Vm, sources: &[(String, String)]) -> mlua::Result<Functi
                local text = sources[path]
                if text == nil then error('no script ' .. path, 0) end
                loading[path] = true
+               local prev = sm.__file
+               sm.__file = path
                local ok, r = pcall(function() return compile(path, text)() end)
+               sm.__file = prev
                loading[path] = nil
                if not ok then error(r, 0) end
                if r == nil then r = true end

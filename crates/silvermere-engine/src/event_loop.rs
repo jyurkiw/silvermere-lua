@@ -598,6 +598,10 @@ impl<C: Clock, R: Rng> Engine<C, R> {
         world.sysop.stats_start = world.wall;
         // T-056: the daily cleanup's first run, at the next `game.cleanup.at`
         crate::cleanup::arm(&mut world);
+        // the scripts run on this thread: the VM can't move between threads
+        if let Err(e) = crate::lua::start(&mut world) {
+            tracing::error!(target: "silvermere::script", "scripts failed to start: {e}");
+        }
         Self {
             world,
             clock,

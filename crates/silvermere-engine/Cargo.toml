@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 silvermere-fsd.workspace = true
 silvermere-rules.workspace = true
+silvermere-script.workspace = true
 silvermere-text.workspace = true
 silvermere-types.workspace = true
 jiff.workspace = true

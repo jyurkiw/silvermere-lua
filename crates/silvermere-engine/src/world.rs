@@ -250,6 +250,9 @@ pub struct World {
     /// HELP topics the Lua scripts define, as (words, text): tried before the installed
     /// help text, so a script topic with a stock topic's words replaces it.
     pub script_help: Vec<(String, String)>,
+    /// The Lua scripts to run on the engine thread (`crate::lua::start`); `None` with
+    /// scripts off.
+    pub script_setup: Option<std::sync::Arc<crate::lua::ScriptSetup>>,
     /// The occupied-room table, always [`NOCCROOMS`] entries.
     pub occupied: Vec<OccRoom>,
     /// Whether the room cache has an empty slot after the start-up's walk over every
@@ -377,6 +380,7 @@ impl World {
             scheduler: Scheduler::new(Periods::from_config(&config)),
             rng: SeededRng::new(seed),
             script_help: Vec::new(),
+            script_setup: None,
             config,
             compat: Compat::default(),
             rooms: BTreeMap::new(),
