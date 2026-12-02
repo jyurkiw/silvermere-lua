@@ -196,3 +196,159 @@ fn standing_modifiers_are_set_by_actions_and_read_anywhere() {
     assert_eq!(w.script_mods[&userid].resist, 100);
     lua::stop();
 }
+
+// ---- the combat API ----
+
+fn fire_with(
+    w: &mut World,
+    event: &str,
+    tier: Tier,
+    k: silvermere_engine::SessionId,
+    rat: ActiveMonsterId,
+) -> Vec<Value> {
+    lua::fire(w, event, tier, |h, lua| {
+        (h.player(k)?, h.monster(rat)?).into_lua_multi(lua)
+    })
+}
+
+#[test]
+fn a_stunned_monster_loses_its_attacks() {
+    let mut w = world();
+    scripted(&mut w, "sm.on('stun', function(p, m) m:stun(2) end)");
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    fire_with(&mut w, "stun", Tier::Action, k, rat);
+    assert!(monster_round(&mut w, rat, k).is_none());
+    assert!(monster_round(&mut w, rat, k).is_none());
+    // the third attack comes
+    assert!(monster_round(&mut w, rat, k).is_some());
+    lua::stop();
+}
+
+#[test]
+fn knock_down_and_monster_handles() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('trip', function(p, m) m:knock_down(1) return { m.down, m.name, #p:monsters_here() } end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let out = fire_with(&mut w, "trip", Tier::Blow, k, rat);
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    assert!(t.get::<bool>(1).unwrap());
+    assert_eq!(t.get::<String>(2).unwrap(), "giant rat");
+    assert_eq!(t.get::<i64>(3).unwrap(), 1);
+    lua::stop();
+}
+
+#[test]
+fn elemental_damage_can_kill_and_gives_the_experience() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('burn', function(p, m) local d, dead = m:damage{ amount = 3, element = 'fire', by = p } return { d, dead } end)
+         sm.on('roast', function(p, m) local d, dead = m:damage{ amount = 9999, element = 'fire', by = p } return { d, dead } end)
+         sm.on('bad', function(p, m) m:damage{ amount = 1, element = 'plasma' } end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let before = rat_hp(&w, rat);
+    let out = fire_with(&mut w, "burn", Tier::Action, k, rat);
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    assert_eq!(t.get::<i64>(1).unwrap(), 3);
+    assert_eq!(rat_hp(&w, rat), before - 3);
+    assert!(
+        fire_with(&mut w, "bad", Tier::Action, k, rat).is_empty(),
+        "an unknown element is an error"
+    );
+    let exp_before = w.session(k).unwrap().player().unwrap().exp;
+    let out = fire_with(&mut w, "roast", Tier::Action, k, rat);
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    assert!(t.get::<bool>(2).unwrap());
+    assert!(!alive(&w, rat));
+    assert!(w.session(k).unwrap().player().unwrap().exp > exp_before);
+    lua::stop();
+}
+
+#[test]
+fn an_extra_blow_hits_outside_the_round() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('throw', function(p, m)
+           local r = p:extra_blow{ target = m, hit_pct = 1000, damage_pct = 100 }
+           return { r.outcome, r.damage, r.killed }
+         end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let energy = w.session(k).unwrap().player().unwrap().energy;
+    let before = rat_hp(&w, rat);
+    let out = fire_with(&mut w, "throw", Tier::Action, k, rat);
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    let outcome: String = t.get(1).unwrap();
+    let damage: i64 = t.get(2).unwrap();
+    assert!(["hit", "nodamage", "dodged", "miss"].contains(&outcome.as_str()));
+    assert_eq!(i64::from(before - rat_hp(&w, rat)), damage);
+    assert_eq!(
+        w.session(k).unwrap().player().unwrap().energy,
+        energy,
+        "no energy spent"
+    );
+    lua::stop();
+}
+
+#[test]
+fn a_counter_is_made_after_the_monsters_attack() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "countered = 0
+         sm.on('blow', function(att, def, b)
+           if def.name == 'Kasimir' and b.outcome == 'hit' then def:counter{ target = att, hit_pct = 1000 } end
+         end)
+         sm.on('counter', function(p, m, outcome, damage, killed)
+           countered = countered + 1
+           p:tell('You strike back!')
+         end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    for _ in 0..10 {
+        if !alive(&w, rat) {
+            break;
+        }
+        monster_round(&mut w, rat, k);
+    }
+    let countered: i64 = lua::host().unwrap().global("countered").unwrap();
+    assert!(
+        countered > 0,
+        "the rat hit at least once in ten rounds and was countered"
+    );
+    assert!(w.script_counters.is_empty());
+    lua::stop();
+}
+
+#[test]
+fn blow_hooks_cannot_deal_damage_directly() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('blow', function(att, def, b) if att.name == 'Kasimir' then def:damage(50) end end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    round(&mut w, k, rat);
+    let h = lua::host().unwrap();
+    assert!(h.stats.borrow().hooks[&("fight.lua".to_string(), "blow".to_string())].errors >= 1);
+    lua::stop();
+}
