@@ -24,7 +24,7 @@ depends = ["armsman-weapons"]  # other packs it needs (optional)
 - **`requires`** is a script API version. silvermere bumps it when a hook or API call changes in a way that breaks scripts. A pack that needs a newer API is refused, with the version it needs.
 - **`depends`** names other packs by `name`. `install` fetches them from the same repo first, then from any source the manifest gives:
   ```toml
-  depends = [{ name = "weapons", source = "jyurkiw/silvermere-classes:weapons@v1" }]
+  depends = [{ name = "weapons", source = "jyurkiw/silvermere-modules:weapons@v1" }]
   ```
 
 ## Naming a source
@@ -35,7 +35,7 @@ depends = ["armsman-weapons"]  # other packs it needs (optional)
 
 | Source | Where it comes from |
 |---|---|
-| `jyurkiw/silvermere-classes:armsman@v1.2.0` | the default host (GitHub unless configured) |
+| `jyurkiw/silvermere-modules:armsman@v1.2.0` | the default host (GitHub unless configured) |
 | `gitlab.com/jyurkiw/classes:armsman` | GitLab |
 | `bitbucket.org/jyurkiw/classes` | Bitbucket |
 | `pi.lan:3000/jeff/classes:war-mage@v2` | a self-hosted Gitea |
@@ -118,7 +118,7 @@ The server loads packs at start, and on an admin reload. None of these commands 
 [[pack]]
 name = "armsman"
 version = "1.2.0"
-source = "https://github.com/jyurkiw/silvermere-classes:armsman"
+source = "https://github.com/jyurkiw/silvermere-modules:armsman"
 ref = "v1.2.0"
 commit = "5acae41..."
 kind = "github"
@@ -148,7 +148,7 @@ A character stores their class and items by number, so numbers must stay put. `i
 The War Mage, the Armsman and the Armsman's weapons move to a repo of their own, laid out as packs:
 
 ```
-silvermere-classes/
+silvermere-modules/
   war-mage/        pack.toml, war_mage.lua, design/war-mage.md, tests
   armsman/         pack.toml, armsman.lua, design/Armsman.md, design/armsman-plan.md, tests
   armsman-weapons/ pack.toml, armsman_weapons.lua
