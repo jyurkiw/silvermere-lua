@@ -53,6 +53,9 @@ pub struct Fighter {
     /// 40% blow 60%); the result stays within 10..=99. Not part of the game's fighter
     /// record; 0 leaves the hit chance exactly as the game works it out.
     pub hit_pct: i32,
+    /// The critical chance a fast blow added (0 when not fast). Not part of the game's
+    /// fighter record; scripts read it (a cast that takes a blow's place takes its bonus).
+    pub fast_bonus: i32,
     /// Whether a player's blow was fast enough for the critical bonus. Not part of the
     /// game's fighter record; [`is_weapon_too_fast_for_user`] reads it after a normal blow.
     pub fast: bool,
@@ -509,11 +512,9 @@ pub fn player_fighter(
     if f.energy < 200 && encumpct <= 66 && !tooweak {
         // agility read signed: one drained below 0 lowers the bonus
         let n = (200 - f.energy as i32 + signed_less(plr.agi, 50) / 10).min(20);
-        if encumpct < 33 {
-            f.crit += n;
-        } else {
-            f.crit += n / 2;
-        }
+        let bonus = if encumpct < 33 { n } else { n / 2 };
+        f.crit += bonus;
+        f.fast_bonus = bonus;
         f.fast = true;
     }
 
@@ -592,6 +593,7 @@ pub fn monster_fighter(
         hitverbs: weapon.map_or(MessageNo(0), |w| w.hitmsg),
         missverbs: weapon.map_or(MessageNo(0), |w| w.missmsg),
         defalign: 0,
+        fast_bonus: 0,
         hit_pct: 0,
         fast: false,
     };

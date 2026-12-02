@@ -39,12 +39,12 @@ const ROOM: u32 = 2140;
 const DRUID: ClassNo = ClassNo(13);
 const MAGE: ClassNo = ClassNo(12);
 const HUMAN: RaceNo = RaceNo(1);
-const VINE: SpellNo = SpellNo(25);
+pub(crate) const VINE: SpellNo = SpellNo(25);
 const MEND: SpellNo = SpellNo(27);
 const STAR: SpellNo = SpellNo(26);
 const BLESS: SpellNo = SpellNo(14);
 const FBAL: SpellNo = SpellNo(120);
-const KOBOLD: MonsterNo = MonsterNo(7);
+pub(crate) const KOBOLD: MonsterNo = MonsterNo(7);
 const RAT: MonsterNo = MonsterNo(1);
 const SLIME: MonsterNo = MonsterNo(5);
 
@@ -269,7 +269,7 @@ fn known(n: MonsterNo, name: &str, magicres: i16) -> silvermere_types::records::
     k
 }
 
-fn world() -> World {
+pub(crate) fn world() -> World {
     let mut s = tiny_snapshot();
     s.messages = messages();
     s.spells = spells();
@@ -303,7 +303,7 @@ fn world() -> World {
 }
 
 /// A druid of `level` in the start room with vine strike, mend and starlight learned.
-fn druid(w: &mut World, name: &str, level: u16) -> SessionId {
+pub(crate) fn druid(w: &mut World, name: &str, level: u16) -> SessionId {
     let id = enter(w, name, ROOM, MessageLevel::Low);
     let c = w.session_mut(id).unwrap().character.as_mut().unwrap();
     c.settings = PlayerSettings::VALIDATED | PlayerSettings::CANCAST;
@@ -322,7 +322,7 @@ fn druid(w: &mut World, name: &str, level: u16) -> SessionId {
     id
 }
 
-fn spawn(w: &mut World, known: MonsterNo, n: i32) -> ActiveMonsterId {
+pub(crate) fn spawn(w: &mut World, known: MonsterNo, n: i32) -> ActiveMonsterId {
     let k = w.monsters.get(&known).unwrap().clone();
     let number = ActiveMonsterId(n);
     w.active_monsters.insert(ActiveMonster {
@@ -373,11 +373,11 @@ fn spawn(w: &mut World, known: MonsterNo, n: i32) -> ActiveMonsterId {
     number
 }
 
-fn plr(w: &mut World, id: SessionId) -> &mut silvermere_types::records::Character {
+pub(crate) fn plr(w: &mut World, id: SessionId) -> &mut silvermere_types::records::Character {
     w.session_mut(id).unwrap().character.as_mut().unwrap()
 }
 
-fn mon_hp(w: &World, n: ActiveMonsterId) -> i16 {
+pub(crate) fn mon_hp(w: &World, n: ActiveMonsterId) -> i16 {
     w.active_monsters
         .values()
         .find(|m| m.number == n)
@@ -386,7 +386,7 @@ fn mon_hp(w: &World, n: ActiveMonsterId) -> i16 {
 
 /// The screen lines written to `id` since the last call: ANSI off, prompts and blank lines
 /// dropped.
-fn lines(w: &mut World, id: SessionId) -> Vec<String> {
+pub(crate) fn lines(w: &mut World, id: SessionId) -> Vec<String> {
     let prompt = silvermere_engine::tell::prompt_bytes(w, id);
     let palette = silvermere_engine::tell::palette_of(w, id);
     let s = w.session_mut(id).unwrap();
@@ -400,7 +400,7 @@ fn lines(w: &mut World, id: SessionId) -> Vec<String> {
         .collect()
 }
 
-fn run(w: &mut World, id: SessionId, line: &str) -> Vec<String> {
+pub(crate) fn run(w: &mut World, id: SessionId, line: &str) -> Vec<String> {
     lines(w, id);
     execute_input(w, id, line, false);
     lines(w, id)
@@ -408,7 +408,7 @@ fn run(w: &mut World, id: SessionId, line: &str) -> Vec<String> {
 
 /// What the energy round leaves a player with (`energy_update_character` and
 /// `background_energy`): a full pool and one General cast.
-fn energy_round(w: &mut World, id: SessionId) {
+pub(crate) fn energy_round(w: &mut World, id: SessionId) {
     let c = plr(w, id);
     c.energy = c.maxenergy;
     c.settings.insert(PlayerSettings::CANCAST);

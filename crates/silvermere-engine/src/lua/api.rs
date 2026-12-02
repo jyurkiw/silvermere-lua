@@ -77,6 +77,37 @@ function Player.extra_blow(p, spec)
   return { outcome = outcome, damage = damage, killed = killed }
 end
 function Player.counter(p, spec) op('queue_counter', rawget(p, 'id'), blow_opts(spec)) end
+function Player.cast_now(p, spec)
+  local t = spec.target
+  if type(t) == 'table' then t = rawget(t, 'id') end
+  local outcome, mana = op('cast_now', rawget(p, 'id'), spec.spell, t, spec.chance_add or 0)
+  return { outcome = outcome, mana_spent = mana }
+end
+function Player.spend_energy(p, n) op('spend_energy', rawget(p, 'id'), n) end
+function Player.attack_round(p, spec)
+  local t = spec.target
+  if type(t) == 'table' then t = rawget(t, 'id') end
+  op('attack_round', rawget(p, 'id'), t, spec.no_cast_extra and true or false)
+end
+function Player.blow_preview(p)
+  local energy, crit, fast_bonus = op('blow_preview', rawget(p, 'id'))
+  return { energy = energy, crit = crit, fast_bonus = fast_bonus }
+end
+
+local Spell = {}
+local spell_mt = {
+  __index = function(t, k)
+    local m = Spell[k]
+    if m ~= nil then return m end
+    return op('spell_get', rawget(t, 'number'), k)
+  end,
+  __newindex = function() error('spell fields are read-only', 2) end,
+}
+function sm.spell(n)
+  if type(n) ~= 'number' then error('sm.spell(number)', 2) end
+  return setmetatable({ number = n }, spell_mt)
+end
+
 function Player.monsters_here(p)
   local out = {}
   for i, n in ipairs(op('room_monsters', rawget(p, 'id'))) do out[i] = monster(n) end
@@ -226,7 +257,10 @@ fn tier_needed(op: &str) -> Tier {
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
-        "damage" | "extra_blow" => Tier::Action,
+        "spell_get" => Tier::Blow,
+        "damage" | "extra_blow" | "cast_now" | "spend_energy" | "attack_round" | "blow_preview" => {
+            Tier::Action
+        }
         "set_mod" => Tier::Action,
         // a saved value is a database write: not on every blow
         "saved_set" => Tier::Action,
@@ -398,6 +432,56 @@ impl Host for EngineHost<'_> {
                     Some(d) => (d.outcome, d.damage, d.killed).into_lua_multi(lua),
                     None => ("none", 0, false).into_lua_multi(lua),
                 }
+            }
+            "cast_now" => {
+                let id = session_arg(lua, &args, op)?;
+                let spell: i64 = arg(lua, &args, 1, op)?;
+                let target: i64 = arg(lua, &args, 2, op)?;
+                let chance: i64 = arg(lua, &args, 3, op)?;
+                let (Ok(spell), Ok(target)) = (i16::try_from(spell), i32::try_from(target)) else {
+                    return ("refused", 0).into_lua_multi(lua);
+                };
+                match super::combat::cast_now(
+                    w,
+                    id,
+                    silvermere_types::ids::SpellNo(spell),
+                    silvermere_types::ids::ActiveMonsterId(target),
+                    chance.clamp(-100, 100) as i32,
+                ) {
+                    Some(d) => (d.outcome, d.mana_spent).into_lua_multi(lua),
+                    None => ("refused", 0).into_lua_multi(lua),
+                }
+            }
+            "spend_energy" => {
+                let id = session_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                super::combat::spend_energy(w, id, n.clamp(0, i64::from(u16::MAX)) as i32);
+                ().into_lua_multi(lua)
+            }
+            "attack_round" => {
+                let id = session_arg(lua, &args, op)?;
+                let target = i32::try_from(arg::<i64>(lua, &args, 1, op)?)
+                    .map(silvermere_types::ids::ActiveMonsterId)
+                    .map_err(|_| {
+                        silvermere_script::mlua::Error::runtime("attack_round: no such monster")
+                    })?;
+                let no_extra: bool = arg(lua, &args, 2, op)?;
+                super::combat::attack_round(w, id, target, no_extra);
+                ().into_lua_multi(lua)
+            }
+            "blow_preview" => {
+                let id = session_arg(lua, &args, op)?;
+                match super::combat::blow_preview(w, id) {
+                    Some((energy, crit, fast)) => {
+                        (i64::from(energy), crit, fast).into_lua_multi(lua)
+                    }
+                    None => ().into_lua_multi(lua),
+                }
+            }
+            "spell_get" => {
+                let n: i64 = arg(lua, &args, 0, op)?;
+                let key: String = arg(lua, &args, 1, op)?;
+                spell_field(w, lua, n, &key)?.into_lua_multi(lua)
             }
             "room_monsters" => {
                 let id = session_arg(lua, &args, op)?;
@@ -580,6 +664,42 @@ fn monster_field(
     }
 }
 
+/// One field of a spell handle; nil for a spell the world lacks.
+fn spell_field(w: &World, lua: &Lua, n: i64, key: &str) -> silvermere_script::mlua::Result<Value> {
+    let Some(s) = i16::try_from(n)
+        .ok()
+        .and_then(|n| w.spells.get(&silvermere_types::ids::SpellNo(n)))
+    else {
+        return Ok(Value::Nil);
+    };
+    let int = |v: i64| Ok(Value::Integer(v));
+    match key {
+        "name" => s.name.as_str().into_lua(lua),
+        "short" => s.shortnm.as_str().into_lua(lua),
+        "energy" => int(i64::from(s.energy)),
+        "mana" => int(i64::from(s.mana)),
+        "diff" => int(i64::from(s.diff)),
+        "level" => int(i64::from(s.level)),
+        "type" => enum_name(s.spell_type).into_lua(lua),
+        "target" => enum_name(s.target).into_lua(lua),
+        "element" => enum_name(s.element).into_lua(lua),
+        // whether it does damage: what a blow-replacing cast must do
+        "damages" => s
+            .abilities
+            .iter()
+            .any(|&(a, _)| {
+                matches!(
+                    a,
+                    silvermere_types::enums::Ability::DamageNoArmour
+                        | silvermere_types::enums::Ability::DamageArmour
+                        | silvermere_types::enums::Ability::StealHp
+                )
+            })
+            .into_lua(lua),
+        _ => Ok(Value::Nil),
+    }
+}
+
 /// The account of the character on `id`.
 fn account_of(w: &World, id: SessionId) -> Option<silvermere_types::ids::AccountId> {
     w.session(id).and_then(|s| s.account.as_ref()).map(|a| a.id)
@@ -624,6 +744,7 @@ fn player_field(
         "hea" => int(i64::from(p.hea)),
         "cha" => int(i64::from(p.cha)),
         "evil" => int(i64::from(p.evil)),
+        "spellcast" => int(i64::from(p.spellcast)),
         "exp" => int(i64::from(p.exp)),
         "weapon" => int(i64::from(p.weapon.0)),
         _ => Ok(Value::Nil),
