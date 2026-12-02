@@ -8,6 +8,11 @@
 
 mod common;
 
+// the fixture worlds, kept in silvermere-testkit for script packs to share
+#[path = "../../silvermere-testkit/src/fixtures/mod.rs"]
+#[allow(dead_code)]
+mod fixtures;
+
 // The testkit pieces m2_fight uses, by path: the engine may not name silvermere-testkit, not
 // even as a dev-dependency (tests/deps.rs), and no build edge is added here. At the crate root,
 // so their `crate::` paths hold; `captures.rs` decodes with `silvermere_net::cp437`, a plain
