@@ -2524,9 +2524,11 @@ version = "1.0.7"
 dependencies = [
  "mlua",
  "proptest",
+ "serde",
  "silvermere-rules",
  "silvermere-types",
  "thiserror",
+ "toml 1.1.8+spec-1.1.0",
  "tracing",
 ]
 

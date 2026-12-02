@@ -15,6 +15,7 @@ pub mod define;
 mod error;
 pub mod ids;
 pub mod load;
+pub mod pack;
 mod rng;
 pub mod vm;
 
@@ -22,6 +23,7 @@ pub use define::{Collector, Definitions, StockNames, WorldRecords};
 pub use error::ScriptError;
 pub use ids::{IdLock, Kind};
 pub use load::{LoadErrors, Loaded, load_dir, load_sources, script_files};
+pub use pack::{API_VERSION, Manifest, read_packs};
 pub use vm::{Budget, Budgets, Host, Limits, Outcome, RngHost, Tier, Vm};
 
 /// Re-exported so callers build values and functions without naming the `mlua` version.

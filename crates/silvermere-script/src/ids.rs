@@ -13,7 +13,13 @@
 //! # numbers chosen for the scripts' names; keep this file with the scripts
 //! class war_mage = 16
 //! item incineration_gavel = 9300
+//! item armsman-weapons:throwing_axe = 9301
 //! ```
+//!
+//! A pack's names are written `pack:name` ([`scoped`]), so two packs can each name a
+//! record the same. A pack asking for a name it doesn't have yet takes over the same bare
+//! name, if the lock has one and no loose script uses it: a loose script moved into a pack
+//! keeps its numbers ([`IdLock::take_over`]).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -102,6 +108,25 @@ pub fn valid_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// Whether `name` is a good name in the lock: a record name ([`valid_name`]), or a pack's
+/// one, `pack:name` ([`crate::pack::valid_pack_name`]).
+pub fn valid_lock_name(name: &str) -> bool {
+    match name.split_once(':') {
+        Some((pack, local)) => crate::pack::valid_pack_name(pack) && valid_name(local),
+        None => valid_name(name),
+    }
+}
+
+/// The name `name` has in the lock when a script of `pack` gives it: `pack:name`, unless
+/// it's a loose script's (no pack) or already names a pack (`weapons:mjolnir`, another
+/// pack's record).
+pub fn scoped(pack: Option<&str>, name: &str) -> String {
+    match pack {
+        Some(p) if !name.contains(':') => format!("{p}:{name}"),
+        _ => name.to_string(),
+    }
+}
+
 impl IdLock {
     /// Reads a lock file's text.
     pub fn parse(text: &str) -> Result<IdLock, IdError> {
@@ -123,8 +148,10 @@ impl IdLock {
                 return Err(bad("expected `kind name = number`"));
             };
             let kind = Kind::from_word(kind).ok_or_else(|| bad("unknown kind"))?;
-            if !valid_name(name) {
-                return Err(bad("a name is lower-case letters, digits and _"));
+            if !valid_lock_name(name) {
+                return Err(bad(
+                    "a name is lower-case letters, digits and _, after `pack:` for a pack's",
+                ));
             }
             let number: i64 = number
                 .trim()
@@ -163,7 +190,7 @@ impl IdLock {
         wanted: Option<i64>,
         taken: &dyn Fn(Kind, i64) -> bool,
     ) -> Result<i64, IdError> {
-        if !valid_name(name) {
+        if !valid_lock_name(name) {
             return Err(IdError::Name {
                 kind,
                 name: name.into(),
@@ -171,6 +198,7 @@ impl IdLock {
                     .into(),
             });
         }
+
         let used =
             |lock: &IdLock, n: i64| lock.names.iter().any(|((k, _), v)| *k == kind && *v == n);
         if let Some(n) = self.get(kind, name) {
@@ -204,6 +232,24 @@ impl IdLock {
         self.names.insert((kind, name.to_string()), n);
         self.changed = true;
         Ok(n)
+    }
+
+    /// Moves the bare name's number to the pack's name `pack:local`, when the lock has the
+    /// bare name and not yet the pack's: a loose script moved into a pack keeps its numbers.
+    /// Returns whether it moved.
+    pub fn take_over(&mut self, kind: Kind, name: &str) -> bool {
+        let Some((_, local)) = name.split_once(':') else {
+            return false;
+        };
+        if self.get(kind, name).is_some() {
+            return false;
+        }
+        let Some(n) = self.names.remove(&(kind, local.to_string())) else {
+            return false;
+        };
+        self.names.insert((kind, name.to_string()), n);
+        self.changed = true;
+        true
     }
 
     /// Whether [`assign`](Self::assign) gave out a new number since the lock was read.

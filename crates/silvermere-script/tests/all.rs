@@ -7,6 +7,7 @@ mod define;
 mod host;
 mod load;
 mod memory;
+mod packs;
 mod random;
 mod sandbox;
 mod support;

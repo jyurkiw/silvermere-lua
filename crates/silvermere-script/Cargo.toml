@@ -14,9 +14,11 @@ workspace = true
 
 [dependencies]
 mlua.workspace = true
+serde.workspace = true
 silvermere-rules.workspace = true
 silvermere-types.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

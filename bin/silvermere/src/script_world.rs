@@ -83,6 +83,18 @@ fn read_lock(dir: &Path) -> anyhow::Result<IdLock> {
 
 /// Every script under `dir`: its path and text, in load order.
 pub fn read_sources(dir: &Path) -> anyhow::Result<Vec<(String, String)>> {
+    // packs first: one that needs a newer script API or a pack that isn't there stops
+    // here, before any of its scripts runs
+    if let Err(problems) = silvermere_script::read_packs(dir) {
+        anyhow::bail!(
+            "script packs can't run:
+{}",
+            problems.join(
+                "
+"
+            )
+        );
+    }
     let mut out = Vec::new();
     for f in script_files(dir)? {
         let text = std::fs::read_to_string(dir.join(&f)).with_context(|| f.clone())?;

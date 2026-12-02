@@ -16,7 +16,7 @@ use silvermere_types::enums::{Ability, ArmourType, Magery, WeaponClass, WeaponTy
 use silvermere_types::ids::{ClassNo, ItemNo, MessageNo, ShopNo, TextBlockNo};
 use silvermere_types::records::{Class, Item, Message, Shop, ShopSlot, TextBlock};
 
-use crate::ids::{IdError, IdLock, Kind};
+use crate::ids::{IdError, IdLock, Kind, scoped};
 
 /// Levels a class's titles block covers, one line each.
 pub const TITLE_LEVELS: u16 = 110;
@@ -182,6 +182,11 @@ struct State {
     named: BTreeSet<(Kind, String)>,
     /// Names a definition defined.
     defined: BTreeSet<(Kind, String)>,
+    /// The pack of the script making the current call (`None` for a loose script), whose
+    /// names are `pack:name` in the lock.
+    pack: Option<String>,
+    /// Bare names a pack took over this load (their numbers moved to `pack:name`).
+    taken_over: BTreeMap<(Kind, String), String>,
 }
 
 /// The definitions being collected while scripts load.
@@ -203,7 +208,10 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
         let c = col.clone();
         id.raw_set(
             kind.word(),
-            lua.create_function(move |_, name: String| c.name_number(kind, &name, None))?,
+            lua.create_function(move |lua, name: String| {
+                c.note_caller(lua);
+                c.name_number(kind, &name, None)
+            })?,
         )?;
         let c = col.clone();
         stock_t.raw_set(
@@ -219,21 +227,51 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
     let c = col.clone();
     define.raw_set(
         "class",
-        lua.create_function(move |_, t: Table| c.class(&t))?,
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.class(&t)
+        })?,
     )?;
     let c = col.clone();
-    define.raw_set("item", lua.create_function(move |_, t: Table| c.item(&t))?)?;
+    define.raw_set(
+        "item",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.item(&t)
+        })?,
+    )?;
     let c = col.clone();
-    define.raw_set("shop", lua.create_function(move |_, t: Table| c.shop(&t))?)?;
+    define.raw_set(
+        "shop",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.shop(&t)
+        })?,
+    )?;
     let c = col.clone();
-    define.raw_set("text", lua.create_function(move |_, t: Table| c.text(&t))?)?;
+    define.raw_set(
+        "text",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.text(&t)
+        })?,
+    )?;
     let c = col.clone();
     define.raw_set(
         "message",
-        lua.create_function(move |_, t: Table| c.message(&t))?,
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.message(&t)
+        })?,
     )?;
     let c = col.clone();
-    define.raw_set("help", lua.create_function(move |_, t: Table| c.help(&t))?)?;
+    define.raw_set(
+        "help",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.help(&t)
+        })?,
+    )?;
     sm.raw_set("define", define)?;
     sm.raw_set("id", id)?;
     sm.raw_set("stock", stock_t)?;
@@ -251,6 +289,16 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
     .set_name("=silvermere.define_stubs")
     .call::<()>(sm.clone())?;
     Ok(col)
+}
+
+/// The pack of the script that called into Rust: the file of the Lua function one level up
+/// the stack (`@packs/<name>/...`, as the loader names chunks). Asked at the call, not at
+/// load, so a hook that names a record at run time gets its own pack too.
+pub fn caller_pack(lua: &Lua) -> Option<String> {
+    let source = lua
+        .inspect_stack(1, |d| d.source().source.map(|s| s.into_owned()))
+        .flatten()?;
+    crate::pack::pack_of(source.strip_prefix('@')?).map(str::to_string)
 }
 
 fn sm_table(lua: &Lua) -> mlua::Result<Table> {
@@ -319,8 +367,30 @@ fn abilities(t: &Table, what: &str, max: usize) -> mlua::Result<Vec<(Ability, i1
 }
 
 impl Collector {
+    /// Notes the calling script's pack for the names this call gives.
+    fn note_caller(&self, lua: &Lua) {
+        self.0.borrow_mut().pack = caller_pack(lua);
+    }
+
     fn name_number(&self, kind: Kind, name: &str, wanted: Option<i64>) -> mlua::Result<i64> {
         let mut st = self.0.borrow_mut();
+        let name = &scoped(st.pack.as_deref(), name);
+        match name.split_once(':') {
+            // a pack's name takes over the bare one, unless a loose script uses it
+            Some((pack, local)) => {
+                let bare = (kind, local.to_string());
+                if !st.named.contains(&bare) && st.lock.take_over(kind, name) {
+                    st.taken_over.insert(bare, pack.to_string());
+                }
+            }
+            None => {
+                if let Some(pack) = st.taken_over.get(&(kind, name.clone())) {
+                    return Err(mlua::Error::runtime(format!(
+                        "{kind} name `{name}`: pack `{pack}` took over its number as                          `{pack}:{name}`, and a loose script still uses it; rename one"
+                    )));
+                }
+            }
+        }
         let State { lock, stock, .. } = &mut *st;
         let n = lock
             .assign(kind, name, wanted, &|k, n| stock.has(k, n))
@@ -339,7 +409,8 @@ impl Collector {
             (Some(id), None) => {
                 let n = self.name_number(kind, &id, number)?;
                 let mut st = self.0.borrow_mut();
-                if !st.defined.insert((kind, id.clone())) {
+                let key = scoped(st.pack.as_deref(), &id);
+                if !st.defined.insert((kind, key)) {
                     return Err(err(what, format!("`{id}` is defined twice")));
                 }
                 Ok(Target::New(n))

@@ -99,6 +99,14 @@ pub fn check(
                 defs.messages.len(),
                 defs.help.len(),
             );
+            let packs = silvermere_script::read_packs(dir).unwrap_or_default();
+            if !packs.is_empty() {
+                let list: Vec<String> = packs
+                    .iter()
+                    .map(|p| format!("{} {}", p.name, p.version))
+                    .collect();
+                let _ = writeln!(out, "packs: {}", list.join(", "));
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -166,6 +174,48 @@ mod tests {
         let (code, out) = run_check(&d.0, StockNames::default());
         assert_eq!(code, ExitCode::from(1));
         assert!(out.contains("broken.lua") && out.contains("nope"), "{out}");
+    }
+
+    fn write_pack(dir: &Path, name: &str, requires: &str, script: &str) {
+        let d = dir.join("packs").join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("pack.toml"),
+            format!(
+                "name = \"{name}\"
+version = \"0.1.0\"
+requires = \"{requires}\"
+"
+            ),
+        )
+        .unwrap();
+        std::fs::write(d.join("main.lua"), script).unwrap();
+    }
+
+    #[test]
+    fn packs_load_with_their_own_names_and_are_listed() {
+        let d = TempDir::new("packs");
+        write_pack(
+            &d.0,
+            "weapons",
+            ">=1",
+            "sm.define.item{ id = 'knife', like = sm.stock.item('dagger') }",
+        );
+        let (code, out) = run_check(&d.0, dagger_world());
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+        assert!(out.contains("packs: weapons 0.1.0"), "{out}");
+        let lock = std::fs::read_to_string(d.0.join("ids.lock")).unwrap();
+        assert!(lock.contains("item weapons:knife = 9000"), "{lock}");
+    }
+
+    #[test]
+    fn a_pack_needing_a_newer_api_stops_the_check() {
+        let d = TempDir::new("future");
+        let newer = format!(">={}", silvermere_script::API_VERSION + 1);
+        write_pack(&d.0, "future", &newer, "x = 1");
+        let (code, out) = run_check(&d.0, StockNames::default());
+        assert_eq!(code, ExitCode::from(1));
+        assert!(out.contains("packs/future: needs script API"), "{out}");
     }
 
     #[test]

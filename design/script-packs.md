@@ -152,7 +152,7 @@ Done. The War Mage, the Armsman and the Armsman's weapons live in [silvermere-mo
 
 ## Order of work
 
-1. **The pack format:** `pack.toml`, loading `scripts/packs/*/`, pack-scoped names in `ids.lock`, the script API version.
+1. ~~**The pack format:** `pack.toml`, loading `scripts/packs/*/`, pack-scoped names in `ids.lock`, the script API version.~~ Done in Lua 22: `silvermere-script`'s `pack` module (`Manifest`, `read_packs`, `API_VERSION` = 1), checked at start and by `scripts check`. A pack's name takes over a bare one only when no loose script uses it.
 2. **`install` and `list`:** sources, the four forges, the lock file, the check and roll-back.
 3. **`update` and `remove`:** the diff and the character checks.
 4. ~~**The classes repo:** the three packs, the test crate, the engine-only main.~~ Done.
