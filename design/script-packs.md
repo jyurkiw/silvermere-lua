@@ -1,12 +1,14 @@
 # Script packs: installing Lua scripts from a git host
 
-Status: design, for review. Nothing here is built yet.
+Status: design, for review. Nothing here is built yet, except the classes repo (see [Moving the classes out](#moving-the-classes-out-of-silvermere-lua)).
 
 ## Why
 
 Lua scripts add classes, items, loot and more without changing silvermere's Rust. Today a sysop installs them by copying `.lua` files into `scripts/`. This design adds **packs**: script folders a sysop installs, updates and removes with one command, straight from GitHub, GitLab, Bitbucket, a self-hosted Gitea or Forgejo, or any archive link.
 
-It also lets content live outside silvermere. The War Mage and the Armsman move to a repo of their own, so silvermere itself carries only the engine and the scripting API.
+It also lets content live outside silvermere. The War Mage and the Armsman live in a repo of their own, [silvermere-modules](https://github.com/jyurkiw/silvermere-modules), so silvermere itself carries only the engine and the scripting API.
+
+The commands join `silvermere scripts check` (added in Lua 2) under the same `scripts` subcommand, so a sysop has one binary and one config file.
 
 ## Packs
 
@@ -62,8 +64,9 @@ depends = ["armsman-weapons"]  # other packs it needs (optional)
 
 - **Known hosts:** `github.com`, `gitlab.com` and `bitbucket.org`.
 - **Other hosts:** silvermere asks once, trying `/api/v1/version` (Gitea and Forgejo) and `/api/v4/version` (GitLab), and records the kind in the lock file. The config can state the kind instead.
-- **Archive links:** a source ending `.tar.gz`, `.tgz` or `.zip` is downloaded as it is. There are no tags, so `update` only re-downloads it and compares checksums.
+- **Archive links:** a source ending `.tar.gz` or `.tgz` is downloaded as it is. There are no tags, so `update` only re-downloads it and compares checksums.
 - **Downloads:** the archive is downloaded over HTTP(S) with the `ureq` client silvermere already uses. No `git` is needed on the server.
+- **Unpacking:** `.tar.gz` needs `flate2` and `tar`, the only dependencies packs add. Both are pure Rust and must pass `cargo deny`. Every forge above serves `.tar.gz`, so zip support isn't needed.
 
 ## silvermere.toml
 
@@ -145,30 +148,20 @@ A character stores their class and items by number, so numbers must stay put. `i
 
 ## Moving the classes out of silvermere-lua
 
-The War Mage, the Armsman and the Armsman's weapons move to a repo of their own, laid out as packs:
-
-```
-silvermere-modules/
-  war-mage/        pack.toml, war_mage.lua, design/war-mage.md, tests
-  armsman/         pack.toml, armsman.lua, design/Armsman.md, design/armsman-plan.md, tests
-  armsman-weapons/ pack.toml, armsman_weapons.lua
-```
-
-- **silvermere-lua keeps the engine:** the scripting API and its hooks, and generic hook tests with small scripts of their own.
-- **The class tests** need silvermere's fight fixtures. The classes repo gets a small Rust test crate that depends on silvermere-lua through git. silvermere-lua shares the fixtures it needs through its `testkit` crate, or a feature on the engine.
-- **The PR stack:** the engine work from lua/11 to lua/16 goes to silvermere-lua's main without the scripts.
+Done. The War Mage, the Armsman and the Armsman's weapons live in [silvermere-modules](https://github.com/jyurkiw/silvermere-modules), laid out as packs, each with its tests. A test crate there runs them against this repo's engine and the fixtures `silvermere-testkit` shares. This repo keeps the engine, the scripting API and generic hook tests.
 
 ## Order of work
 
 1. **The pack format:** `pack.toml`, loading `scripts/packs/*/`, pack-scoped names in `ids.lock`, the script API version.
 2. **`install` and `list`:** sources, the four forges, the lock file, the check and roll-back.
 3. **`update` and `remove`:** the diff and the character checks.
-4. **The classes repo:** the three packs, the test crate, the engine-only main.
+4. ~~**The classes repo:** the three packs, the test crate, the engine-only main.~~ Done.
 
 ## Decisions
 
 Settled:
 
+- **In the server binary:** packs are managed by `silvermere scripts`, beside `check`, not by a separate program. Settings stay in silvermere.toml under `[scripts.packs]`.
 - **HTTP and HTTPS** both work for any host (see silvermere.toml).
 - **`:`** separates the folder in a repo.
 - **No `@ref`:** the newest release tag, or the default branch's head when the repo has no tags.
