@@ -86,6 +86,7 @@ The Lua scripts in `[scripts] dir` (see [config.md](config.md)).
 | `silvermere scripts check [--dir DIR]` | Loads every `*.lua` script the way `serve` does at start, without a database or a server, and prints each file that fails with its error, or how many loaded. `--dir` checks another folder than `scripts.dir`. Exits 1 when any script fails. |
 | `silvermere scripts install SOURCE` | Installs a script pack, and the packs it needs, from a git host (`owner/repo:folder@ref`, GitHub by default) or a `.tar.gz` link into `scripts/packs/`, then checks every script as `scripts check` does. A failed check removes what it unpacked. Records the pack in `scripts/packs.lock`. Exits 1 on any failure. See [scripting.md](scripting.md#installing-packs). |
 | `silvermere scripts list` | Lists the installed packs with version, ref, commit and source, flagging packs edited since install, copied in by hand, or missing. |
+| `silvermere scripts update [NAME[@REF]] [--yes]` | Updates one pack, or every pack in `scripts/packs.lock`, to its newest release tag (or the ref given), from the source it was installed from. Shows the version and commit change and the files added (`+`), changed (`~`) and removed (`-`), warns when local edits would be lost, and asks before applying (`--yes` skips the question). Installs any new pack an update needs. Runs the same check as `install`; a failed check puts the old version back. Exits 1 on any failure. |
 
 ## `silvermere service`
 

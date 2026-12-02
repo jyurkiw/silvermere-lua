@@ -20,25 +20,25 @@ use crate::config::{PacksCfg, ScriptsCfg};
 use crate::script_world;
 
 /// A pack fetched and unpacked, not yet written.
-struct Fetched {
-    manifest: Manifest,
-    files: Vec<(String, Vec<u8>)>,
-    locked: Locked,
+pub(super) struct Fetched {
+    pub manifest: Manifest,
+    pub files: Vec<(String, Vec<u8>)>,
+    pub locked: Locked,
     /// Where it came from, for finding its own dependencies beside it.
-    source: Source,
+    pub source: Source,
 }
 
 /// Fetches packs, keeping each downloaded archive so packs from one repository at one ref
 /// share a download.
-struct Getter<'a> {
-    fetcher: &'a Fetcher,
-    archives: HashMap<String, Vec<u8>>,
-    out: &'a mut dyn Write,
+pub(super) struct Getter<'a> {
+    pub fetcher: &'a Fetcher,
+    pub archives: HashMap<String, Vec<u8>>,
+    pub out: &'a mut dyn Write,
 }
 
 impl Getter<'_> {
     /// Fetches the pack at `src`, which must be named `want` when given.
-    fn fetch(&mut self, src: &Source, want: Option<&str>) -> anyhow::Result<Fetched> {
+    pub fn fetch(&mut self, src: &Source, want: Option<&str>) -> anyhow::Result<Fetched> {
         let (unpacked, git_ref, kind) = match src {
             Source::Repo(repo) => {
                 let forge = self.fetcher.forge(repo)?;
@@ -103,7 +103,7 @@ impl Getter<'_> {
 
     /// Fetches dependency `dep` of the pack from `from`: beside it in the same repository
     /// first, then from the source the manifest gives.
-    fn fetch_dep(
+    pub fn fetch_dep(
         &mut self,
         from: &Source,
         dep: &Depend,
@@ -164,54 +164,10 @@ pub fn install(
             packs_dir.display()
         );
     }
-    // the packs it needs and theirs, each from beside the pack that named it
     let mut plan = vec![top];
-    let mut i = 0;
-    while i < plan.len() {
-        let deps = plan[i].manifest.depends.clone();
-        let from = plan[i].source.clone();
-        for dep in &deps {
-            let name = dep.name();
-            if packs_dir.join(name).exists() || plan.iter().any(|f| f.manifest.name == name) {
-                continue;
-            }
-            let f = getter
-                .fetch_dep(&from, dep, &scripts.packs)
-                .map_err(|e| anyhow::anyhow!("{}: {e:#}", plan[i].manifest.name))?;
-            plan.push(f);
-        }
-        i += 1;
-    }
+    add_dependencies(&mut getter, &mut plan, &packs_dir, &scripts.packs)?;
     let out = getter.out;
-
-    // unpack each beside its final folder, then move it in
-    let mut written: Vec<PathBuf> = Vec::new();
-    let result = (|| -> anyhow::Result<()> {
-        for f in &plan {
-            let dest = packs_dir.join(&f.manifest.name);
-            let staging = packs_dir.join(format!(".installing-{}", f.manifest.name));
-            let _ = std::fs::remove_dir_all(&staging);
-            archive::write_folder(&f.files, &staging)?;
-            std::fs::rename(&staging, &dest)?;
-            written.push(dest);
-        }
-        Ok(())
-    })();
-    if let Err(e) = result {
-        remove_all(&written);
-        return Err(e.context("unpacking into the scripts folder"));
-    }
-
-    // the check the server's start runs; failing it puts everything back
-    match script_world::define(scripts, dir, stock) {
-        Ok((_, ids)) => {
-            script_world::save_lock(dir, &ids);
-        }
-        Err(e) => {
-            remove_all(&written);
-            anyhow::bail!("the check failed, so nothing was installed:\n{e:#}");
-        }
-    }
+    apply(scripts, stock, &plan, "installed")?;
     let installed: Vec<Locked> = plan.into_iter().map(|f| f.locked).collect();
     for l in &installed {
         lock.put(l.clone());
@@ -226,6 +182,93 @@ pub fn install(
     Ok(installed)
 }
 
+/// Adds to `plan` the packs that its packs need and theirs, each fetched from beside
+/// the pack that named it. A pack already installed or already planned is left alone.
+pub(super) fn add_dependencies(
+    getter: &mut Getter,
+    plan: &mut Vec<Fetched>,
+    packs_dir: &Path,
+    cfg: &PacksCfg,
+) -> anyhow::Result<()> {
+    let mut i = 0;
+    while i < plan.len() {
+        let deps = plan[i].manifest.depends.clone();
+        let src = plan[i].source.clone();
+        for dep in &deps {
+            let name = dep.name();
+            if packs_dir.join(name).exists() || plan.iter().any(|f| f.manifest.name == name) {
+                continue;
+            }
+            let f = getter
+                .fetch_dep(&src, dep, cfg)
+                .map_err(|e| anyhow::anyhow!("{}: {e:#}", plan[i].manifest.name))?;
+            plan.push(f);
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Writes each planned pack into `scripts/packs/<name>/`, setting aside a folder already
+/// there, then runs the check the server's start runs. If anything fails, the new folders go
+/// and the set-aside ones come back, so nothing changes; `what` says what would have
+/// happened ("installed", "updated"). On success, saves `ids.lock`.
+pub(super) fn apply(
+    scripts: &ScriptsCfg,
+    stock: StockNames,
+    plan: &[Fetched],
+    what: &str,
+) -> anyhow::Result<()> {
+    let dir = &scripts.dir;
+    let packs_dir = dir.join(PACKS_DIR);
+    let mut written: Vec<PathBuf> = Vec::new();
+    let mut set_aside: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let undo = |written: &[PathBuf], set_aside: &[(PathBuf, PathBuf)]| {
+        remove_all(written);
+        for (old, dest) in set_aside {
+            let _ = std::fs::rename(old, dest);
+        }
+    };
+    let result = (|| -> anyhow::Result<()> {
+        for f in plan {
+            let name = &f.manifest.name;
+            let dest = packs_dir.join(name);
+            let staging = packs_dir.join(format!(".installing-{name}"));
+            let _ = std::fs::remove_dir_all(&staging);
+            archive::write_folder(&f.files, &staging)?;
+            if dest.exists() {
+                let old = packs_dir.join(format!(".old-{name}"));
+                let _ = std::fs::remove_dir_all(&old);
+                std::fs::rename(&dest, &old)?;
+                set_aside.push((old, dest.clone()));
+            }
+            std::fs::rename(&staging, &dest)?;
+            written.push(dest);
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        undo(&written, &set_aside);
+        return Err(e.context("unpacking into the scripts folder"));
+    }
+    match script_world::define(scripts, dir, stock) {
+        Ok((_, ids)) => {
+            script_world::save_lock(dir, &ids);
+            for (old, _) in &set_aside {
+                let _ = std::fs::remove_dir_all(old);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            undo(&written, &set_aside);
+            anyhow::bail!(
+                "the check failed, so nothing was {what}:
+{e:#}"
+            );
+        }
+    }
+}
+
 fn remove_all(folders: &[PathBuf]) {
     for f in folders {
         let _ = std::fs::remove_dir_all(f);
@@ -233,7 +276,7 @@ fn remove_all(folders: &[PathBuf]) {
 }
 
 /// `armsman 1.2.0 (v1.2.0, 5acae41) from https://...`
-fn describe(l: &Locked) -> String {
+pub(super) fn describe(l: &Locked) -> String {
     let mut at = Vec::new();
     if !l.git_ref.is_empty() {
         at.push(l.git_ref.clone());
@@ -299,7 +342,7 @@ pub fn list(dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::packs::archive::tests::tar_gz;
     use std::io::{BufRead, BufReader};
@@ -308,12 +351,12 @@ mod tests {
 
     /// A git host in a thread: answers each path (query dropped) from `routes`, 404
     /// otherwise, and keeps the paths it was asked for.
-    struct Host {
-        base: String,
-        asked: Arc<Mutex<Vec<String>>>,
+    pub(crate) struct Host {
+        pub base: String,
+        pub asked: Arc<Mutex<Vec<String>>>,
     }
 
-    fn host(routes: Vec<(String, Vec<u8>)>) -> Host {
+    pub(crate) fn host(routes: Vec<(String, Vec<u8>)>) -> Host {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -349,9 +392,9 @@ mod tests {
         Host { base, asked }
     }
 
-    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+    pub(crate) const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
-    fn manifest(name: &str, depends: &str) -> Vec<u8> {
+    pub(crate) fn manifest(name: &str, depends: &str) -> Vec<u8> {
         format!(
             "name = \"{name}\"\nversion = \"1.2.0\"\nrequires = \">=1\"\ndepends = [{depends}]\n"
         )
@@ -383,17 +426,17 @@ mod tests {
         ])
     }
 
-    struct Scripts(PathBuf);
+    pub(crate) struct Scripts(pub PathBuf);
 
     impl Scripts {
-        fn new(name: &str) -> Self {
+        pub(crate) fn new(name: &str) -> Self {
             let d = std::env::temp_dir().join(format!("sm-install-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             Scripts(d)
         }
 
-        fn cfg(&self) -> ScriptsCfg {
+        pub(crate) fn cfg(&self) -> ScriptsCfg {
             ScriptsCfg {
                 dir: self.0.clone(),
                 ..ScriptsCfg::default()
