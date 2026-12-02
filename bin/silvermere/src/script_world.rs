@@ -156,6 +156,9 @@ pub fn prepare(
     if !scripts.enabled {
         return Ok(None);
     }
+    for note in crate::packs::drift(&scripts.dir) {
+        tracing::warn!("{note}");
+    }
     let sources = read_sources(&scripts.dir)?;
     let (defs, lock) = define_sources(scripts, &scripts.dir, &sources, stock_names(snapshot))?;
     save_lock(&scripts.dir, &lock);

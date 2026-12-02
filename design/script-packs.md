@@ -129,7 +129,7 @@ sha256 = "..."   # of the unpacked folder
 ```
 
 - **The full URL** is kept, not the short source. Changing `default_host` later doesn't move an installed pack.
-- **The checksum:** `scripts check` and the server's start compare the folder with it, and report a pack edited by hand. A second server installing from the same lock file gets the same bytes.
+- **The checksum:** `scripts check` and the server's start compare the folder with it, and report a pack edited by hand (built in Lua 27, as a warning that doesn't stop either). A second server installing from the same lock file gets the same bytes.
 - **Commit to version control:** keep `packs.lock` and `ids.lock` with the server's config.
 
 ## Names and numbers
