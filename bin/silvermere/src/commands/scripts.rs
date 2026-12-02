@@ -218,6 +218,10 @@ pub fn check(
             return ExitCode::from(1);
         }
     };
+    // packs edited since they were installed: worth knowing, not a failure
+    for note in crate::packs::drift(dir) {
+        let _ = writeln!(out, "warning: {note}");
+    }
     match script_world::define(scripts, dir, stock) {
         Ok((defs, lock)) => {
             script_world::save_lock(dir, &lock);
@@ -351,6 +355,34 @@ requires = \"{requires}\"
         let (code, out) = run_check(&d.0, StockNames::default());
         assert_eq!(code, ExitCode::from(1));
         assert!(out.contains("packs/future: needs script API"), "{out}");
+    }
+
+    #[test]
+    fn a_pack_edited_since_install_is_warned_about_but_passes() {
+        let d = TempDir::new("edited");
+        write_pack(&d.0, "weapons", ">=1", "x = 1");
+        let files = crate::packs::archive::read_folder(&d.0.join("packs/weapons")).unwrap();
+        let mut lock = crate::packs::lock::PacksLock::default();
+        lock.put(crate::packs::lock::Locked {
+            name: "weapons".into(),
+            version: "0.1.0".into(),
+            source: "https://github.com/j/c:weapons".into(),
+            git_ref: "v0.1.0".into(),
+            commit: None,
+            kind: "github".into(),
+            sha256: crate::packs::archive::checksum(&files),
+        });
+        lock.write(&d.0).unwrap();
+        let (code, out) = run_check(&d.0, StockNames::default());
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+        assert!(!out.contains("warning"), "{out}");
+        std::fs::write(d.0.join("packs/weapons/main.lua"), "x = 2").unwrap();
+        let (code, out) = run_check(&d.0, StockNames::default());
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+        assert!(
+            out.contains("warning: pack `weapons` was edited since it was installed"),
+            "{out}"
+        );
     }
 
     #[test]

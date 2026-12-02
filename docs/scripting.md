@@ -113,7 +113,7 @@ depends = ["armsman-weapons"]  # other packs it needs
 - **Its own names:** `sm.id.item('throwing_axe')` in a file of the `armsman-weapons` pack is `armsman-weapons:throwing_axe` in `ids.lock`. Two packs can each name a record the same. A pack names another's record in full: `sm.id.item('armsman-weapons:mjolnir')`. A script's pack is the folder it's in, worked out at each call, so a hook that names a record during play gets its own pack too.
 - **Moving a loose script into a pack** keeps its numbers. The first time a pack asks for a name the lock only has bare (`class armsman = 21`), the pack takes it over (`class armsman:armsman = 21`), so characters keep their class and items. A bare name a loose script still uses stays with it.
 - **The checks:** before any script runs, at start and in `scripts check`, each folder under `scripts/packs/` must have a `pack.toml` whose `name` is the folder. `requires` must include this build's script API version (1), and every pack in `depends` must be installed. Any problem stops the start, naming the pack.
-- `scripts check` lists the packs it loaded, with their versions.
+- `scripts check` lists the packs it loaded, with their versions. It also warns about each pack edited since `scripts install` or `scripts update` wrote it (its files no longer match the checksum in `scripts/packs.lock`), and each pack the lock lists with no folder. The server's start logs the same warnings. Neither stops for them: an edit can be deliberate, but `scripts update` replaces it.
 
 #### Installing packs
 
