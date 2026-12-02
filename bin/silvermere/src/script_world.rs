@@ -72,7 +72,7 @@ pub fn lock_path(dir: &Path) -> std::path::PathBuf {
     dir.join("ids.lock")
 }
 
-fn read_lock(dir: &Path) -> anyhow::Result<IdLock> {
+pub fn read_lock(dir: &Path) -> anyhow::Result<IdLock> {
     let path = lock_path(dir);
     match std::fs::read_to_string(&path) {
         Ok(text) => IdLock::parse(&text).with_context(|| path.display().to_string()),

@@ -126,6 +126,7 @@ silvermere scripts list
 silvermere scripts update armsman                               # to its newest release
 silvermere scripts update armsman@v1.2.0                        # to a tag, branch or commit
 silvermere scripts update --yes                                 # every pack, without asking
+silvermere scripts remove armsman
 ```
 
 - **A source** is `[host/]owner/repo[:folder][@ref]`. With no host it's `scripts.packs.default_host` (GitHub). With no folder the whole repository is the pack. With no ref it's the newest release tag, or the default branch when the repository has no tags. GitHub, GitLab, Bitbucket, Gitea and Forgejo are known; a self-hosted host is recognised by asking it, or named under `[scripts.packs.hosts]` with its `kind` and a `token_env` for private repositories (see [config.md](config.md)).
@@ -134,7 +135,8 @@ silvermere scripts update --yes                                 # every pack, wi
 - **Plain `http://`** works, with a warning: anyone between you and the host can change what you get.
 - **`scripts list`** shows each pack's version, ref, commit and source, and flags a pack edited since it was installed, one copied in by hand (not in `packs.lock`), and one whose folder is gone.
 - **`scripts update`** fetches each pack again from the source in `packs.lock`: its newest release tag, the default branch's head when it has no tags, or the ref after `@`. It shows the version and commit change and each file added (`+`), changed (`~`) or removed (`-`), warns when the pack was edited since it was installed (those edits are replaced), and asks before applying (`--yes` doesn't ask). A new pack the update needs is installed with it. The check runs as for `install`; if it fails, the old folders come back and neither lock file changes. Only packs in `packs.lock` can be updated: install a hand-copied pack with `scripts install` first.
-- A pack can still be copied into `scripts/packs/` by hand. `remove` comes next ([design/script-packs.md](../design/script-packs.md)); until then, delete a pack's folder and its `packs.lock` entry to remove it.
+- **`scripts remove`** deletes a pack's folder and its `packs.lock` entry. It refuses while another installed pack depends on it, and while characters in the database have its classes, carry, wear or wield its items, or have an account at its banks; it names them. `--force` removes it anyway, and those characters keep numbers that point at nothing. It also refuses when the scripts left would fail the start check, such as a loose script naming one of its records. Its numbers stay in `ids.lock`, so installing it again gives characters back what they had.
+- A pack can still be copied into `scripts/packs/` by hand, and `scripts remove` removes one of those too.
 
 ## Hooks
 
