@@ -232,7 +232,7 @@ The daily backup the server takes, and the command run after each backup
 | `backup.after` | `SILVERMERE_BACKUP__AFTER` | `""` | A command run after each successful backup, without a shell: `{file}` is the backup's path, `{dir}` the backups folder (also in `SILVERMERE_BACKUP_FILE` and `SILVERMERE_BACKUP_DIR`). Quote with `'...'` or `"..."`; for a shell, `sh -c '...'`. It is not given the database URL, its password or the admin tokens (it can still read what the server's user can). Its failure is logged and shown; the backup stays. Empty: none. | — |
 | `backup.after_timeout_secs` | `SILVERMERE_BACKUP__AFTER_TIMEOUT_SECS` | `1800` | Seconds `backup.after` may run before it is killed, with what it started. 1..=86400. | — |
 | `scripts.enabled` | `SILVERMERE_SCRIPTS__ENABLED` | `false` | Load the Lua scripts in `scripts.dir` at start. Off: no scripts load and silvermere behaves as it does without scripting. A script that fails to load stops the start, naming the file. | — |
-| `scripts.dir` | `SILVERMERE_SCRIPTS__DIR` | `"./scripts"` | The folder of `*.lua` scripts, relative to the working directory. Every `*.lua` file under it runs once, in path order; `silvermere scripts check` loads them without starting the server. | — |
+| `scripts.dir` | `SILVERMERE_SCRIPTS__DIR` | `"./scripts"` | The folder of `*.lua` scripts, relative to the working directory. Every `*.lua` file under it runs once, in path order; `silvermere scripts check` loads them without starting the server. See [scripting.md](scripting.md). | — |
 | `scripts.memory_mb` | `SILVERMERE_SCRIPTS__MEMORY_MB` | `64` | The most memory all scripts together may hold, in MiB. 1..=4096. | — |
 
 ## Original options with no key

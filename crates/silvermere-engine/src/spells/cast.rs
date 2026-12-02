@@ -147,13 +147,19 @@ pub struct CastResult {
     pub outcome: CastOutcome,
     /// The last auto-combat engage the cast made, if any.
     pub engaged: Option<Engage>,
+    /// A `cast` hook asked for the round to go on with weapon blows after the cast.
+    pub then_melee: bool,
+    /// A `cast` hook cancelled the cast: auto-combat makes a melee round instead.
+    pub cancelled: bool,
 }
 
 impl CastResult {
-    fn new(outcome: CastOutcome) -> Self {
+    pub(crate) fn new(outcome: CastOutcome) -> Self {
         Self {
             outcome,
             engaged: None,
+            then_melee: false,
+            cancelled: false,
         }
     }
 }
@@ -171,6 +177,21 @@ pub fn cast(
         // TODO(T-051, T-052): monster and room casters.
         return CastResult::new(CastOutcome::Refused);
     };
+    // a player's own cast (not an item's or a chain's) goes past the scripts' `cast` hooks
+    if opts.mode == CastMode::Cast && crate::lua::has_hooks("cast") {
+        return crate::lua::combat::hooked_cast(world, id, spell, target, opts, player_cast);
+    }
+    player_cast(world, id, spell, target, opts)
+}
+
+/// A player's cast, as the game makes it.
+fn player_cast(
+    world: &mut World,
+    id: SessionId,
+    spell: SpellNo,
+    target: CastTarget,
+    opts: CastOpts,
+) -> CastResult {
     match target {
         CastTarget::None => cast_no_target(world, id, spell, opts),
         CastTarget::User(t) => cast_user_target(world, id, spell, t, opts),
@@ -199,6 +220,12 @@ pub fn autocombat_cast(
     };
     let r = cast(world, Caster::Player(id), spell, target, opts);
     apply_engage(world, id, &r);
+    // a script's cast that goes on with weapon blows, or a cast a script turned into melee
+    if (r.then_melee || r.cancelled)
+        && let CastTarget::Monster(m) = target
+    {
+        crate::lua::combat::melee_after_cast(world, id, m, spell, r.then_melee);
+    }
     r
 }
 

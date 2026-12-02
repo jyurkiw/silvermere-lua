@@ -292,7 +292,7 @@ mod scripts {
     // The keywords, in the chain's order. The names list below is
     // checked against KEYWORDS so a keyword without a test fails the build of the list.
 
-    const TESTED: [&str; 42] = [
+    const TESTED: [&str; 43] = [
         "price",
         "cast",
         "giveability",
@@ -335,14 +335,16 @@ mod scripts {
         "checkspell",
         "flag",
         "learnspell",
+        // silvermere's `lua`: its test is with the Lua scripts (`lua_loot::kw_lua`)
+        "lua",
     ];
 
-    // 42 keywords, each with a test named `kw_<keyword>` below.
+    // 42 keywords, each with a test named `kw_<keyword>` below, and silvermere's `lua`.
     #[test]
     fn every_keyword_has_a_test() {
         let names: Vec<&str> = KEYWORDS.iter().map(|(k, _)| *k).collect();
         assert_eq!(names, TESTED);
-        assert_eq!(KEYWORDS.len(), 42);
+        assert_eq!(KEYWORDS.len(), 43);
     }
 
     // The price is paid, or the line stops; the KID_GLOVES refund

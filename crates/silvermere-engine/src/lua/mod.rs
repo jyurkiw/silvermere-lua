@@ -59,6 +59,8 @@ pub struct Host {
     pub(crate) commands: Vec<CommandSpec>,
     /// Runs script command `i` for a player: `(i, player, words, rest)`, true when taken.
     pub(crate) run_command: Function,
+    /// `sm.clause` registrations: name to `{ fn, file }`.
+    clauses: Table,
     /// Script tags on records (`tags = { "thrown" }` in a definition).
     pub(crate) tags: std::collections::BTreeMap<(Kind, i64), Vec<String>>,
     pub stats: RefCell<ScriptStats>,
@@ -120,6 +122,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     let forget: Function = prelude.get("forget").map_err(|e| e.to_string())?;
     let command_list: Table = prelude.get("commands").map_err(|e| e.to_string())?;
     let run_command: Function = prelude.get("run_command").map_err(|e| e.to_string())?;
+    let clauses: Table = prelude.get("clauses").map_err(|e| e.to_string())?;
     // the top levels draw from a fixed seed, as at start
     let mut rng = SeededRng::new(0);
     load_sources(&vm, &setup.sources, &mut rng).map_err(|e| e.to_string())?;
@@ -136,6 +139,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
         forget,
         commands: commands::read_specs(&command_list),
         run_command,
+        clauses,
         tags,
         stats: RefCell::new(ScriptStats::default()),
     };
@@ -241,6 +245,41 @@ pub(crate) fn call_one(
             None
         }
     }
+}
+
+/// `lua <name>` in a text script: runs the clause a script registered under `name` for the
+/// player on `id`. `Some(false)` when it returned false (the line stops, as a failed check
+/// does); `None` with no such clause or when it failed, which the line treats as done.
+pub fn run_clause(world: &mut World, id: crate::SessionId, name: &str) -> Option<bool> {
+    let h = host()?;
+    let entry: Table = h.clauses.raw_get::<Option<Table>>(name).ok().flatten()?;
+    let f: Function = entry.raw_get("fn").ok()?;
+    let file: String = entry.raw_get("file").unwrap_or_default();
+    let event = format!("clause:{name}");
+    match call_one(world, &file, &event, Tier::Event, &f, |h, lua| {
+        h.player(id)?.into_lua_multi(lua)
+    }) {
+        Some(Value::Boolean(false)) => Some(false),
+        Some(_) => Some(true),
+        None => None,
+    }
+}
+
+/// A monster died (its carried items already dropped): `monster_loot(monster, killer)` hooks,
+/// which may leave more in the room (`m:drop(item)`, `sm.loot.drop`). `killer` is nil when
+/// nobody killed it.
+pub fn on_monster_loot(
+    world: &mut World,
+    mon: silvermere_types::ids::ActiveMonsterId,
+    killer: Option<crate::SessionId>,
+) {
+    fire(world, "monster_loot", Tier::Event, |h, lua| {
+        let k = match killer {
+            Some(id) => h.player(id)?,
+            None => Value::Nil,
+        };
+        (h.monster(mon)?, k).into_lua_multi(lua)
+    });
 }
 
 /// A player entered the game: `login` hooks, with the player.

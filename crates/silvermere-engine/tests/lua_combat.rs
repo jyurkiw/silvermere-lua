@@ -352,3 +352,73 @@ fn blow_hooks_cannot_deal_damage_directly() {
     assert!(h.stats.borrow().hooks[&("fight.lua".to_string(), "blow".to_string())].errors >= 1);
     lua::stop();
 }
+
+#[test]
+fn a_swing_hook_that_changes_nothing_leaves_the_fight_roll_for_roll() {
+    let mut stock = world();
+    stock.rng = silvermere_engine::SeededRng::new(7);
+    let a = fight(&mut stock, 12);
+    let mut w = world();
+    w.rng = silvermere_engine::SeededRng::new(7);
+    scripted(
+        &mut w,
+        "swings = 0 sm.on('swing', function(p, m, n) swings = swings + 1 end)",
+    );
+    let b = fight(&mut w, 12);
+    assert_eq!(a, b);
+    let swings: i64 = lua::host().unwrap().global("swings").unwrap();
+    assert!(swings > 0);
+    lua::stop();
+}
+
+#[test]
+fn a_swing_hook_ends_the_round_before_a_blow() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "seen = {}
+         sm.on('swing', function(p, m, n)
+           seen[#seen + 1] = n
+           if n == 2 then return false end
+         end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    if let Some(m) = w.active_monsters.values_mut().find(|m| m.number == rat) {
+        m.hp = 30000;
+        m.maxhp = 30000;
+    }
+    round(&mut w, k, rat);
+    let seen: Vec<i64> = lua::host().unwrap().global("seen").unwrap();
+    assert_eq!(seen, vec![1, 2], "one blow, then the round ended");
+    let c = w.session(k).unwrap().player().unwrap();
+    assert_eq!(c.energy, 0, "with its energy spent");
+    assert!(w.autocombat.queued(k), "the fight goes on");
+    lua::stop();
+}
+
+#[test]
+fn a_player_handle_reads_the_target_and_the_pronoun() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('look', function(p) return { p.target or 0, p.his } end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let look = |w: &mut World| -> (i64, String) {
+        let out = lua::fire(w, "look", Tier::Event, |h, lua| {
+            h.player(k)?.into_lua_multi(lua)
+        });
+        let Value::Table(t) = &out[0] else {
+            panic!("{out:?}")
+        };
+        (t.get(1).unwrap(), t.get(2).unwrap())
+    };
+    let (target, his) = look(&mut w);
+    assert_eq!(target, 0, "no fight, no target");
+    assert!(["his", "her", "its"].contains(&his.as_str()), "{his}");
+    silvermere_engine::commands::input::execute_input(&mut w, k, "a rat", false);
+    assert_eq!(look(&mut w).0, i64::from(rat.0));
+    lua::stop();
+}

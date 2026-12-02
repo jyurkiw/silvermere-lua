@@ -499,3 +499,21 @@ fn the_lock_file_round_trips_and_rejects_bad_lines() {
         assert!(IdLock::parse(bad).is_err(), "{bad}");
     }
 }
+
+// a script's run-time registrations are accepted and dropped while definitions are
+// collected, so a file that defines records and registers hooks loads in both passes
+#[test]
+fn run_time_registrations_are_no_ops_while_defining() {
+    let w = world();
+    let (defs, _) = define(
+        &w,
+        IdLock::default(),
+        "sm.on('login', function() end)
+         sm.command{ word = 'wave', run = function() end }
+         sm.clause('hello', function() end)
+         sm.loot.table('chest', { { 1, item = 1 } })
+         sm.define.help{ words = 'Waving', text = 'Wave.' }",
+    )
+    .expect("the file loads for definitions");
+    assert_eq!(defs.help.len(), 1);
+}

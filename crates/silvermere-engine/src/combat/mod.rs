@@ -347,6 +347,25 @@ pub fn player_side(
     mtype: Move,
     style: AlignGroup,
 ) -> Option<(Fighter, Verbs)> {
+    let fighter = player_fighter_side(world, id, plr, mv, mtype, style)?;
+    let weapon = if plr.weapon.0 != 0 {
+        world.items.get(&plr.weapon).cloned()
+    } else {
+        None
+    };
+    let verbs = player_verbs(world, plr, weapon.as_ref(), mv);
+    Some((fighter, verbs))
+}
+
+/// The fighter part of [`player_side`], without the verb picks: nothing random is drawn.
+pub fn player_fighter_side(
+    world: &World,
+    id: SessionId,
+    plr: &Character,
+    mv: Move,
+    mtype: Move,
+    style: AlignGroup,
+) -> Option<Fighter> {
     let class = world.classes.get(&plr.class)?.clone();
     let weapon = if plr.weapon.0 != 0 {
         world.items.get(&plr.weapon).cloned()
@@ -367,9 +386,14 @@ pub fn player_side(
         style,
         light_level: light_level(world, id),
     };
-    let fighter = player_fighter(plr, &class, weapon.as_ref(), &armour_refs, abilities, blow);
-    let verbs = player_verbs(world, plr, weapon.as_ref(), mv);
-    Some((fighter, verbs))
+    Some(player_fighter(
+        plr,
+        &class,
+        weapon.as_ref(),
+        &armour_refs,
+        abilities,
+        blow,
+    ))
 }
 
 /// The verb part of [`player_side`].

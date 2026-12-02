@@ -8,6 +8,9 @@ work can be offered upstream at jnfisher's option.
 **Lua-point-zero** (this plan): Lua hooked in deeply enough to rebuild the **War Mage**
 and the **Armsman** as scripts. **Lua-point-one** (later): pets and the Warden.
 
+The two classes' scripts and design notes have since moved to their own repo,
+[silvermere-modules](https://github.com/jyurkiw/silvermere-modules). This repo keeps only the engine and the scripting API.
+
 - [Goals and limits](#goals-and-limits)
 - [Shape of the change](#shape-of-the-change)
 - [What the two classes need](#what-the-two-classes-need)
@@ -140,16 +143,16 @@ that switches a script off after repeated budget hits, and a sysop command
 
 ## What the two classes need
 
-### War Mage ([war-mage.md](war-mage.md) on the old fork)
+### War Mage ([war-mage.md](https://github.com/jyurkiw/silvermere-modules/blob/main/war-mage/design/war-mage.md))
 
 | Mechanic | Lua via |
 |---|---|
 | Class 16: HP, fighting, magic, titles, HELP | `sm.define.class`, `sm.define.help` |
 | No shield | `can_use` hook refusing off-hand armour, with the stock refusal line |
-| Spellstrike: a single-target attack spell with a weapon replaces the first blow, at a discounted blow cost, cast chance plus the speed bonus (capped 98), the remainder as crit for the round's blows, no after-cast extra | `round_start` hook: `player:cast_now{spell, target, energy}` and round adjustments (`crit_add`, `no_cast_extra`); `cast` hook: cast chance and energy; `fighter` hook: the crit for the round |
+| Spellstrike: a single-target attack spell with a weapon replaces the first blow, at a discounted blow cost, cast chance plus the speed bonus (capped 98), the remainder as crit for the round's blows, no after-cast extra | `cast` pre-hook: cast chance, the energy price, and blows after the cast (`then_melee`, PR 16, which replaced the round takeover); `fighter` hook: the crit for the round |
 | The lead-in lines | `player:tell`, `room:say` |
 
-### Armsman ([Armsman.md](Armsman.md), [armsman-plan.md](armsman-plan.md))
+### Armsman ([Armsman.md](https://github.com/jyurkiw/silvermere-modules/blob/main/armsman/design/Armsman.md), [armsman-plan.md](https://github.com/jyurkiw/silvermere-modules/blob/main/armsman/design/armsman-plan.md))
 
 | Mechanic | Lua via |
 |---|---|
@@ -281,5 +284,23 @@ default for a stock config) nothing loads and silvermere behaves exactly as upst
    database. Lighter and re-import-proof; admin views don't see them.
 2. **`[scripts]` off by default**, so a stock config behaves exactly as upstream.
 3. **Class designs:** the War Mage and Armsman scripts follow the fork's designs as
-   settled (war-mage.md, Armsman.md, armsman-plan.md decisions), copied into
-   `design/` in their PRs.
+   settled (war-mage.md, Armsman.md, armsman-plan.md decisions), now in
+   silvermere-modules with the scripts.
+
+## Later: limits in silvermere.toml
+
+The memory limit and the tier budgets should be the sysop's to set, so a bigger machine
+can use what it has. Today:
+
+- `scripts.memory_mb` is in silvermere.toml but capped at 4096 (`bin/silvermere/src/config.rs`).
+  A host with 64 GB should be able to give the scripts more if its sysop wants. Raise the cap,
+  or make it a sanity check instead of a hard limit.
+- The tier budgets (Blow 10k, Action 100k, Event 1M, Load 10M instructions) are hard-coded in
+  `Tier::budget` (`crates/silvermere-script/src/vm.rs`). Move them to `[scripts.budgets]`, keeping
+  today's numbers as the defaults. A `Limits` value read from the config would replace
+  `Tier::budget()` at the call sites.
+
+Keep the config shape open for how scripts might run later: on a script thread of their own,
+or async, with budgets as time rather than instructions. Neither is planned yet, but the keys
+shouldn't assume the VM always runs inline on the engine thread. For example, put the
+budgets under their own table rather than as flat `scripts.*` keys.

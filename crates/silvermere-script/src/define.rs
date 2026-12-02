@@ -237,6 +237,19 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
     sm.raw_set("define", define)?;
     sm.raw_set("id", id)?;
     sm.raw_set("stock", stock_t)?;
+    // While definitions are collected there is no game: what a script registers for run
+    // time (hooks, commands, clauses, loot tables) is accepted and dropped here, so its
+    // top level runs; the engine puts the real functions in place when it runs the scripts.
+    lua.load(
+        "local sm = ...
+             local function nothing() end
+             sm.on = sm.on or nothing
+             sm.command = sm.command or nothing
+             sm.clause = sm.clause or nothing
+             sm.loot = sm.loot or { table = nothing }",
+    )
+    .set_name("=silvermere.define_stubs")
+    .call::<()>(sm.clone())?;
     Ok(col)
 }
 
