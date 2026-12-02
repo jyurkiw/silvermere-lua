@@ -72,6 +72,37 @@ local function run_command(i, p, words, rest)
   return c.run(p, words, rest) ~= false
 end
 
+-- saved values: strings, numbers and booleans, kept with the character across logoffs
+local function encode(v)
+  local t = type(v)
+  if t == 'string' then return 's' .. v
+  elseif t == 'boolean' then return v and 'b1' or 'b0'
+  elseif math.type(v) == 'integer' then return 'i' .. tostring(v)
+  elseif t == 'number' then return 'f' .. string.format('%.17g', v)
+  end
+  error('sm.saved keeps strings, numbers and booleans, not ' .. t, 3)
+end
+local function decode(s)
+  if s == nil then return nil end
+  local tag, rest = s:sub(1, 1), s:sub(2)
+  if tag == 's' then return rest
+  elseif tag == 'b' then return rest == '1'
+  elseif tag == 'i' then return math.tointeger(tonumber(rest))
+  elseif tag == 'f' then return tonumber(rest)
+  end
+  return nil
+end
+local saved_mt = {
+  __index = function(t, k) return decode(op('saved_get', rawget(t, 'id'), tostring(k))) end,
+  __newindex = function(t, k, v)
+    op('saved_set', rawget(t, 'id'), tostring(k), v ~= nil and encode(v) or nil)
+  end,
+}
+function sm.saved(p)
+  local id = type(p) == 'table' and rawget(p, 'id') or p
+  return setmetatable({ id = id }, saved_mt)
+end
+
 local sessions = {}
 function sm.session(p)
   local id = type(p) == 'table' and rawget(p, 'id') or p
@@ -117,7 +148,9 @@ fn session_arg(
 /// The lowest tier an operation may run at: reading and telling are allowed in any hook.
 fn tier_needed(op: &str) -> Tier {
     match op {
-        "player_get" | "players" | "tell" | "say_room" => Tier::Blow,
+        "player_get" | "players" | "tell" | "say_room" | "saved_get" => Tier::Blow,
+        // a saved value is a database write: not on every blow
+        "saved_set" => Tier::Action,
         _ => Tier::Event,
     }
 }
@@ -191,11 +224,59 @@ impl Host for EngineHost<'_> {
                 }
                 ().into_lua_multi(lua)
             }
+            "saved_get" => {
+                let id = session_arg(lua, &args, op)?;
+                let key: String = arg(lua, &args, 1, op)?;
+                let value = account_of(w, id)
+                    .and_then(|a| w.script_state.get(&a).and_then(|m| m.get(&key)).cloned());
+                value.into_lua_multi(lua)
+            }
+            "saved_set" => {
+                let id = session_arg(lua, &args, op)?;
+                let key: String = arg(lua, &args, 1, op)?;
+                let value: Option<String> = arg(lua, &args, 2, op)?;
+                if key.is_empty() || key.len() > 64 {
+                    return Err(silvermere_script::mlua::Error::runtime(
+                        "sm.saved: a key is 1-64 characters",
+                    ));
+                }
+                if value.as_ref().is_some_and(|v| v.len() > 4096) {
+                    return Err(silvermere_script::mlua::Error::runtime(
+                        "sm.saved: a value is at most 4096 bytes",
+                    ));
+                }
+                let Some(account) = account_of(w, id) else {
+                    return ().into_lua_multi(lua);
+                };
+                let map = w.script_state.entry(account).or_default();
+                let changed = match &value {
+                    Some(v) => map.insert(key.clone(), v.clone()).as_ref() != Some(v),
+                    None => map.remove(&key).is_some(),
+                };
+                if map.is_empty() {
+                    w.script_state.remove(&account);
+                }
+                if changed {
+                    w.outbox.push(crate::event_loop::EngineOutput::Persist(
+                        crate::event_loop::PersistRequest::ScriptState {
+                            account,
+                            key,
+                            value,
+                        },
+                    ));
+                }
+                ().into_lua_multi(lua)
+            }
             _ => Err(silvermere_script::mlua::Error::runtime(format!(
                 "no world operation `{op}`"
             ))),
         }
     }
+}
+
+/// The account of the character on `id`.
+fn account_of(w: &World, id: SessionId) -> Option<silvermere_types::ids::AccountId> {
+    w.session(id).and_then(|s| s.account.as_ref()).map(|a| a.id)
 }
 
 /// One field of a player handle; nil for a player not in the game or an unknown field.

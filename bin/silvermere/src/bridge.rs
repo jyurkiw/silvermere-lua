@@ -46,6 +46,7 @@ async fn read_snapshot(db: &Db) -> anyhow::Result<WorldSnapshot> {
         // Profiles and evil points are per account: loaded at login (T-021+).
         profiles: Vec::new(),
         evil_points: Vec::new(),
+        script_state: db.script_state().all().await?,
         top_characters: db
             .characters()
             .top_by_exp(NTOPLIST)

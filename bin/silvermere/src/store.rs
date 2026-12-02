@@ -293,6 +293,19 @@ async fn handle(
         Job::Persist(PersistRequest::DeleteEvilPoints(a)) => {
             persist.send(Write::EvilPointsDelete(a)).await?;
         }
+        Job::Persist(PersistRequest::ScriptState {
+            account,
+            key,
+            value,
+        }) => {
+            persist
+                .send(Write::ScriptState {
+                    account,
+                    key,
+                    value,
+                })
+                .await?;
+        }
         Job::Persist(PersistRequest::LiftSanction {
             account,
             kind,
