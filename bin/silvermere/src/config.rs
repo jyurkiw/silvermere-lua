@@ -45,6 +45,53 @@ pub struct ScriptsCfg {
     pub dir: PathBuf,
     /// The most memory the scripts may hold, in MiB.
     pub memory_mb: u32,
+    /// `[scripts.budgets]`: each tier's instruction budget.
+    pub budgets: BudgetsCfg,
+}
+
+/// `[scripts.budgets]`: how many Lua instructions one call into the scripts may run, by
+/// how often the hook runs. A call past its budget is stopped and logged. Counted in steps
+/// of 100, so each is at least 100. Its own table, so the keys stay put if scripts later run
+/// on a thread of their own, with time budgets beside these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BudgetsCfg {
+    /// Hooks that run on every blow: `fighter`, `blow`, `monster_choice`.
+    pub blow: u64,
+    /// Hooks that run on a player's action: commands, `can_use`, `cast`, `swing`, `counter`.
+    pub action: u64,
+    /// Hooks that run on world events: `round_tick`, `login`, `logout`, `monster_loot`, ...
+    pub event: u64,
+    /// Running a script file's top level at start.
+    pub load: u64,
+}
+
+impl Default for BudgetsCfg {
+    fn default() -> Self {
+        let b = silvermere_script::Budgets::default();
+        Self {
+            blow: b.blow,
+            action: b.action,
+            event: b.event,
+            load: b.load,
+        }
+    }
+}
+
+impl ScriptsCfg {
+    /// The VM limits these settings give: the memory cap in bytes and the budgets.
+    pub fn limits(&self) -> silvermere_script::Limits {
+        let b = self.budgets;
+        silvermere_script::Limits {
+            memory: usize::try_from(u64::from(self.memory_mb) << 20).unwrap_or(usize::MAX),
+            budgets: silvermere_script::Budgets {
+                blow: b.blow,
+                action: b.action,
+                event: b.event,
+                load: b.load,
+            },
+        }
+    }
 }
 
 impl Default for ScriptsCfg {
@@ -53,6 +100,7 @@ impl Default for ScriptsCfg {
             enabled: false,
             dir: PathBuf::from("./scripts"),
             memory_mb: 64,
+            budgets: BudgetsCfg::default(),
         }
     }
 }
@@ -598,11 +646,29 @@ impl Config {
         if let Err(e) = crate::backups::hook::split(&b.after) {
             return Err(format!("backup.after: {e}"));
         }
-        if !(1..=4096).contains(&self.scripts.memory_mb) {
+        // no upper bound: a sysop with the memory may give it to the scripts; it is a cap
+        // on what they may take, not memory set aside
+        if self.scripts.memory_mb == 0
+            || usize::try_from(u64::from(self.scripts.memory_mb) << 20).is_err()
+        {
             return Err(format!(
-                "scripts.memory_mb = {} is out of range; allowed 1..=4096",
+                "scripts.memory_mb = {} is out of range; allowed 1 up to what the machine can address",
                 self.scripts.memory_mb
             ));
+        }
+        let b = self.scripts.budgets;
+        for (key, v) in [
+            ("blow", b.blow),
+            ("action", b.action),
+            ("event", b.event),
+            ("load", b.load),
+        ] {
+            if v < u64::from(silvermere_script::vm::HOOK_EVERY) {
+                return Err(format!(
+                    "scripts.budgets.{key} = {v} is too small; budgets are counted in steps of {}, so at least that",
+                    silvermere_script::vm::HOOK_EVERY
+                ));
+            }
         }
         for (i, t) in self.admin.tokens.iter().enumerate() {
             if t.name.trim().is_empty() || t.scopes.is_empty() {
@@ -663,6 +729,73 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `[scripts.budgets]` reaches the VM limits; a key left out keeps its default.
+    #[test]
+    fn script_budgets_come_from_the_file() {
+        let cfg = Config::check_file_text(
+            "[scripts]
+memory_mb = 8192
+[scripts.budgets]
+blow = 50000
+event = 5000000
+",
+        )
+        .unwrap();
+        let l = cfg.scripts.limits();
+        assert_eq!(l.memory, 8192 << 20);
+        assert_eq!(l.budgets.blow, 50_000);
+        assert_eq!(l.budgets.event, 5_000_000);
+        assert_eq!(
+            l.budgets.action,
+            silvermere_script::Budgets::default().action
+        );
+        assert_eq!(
+            Config::default().scripts.limits(),
+            silvermere_script::Limits::default()
+        );
+    }
+
+    /// Memory has no upper bound, but must be at least 1 MiB; a budget is at least one step.
+    #[test]
+    fn script_limits_are_checked() {
+        assert!(
+            Config::check_file_text(
+                "[scripts]
+memory_mb = 65536
+"
+            )
+            .is_ok()
+        );
+        let zero = format!(
+            "{:#}",
+            Config::check_file_text(
+                "[scripts]
+memory_mb = 0
+"
+            )
+            .unwrap_err()
+        );
+        assert!(zero.contains("scripts.memory_mb"), "{zero}");
+        let small = format!(
+            "{:#}",
+            Config::check_file_text(
+                "[scripts.budgets]
+action = 99
+"
+            )
+            .unwrap_err()
+        );
+        assert!(small.contains("scripts.budgets.action = 99"), "{small}");
+        assert!(
+            Config::check_file_text(
+                "[scripts.budgets]
+action = 100
+"
+            )
+            .is_ok()
+        );
+    }
 
     /// T-108: `{:?}` of the config shows the database URL without its password.
     #[test]

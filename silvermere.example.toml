@@ -119,4 +119,10 @@ after_timeout_secs = 1800   # seconds before that command is killed
 [scripts]
 enabled = false   # load the Lua scripts in dir at start
 dir = "./scripts"   # folder of *.lua scripts, relative to the working directory
-memory_mb = 64   # most memory the scripts may hold, in MiB
+memory_mb = 64   # most memory the scripts may hold, in MiB; no upper limit
+
+[scripts.budgets]
+blow = 10000   # Lua instructions per call in hooks run on every blow
+action = 100000   # ... in hooks run on a player's action (commands, cast, can_use)
+event = 1000000   # ... in hooks run on world events (round_tick, login, loot)
+load = 10000000   # ... running a script file's top level at start

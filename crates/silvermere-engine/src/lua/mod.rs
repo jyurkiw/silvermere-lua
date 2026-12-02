@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 use silvermere_rules::rng::SeededRng;
 use silvermere_script::mlua::{Function, IntoLuaMulti, Lua, MultiValue, Table, Value};
-use silvermere_script::{IdLock, Kind, Limits, StockNames, Tier, Vm, load_sources};
+use silvermere_script::{Budgets, IdLock, Kind, Limits, StockNames, Tier, Vm, load_sources};
 
 pub use commands::{CommandSpec, try_command};
 pub use stats::{HookStats, ScriptStats, TRIP_AFTER};
@@ -40,6 +40,8 @@ pub struct ScriptSetup {
     pub sources: Vec<(String, String)>,
     /// The memory cap, in bytes.
     pub memory: usize,
+    /// Each tier's instruction budget (`[scripts.budgets]`).
+    pub budgets: Budgets,
     /// `ids.lock` after the definitions, so `sm.id` gives the same numbers at run time.
     pub lock: IdLock,
 }
@@ -105,6 +107,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     };
     let vm = Vm::new(Limits {
         memory: setup.memory,
+        budgets: setup.budgets,
     })
     .map_err(|e| e.to_string())?;
     let lua = vm.lua();
@@ -229,7 +232,9 @@ pub(crate) fn call_one(
     }
     let a = args(&host, host.vm.lua()).ok()?;
     let mut api = api::EngineHost { world, tier };
-    let result = host.vm.call_host::<Value>(f, a, tier.budget(), &mut api);
+    let result = host
+        .vm
+        .call_host::<Value>(f, a, host.vm.budget(tier), &mut api);
     let tripped = host.stats.borrow_mut().record(file, event, &result);
     if tripped {
         tracing::error!(

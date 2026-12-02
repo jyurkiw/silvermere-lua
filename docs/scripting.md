@@ -17,6 +17,12 @@ For worked examples, see [silvermere-modules](https://github.com/jyurkiw/silverm
 enabled = true
 dir = "./scripts"   # every *.lua file under it, in path order
 memory_mb = 64      # all scripts together
+
+[scripts.budgets]   # instructions per call, by tier (these are the defaults)
+blow = 10000
+action = 100000
+event = 1000000
+load = 10000000
 ```
 
 Check the scripts without starting the server:
@@ -39,6 +45,8 @@ also stops the server's start, naming the file.
   - The libraries are `table`, `string`, `math` and `utf8`. There is no `io`, `os` or `debug`, and no coroutines.
   - `math.random` draws from the game's own seeded generator, so a seeded test replays exactly.
 - **Budgets:** every call into a script has an instruction budget for the kind of hook. It is counted every 100 instructions, and a call a script makes inside another spends the outer budget too. `pcall` can't catch a budget stop.
+
+  The budgets below are the defaults. A sysop can raise or lower each in `[scripts.budgets]` ([config.md](config.md)).
 
   | Tier | Budget | Used by |
   |---|---|---|
@@ -197,5 +205,4 @@ These are gaps in the first version, which was built for the War Mage and the Ar
 - Blows between players, and between monsters, don't run the `fighter` and `blow` hooks.
 - `monster_loot` can add drops but not take away the stock ones.
 - An admin world reload re-applies the definitions but not script help topics. TOPICS doesn't list script topics.
-- The tier budgets are fixed, and `scripts.memory_mb` stops at 4096. Both are to become settings a sysop can raise (design/lua-integration-plan.md, "Later: limits in silvermere.toml").
 - Pets come next.

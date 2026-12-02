@@ -28,8 +28,8 @@ pub struct ScriptWorld {
     pub sources: Vec<(String, String)>,
     /// `ids.lock` after the definitions.
     pub lock: IdLock,
-    /// The memory cap, in bytes.
-    pub memory: usize,
+    /// The memory cap and the tier budgets (`[scripts]`).
+    pub limits: Limits,
 }
 
 static ACTIVE: RwLock<Option<Arc<ScriptWorld>>> = RwLock::new(None);
@@ -108,9 +108,7 @@ pub fn define_sources(
     stock: StockNames,
 ) -> anyhow::Result<(Definitions, IdLock)> {
     let lock = read_lock(dir)?;
-    let vm = Vm::new(Limits {
-        memory: scripts.memory_mb as usize * 1024 * 1024,
-    })?;
+    let vm = Vm::new(scripts.limits())?;
     let collector = install(vm.lua(), lock, stock).map_err(|e| anyhow::anyhow!("{e}"))?;
     // loading draws from a fixed seed so a script's top level runs the same every start
     let mut rng = SeededRng::new(0);
@@ -162,7 +160,7 @@ pub fn prepare(
         defs,
         sources,
         lock,
-        memory: scripts.memory_mb as usize * 1024 * 1024,
+        limits: scripts.limits(),
     })))
 }
 
@@ -183,7 +181,8 @@ pub fn apply(sw: &ScriptWorld, snapshot: &mut WorldSnapshot) -> anyhow::Result<(
 pub fn setup(sw: &ScriptWorld) -> silvermere_engine::lua::ScriptSetup {
     silvermere_engine::lua::ScriptSetup {
         sources: sw.sources.clone(),
-        memory: sw.memory,
+        memory: sw.limits.memory,
+        budgets: sw.limits.budgets,
         lock: sw.lock.clone(),
     }
 }

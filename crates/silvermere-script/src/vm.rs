@@ -39,7 +39,8 @@ pub enum Tier {
 }
 
 impl Tier {
-    /// The starting budget for the tier.
+    /// The tier's default budget ([`Budgets::default`]). A running VM's budgets come from
+    /// its [`Limits`] ([`Vm::budget`]), which a sysop can raise in `[scripts.budgets]`.
     pub const fn budget(self) -> Budget {
         Budget(match self {
             Tier::Blow => 10_000,
@@ -50,17 +51,56 @@ impl Tier {
     }
 }
 
+/// The instruction budget of each tier: what one call may spend before it is stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budgets {
+    /// [`Tier::Blow`].
+    pub blow: u64,
+    /// [`Tier::Action`].
+    pub action: u64,
+    /// [`Tier::Event`].
+    pub event: u64,
+    /// [`Tier::Load`].
+    pub load: u64,
+}
+
+impl Default for Budgets {
+    fn default() -> Self {
+        Budgets {
+            blow: Tier::Blow.budget().0,
+            action: Tier::Action.budget().0,
+            event: Tier::Event.budget().0,
+            load: Tier::Load.budget().0,
+        }
+    }
+}
+
+impl Budgets {
+    /// The budget for `tier`.
+    pub fn get(&self, tier: Tier) -> Budget {
+        Budget(match tier {
+            Tier::Blow => self.blow,
+            Tier::Action => self.action,
+            Tier::Event => self.event,
+            Tier::Load => self.load,
+        })
+    }
+}
+
 /// Limits on the whole Lua state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// The most memory the state may hold, in bytes.
     pub memory: usize,
+    /// Each tier's instruction budget.
+    pub budgets: Budgets,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             memory: 64 * 1024 * 1024,
+            budgets: Budgets::default(),
         }
     }
 }
@@ -82,6 +122,8 @@ pub struct Vm {
     op_entry: Function,
     /// The calls in progress, innermost last.
     frames: Rc<RefCell<Vec<Frame>>>,
+    /// Each tier's budget, from the [`Limits`] the state was made with.
+    budgets: Budgets,
 }
 
 /// What a call lends its script: the random source, and the world's operations.
@@ -164,7 +206,13 @@ impl Vm {
             rng_slot,
             op_entry,
             frames,
+            budgets: limits.budgets,
         })
+    }
+
+    /// The budget for a call at `tier`, from the [`Limits`] the state was made with.
+    pub fn budget(&self, tier: Tier) -> Budget {
+        self.budgets.get(tier)
     }
 
     /// The Lua state, for registering functions and building values.
@@ -192,7 +240,7 @@ impl Vm {
             .set_mode(ChunkMode::Text)
             .into_function()
             .map_err(|e| ScriptError::from_lua(&e, 0))?;
-        self.call(&chunk, (), Tier::Load.budget(), rng)
+        self.call(&chunk, (), self.budget(Tier::Load), rng)
     }
 
     /// Calls `f` with `args` under `budget`, with `math.random` drawing from `rng` for the
