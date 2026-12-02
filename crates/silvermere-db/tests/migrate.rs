@@ -58,7 +58,7 @@ async fn unsupported_url_is_refused() {
 }
 
 /// A database a vanilla silvermere made (its migrations 0001 to 0003, unchanged since
-/// v1.0.0) upgrades in place: the next start adds 0004 `script_state` and keeps the data.
+/// v1.0.0) upgrades in place: the next start adds 1000 `script_state` and keeps the data.
 #[tokio::test]
 async fn a_vanilla_database_upgrades_in_place() {
     let dir = std::env::temp_dir().join(format!("sm-vanilla-{}", std::process::id()));
