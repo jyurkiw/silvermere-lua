@@ -26,6 +26,7 @@ use crate::repo::profiles::Profiles;
 use crate::repo::races::Races;
 use crate::repo::rooms::{RoomStates, Rooms};
 use crate::repo::script_state::ScriptState;
+use crate::repo::script_world_state::ScriptWorldState;
 use crate::repo::shops::{ShopStocks, Shops};
 use crate::repo::spells::Spells;
 use crate::repo::text_blocks::{Actions, TextBlocks};
@@ -171,6 +172,11 @@ impl Db {
     /// The Lua scripts' saved values.
     pub fn script_state(&self) -> ScriptState<'_> {
         ScriptState::new(self)
+    }
+
+    /// The Lua scripts' world-wide saved values (`sm.saved_world`).
+    pub fn script_world_state(&self) -> ScriptWorldState<'_> {
+        ScriptWorldState::new(self)
     }
     /// Bank books.
     pub fn bank_books(&self) -> BankBooks<'_> {

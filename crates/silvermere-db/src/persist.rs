@@ -87,6 +87,13 @@ pub enum Write {
         /// The encoded value; `None` deletes it.
         value: Option<String>,
     },
+    /// A Lua script's saved value for the whole world: set, or deleted (`None`).
+    ScriptWorldState {
+        /// The pack's name and the script's key.
+        key: String,
+        /// The encoded value; `None` deletes it.
+        value: Option<String>,
+    },
     /// A bank book save.
     BankBook {
         /// The account.
@@ -130,6 +137,7 @@ enum Key {
     Profile(AccountId),
     Evil(AccountId),
     Script(AccountId, String),
+    ScriptWorld(String),
     Bank(AccountId, ShopNo),
     Gang(String),
 }
@@ -148,6 +156,7 @@ impl Write {
             Write::Profile { account, .. } => Some(Key::Profile(*account)),
             Write::EvilPoints { account, .. } => Some(Key::Evil(*account)),
             Write::ScriptState { account, key, .. } => Some(Key::Script(*account, key.clone())),
+            Write::ScriptWorldState { key, .. } => Some(Key::ScriptWorld(key.clone())),
             Write::BankBook { account, book } => Some(Key::Bank(*account, book.bank)),
             Write::Gang(g) => Some(Key::Gang(g.key.to_lowercase())),
             _ => None,
@@ -189,6 +198,7 @@ impl Write {
             Write::Gang(_) | Write::GangDelete(_) => 10,
             Write::Event(_) => 11,
             Write::ScriptState { .. } => 12,
+            Write::ScriptWorldState { .. } => 13,
             #[cfg(test)]
             Write::Raw(_) => 11,
         }
@@ -217,6 +227,7 @@ impl Write {
             Write::EvilPoints { account, .. } => format!("evil_points {account}"),
             Write::EvilPointsDelete(a) => format!("evil_points delete {a}"),
             Write::ScriptState { account, key, .. } => format!("script_state {account}/{key}"),
+            Write::ScriptWorldState { key, .. } => format!("script_world_state {key}"),
             Write::BankBook { account, book } => format!("bank_book {account}/{}", book.bank),
             Write::BankBookDelete { account, bank } => format!("bank_book delete {account}/{bank}"),
             Write::Gang(g) => format!("gang {}", g.key),
@@ -262,6 +273,13 @@ async fn apply(conn: &mut Conn, db: &Db, write: &Write) -> Result<()> {
             key,
             value: None,
         } => repo::script_state::delete(conn, *account, key).await,
+        Write::ScriptWorldState {
+            key,
+            value: Some(v),
+        } => repo::script_world_state::put(conn, key, v).await,
+        Write::ScriptWorldState { key, value: None } => {
+            repo::script_world_state::delete(conn, key).await
+        }
         Write::BankBook { account, book } => repo::bank_books::put(conn, *account, book).await,
         Write::BankBookDelete { account, bank } => repo::bank_books::delete(conn, *account, *bank)
             .await
@@ -447,6 +465,7 @@ async fn apply_stage(conn: &mut Conn, db: &Db, writes: &[&Write]) -> Result<()> 
                 | Write::Gang(_)
                 | Write::GangDelete(_)
                 | Write::ScriptState { .. }
+                | Write::ScriptWorldState { .. }
         ) {
             let started = std::time::Instant::now();
             apply(conn, db, w).await?;
@@ -527,7 +546,7 @@ pub struct Held {
 
 /// The kinds of write, as the unsaved count names them, players' records first (a
 /// character holds items whose ownership records are kept beside it).
-pub const KINDS: [&str; 13] = [
+pub const KINDS: [&str; 14] = [
     "character",
     "profile",
     "evil_points",
@@ -541,6 +560,7 @@ pub const KINDS: [&str; 13] = [
     "gang",
     "event",
     "script_state",
+    "script_world_state",
 ];
 
 /// Writes queued and not yet saved, per kind, and writes saved so far: what a shutdown

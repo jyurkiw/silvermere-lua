@@ -233,7 +233,7 @@ A clause that returns `false` stops the line, as a failed check does.
     - **A pack's keys are its own:** in the `armsman` pack, `sm.saved(p).tactic` is kept as `armsman:tactic`, apart from any other pack's `tactic` and from a loose script's. A loose script's keys stay bare. `s:keys()` lists only the calling pack's keys (a loose script's: only bare ones).
     - **Another pack's values** are read with `sm.saved(p, 'armsman')`. They can't be written: a pack that wants others to change its values offers functions to do it.
     - **Moving a loose script into a pack keeps its values.** The first time a pack reads or writes a key it has no value for, and the bare key has one, the pack takes the value over (`tactic` becomes `armsman:tactic`), so characters keep what they chose. A bare key a loose script has written since the start stays with that script.
-    - Values for the whole world are designed in [design/script-store.md](../design/script-store.md).
+  - `sm.saved_world()` is the same for values shared by the whole world, such as a world event's progress or a leaderboard: `sm.saved_world().day = 3`. The same values, copies, `update` and `keys` as `sm.saved`, and the same pack keys: a pack's are its own, `sm.saved_world('harvest')` reads another pack's, and they can't be written. They're kept in `script_world_state` (migration `1001`), read at start, and written back through the persistence worker. Writing is an Action-tier call. The design is [design/script-store.md](../design/script-store.md).
   - `sm.session(p)` is a plain table for this login, gone at logoff.
 - **Loot:**
   - `sm.loot.table(name, { { 10, item = n }, { 1, item = m, limited = true, otherwise = n }, { 89, nothing = true } })` defines a weighted table.

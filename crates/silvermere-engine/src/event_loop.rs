@@ -435,6 +435,9 @@ pub enum PersistRequest {
         key: String,
         value: Option<String>,
     },
+    /// A Lua script's saved value for the whole world (`sm.saved_world`): set, or deleted
+    /// (`None`). The key has the pack's name before it.
+    ScriptWorldState { key: String, value: Option<String> },
     /// A sysop's jail ended: delete its `account_sanctions` row, unless the row now holds
     /// another one (its `until`, Unix seconds, differs).
     LiftSanction {

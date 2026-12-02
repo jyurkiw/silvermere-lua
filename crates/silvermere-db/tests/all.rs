@@ -16,3 +16,4 @@ mod persist_batch;
 mod persist_latency;
 mod schema_roundtrip;
 mod script_state;
+mod script_world_state;

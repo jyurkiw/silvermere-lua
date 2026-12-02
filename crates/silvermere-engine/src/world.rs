@@ -167,6 +167,8 @@ pub struct WorldSnapshot {
     pub evil_points: Vec<(AccountId, EvilRecord)>,
     /// The Lua scripts' saved values: (account, key, encoded value).
     pub script_state: Vec<(AccountId, String, String)>,
+    /// The Lua scripts' world-wide saved values: (key, encoded value).
+    pub script_world_state: Vec<(String, String)>,
     /// The characters with the most experience, best first, for the top list
     /// (`top_by_exp(NTOPLIST)` in `silvermere-db`).
     pub top_characters: Vec<Character>,
@@ -268,6 +270,9 @@ pub struct World {
     /// The bare `sm.saved` keys loose scripts (in no pack) have written since the start, per
     /// account: a pack doesn't take one of these over (design/script-store.md).
     pub script_saved_loose: std::collections::BTreeSet<(AccountId, String)>,
+    /// The Lua scripts' world-wide saved values (`sm.saved_world`), by key with the pack's
+    /// name before it, written back through the persistence worker as they change.
+    pub script_world_state: BTreeMap<String, String>,
     /// Standing changes scripts make to a character, by user-id (`p:set_mod`), read where
     /// the game works out the numbers they change. Lost at a restart: scripts set them
     /// again at login.
@@ -409,6 +414,7 @@ impl World {
             script_setup: None,
             script_state: BTreeMap::new(),
             script_saved_loose: Default::default(),
+            script_world_state: BTreeMap::new(),
             script_mods: BTreeMap::new(),
             script_stuns: BTreeMap::new(),
             script_counters: Vec::new(),
@@ -505,6 +511,7 @@ impl World {
                 .or_default()
                 .insert(key.clone(), value.clone());
         }
+        world.script_world_state = snapshot.script_world_state.iter().cloned().collect();
         world.topten = TopTen::rebuild(&snapshot.top_characters);
         world.replace_content(&snapshot);
         world.room_cache_free =
