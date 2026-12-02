@@ -52,10 +52,19 @@ fn read_stock_names(cfg: &Config) -> Option<StockNames> {
         .build()
         .ok()?;
     rt.block_on(async {
+        // only the tables names come from: a database a newer build hasn't migrated yet
+        // still reads, and nothing is written to it
         let db = Db::connect(&cfg.database.url).await.ok()?;
-        let snapshot = crate::bridge::load_snapshot(&db).await.ok()?;
+        let snapshot = silvermere_engine::WorldSnapshot {
+            classes: db.classes().all().await.ok()?,
+            items: db.items().all().await.ok()?,
+            shops: db.shops().all().await.ok()?,
+            text_blocks: db.text_blocks().all().await.ok()?,
+            messages: db.messages().all().await.ok()?,
+            ..Default::default()
+        };
         db.close().await;
-        (!snapshot.rooms.is_empty()).then(|| script_world::stock_names(&snapshot))
+        (!snapshot.items.is_empty()).then(|| script_world::stock_names(&snapshot))
     })
 }
 

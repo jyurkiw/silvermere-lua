@@ -155,6 +155,8 @@ pub fn check_kill_monster(
                 crate::items::room_items::dispose_of_item_in_room(world, here, item, uses);
             }
         }
+        // scripts may leave more, while the monster is still there to read
+        crate::lua::on_monster_loot(world, monnum, killer);
         // one fewer alive
         if let Some(k) = world.monsters.get_mut(&mon.knownnum)
             && k.curalive > 0

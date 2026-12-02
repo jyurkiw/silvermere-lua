@@ -215,10 +215,10 @@ pub fn wildcard_match(patterns: &str, text: &str) -> bool {
         .any(|&a| match_wildcard_pattern(&p[a..], text.as_bytes()))
 }
 
-/// The 42 keywords of `perform_matched_action`, in matching order: a clause
-/// takes the first keyword it starts with (`starts_with_ignore_case`, no case), so the order
-/// decides (`nomonsters` before `monsters`, `teleport` takes every `teleport_` form).
-pub const KEYWORDS: [(&str, Keyword); 42] = [
+/// The 42 keywords of `perform_matched_action`, in matching order, then silvermere's `lua`: a
+/// clause takes the first keyword it starts with (`starts_with_ignore_case`, no case), so the
+/// order decides (`nomonsters` before `monsters`, `teleport` takes every `teleport_` form).
+pub const KEYWORDS: [(&str, Keyword); 43] = [
     ("price", Keyword::Price),
     ("cast", Keyword::Cast),
     ("giveability", Keyword::GiveAbility),
@@ -261,6 +261,8 @@ pub const KEYWORDS: [(&str, Keyword); 42] = [
     ("checkspell", Keyword::CheckSpell),
     ("flag", Keyword::Flag),
     ("learnspell", Keyword::LearnSpell),
+    // silvermere: hand the line to a Lua script's clause (`sm.clause`)
+    ("lua", Keyword::Lua),
 ];
 
 /// A keyword of `perform_matched_action`.
@@ -308,6 +310,8 @@ pub enum Keyword {
     CheckSpell,
     Flag,
     LearnSpell,
+    /// silvermere: `lua <name>`, a Lua script's clause.
+    Lua,
 }
 
 impl Keyword {
@@ -716,6 +720,10 @@ pub enum Clause {
     },
     /// No keyword: it is skipped and the line goes on.
     Unknown(String),
+    /// silvermere: `lua <name>`: the clause a Lua script registered under `name`.
+    Lua {
+        name: String,
+    },
 }
 
 impl Clause {
@@ -885,6 +893,11 @@ impl Clause {
                 }
             }
             Keyword::Random => Clause::Random { block: a.long() },
+            Keyword::Lua => {
+                let name = a.rest().split_whitespace().next().unwrap_or("").to_string();
+                a.skip();
+                Clause::Lua { name }
+            }
             Keyword::AddDelay => Clause::AddDelay { ticks: a.long() },
             Keyword::TestSkill | Keyword::CheckSkill => {
                 let skill = Skill::of(a.rest());
@@ -981,6 +994,7 @@ impl Clause {
             Clause::FailAbility { .. } => Keyword::FailAbility,
             Clause::RemoteAction { .. } => Keyword::RemoteAction,
             Clause::Random { .. } => Keyword::Random,
+            Clause::Lua { .. } => Keyword::Lua,
             Clause::AddDelay { .. } => Keyword::AddDelay,
             Clause::TestSkill { .. } => Keyword::TestSkill,
             Clause::CheckSkill { .. } => Keyword::CheckSkill,

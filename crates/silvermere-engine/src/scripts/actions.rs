@@ -492,6 +492,10 @@ fn run_clause(
             }
             OK
         }
+        Clause::Lua { ref name } => match crate::lua::run_clause(world, id, name) {
+            Some(false) => STOP,
+            _ => OK,
+        },
         Clause::Random { block } => {
             let r = perform_random_text_block(world, id, TextBlockNo(block));
             Step {

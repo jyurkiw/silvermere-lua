@@ -197,6 +197,73 @@ function sm.saved(p)
   return setmetatable({ id = id }, saved_mt)
 end
 
+-- clauses a text script's `lua <name>` runs
+local clauses = {}
+function sm.clause(name, fn)
+  if type(name) ~= 'string' or not name:match('^[%w_%.]+$') or type(fn) ~= 'function' then
+    error('sm.clause("name", function(player) ... end)', 2)
+  end
+  if clauses[name] then error('sm.clause: "' .. name .. '" is registered twice', 2) end
+  clauses[name] = { fn = fn, file = sm.__file or '?' }
+end
+
+-- loot tables: { weight, item = n, limited = true, otherwise = n } or { weight, nothing = true }
+local tables = {}
+sm.loot = {}
+function sm.loot.table(name, entries)
+  if type(name) ~= 'string' or type(entries) ~= 'table' or #entries == 0 then
+    error('sm.loot.table("name", { { weight, item = n }, ... })', 2)
+  end
+  local total = 0
+  for i, e in ipairs(entries) do
+    local w = e[1]
+    if type(w) ~= 'number' or w < 0 or math.type(w) ~= 'integer' then
+      error('sm.loot.table "' .. name .. '": entry ' .. i .. ' needs a whole-number weight first', 2)
+    end
+    if not e.nothing and type(e.item) ~= 'number' then
+      error('sm.loot.table "' .. name .. '": entry ' .. i .. ' needs item = number or nothing = true', 2)
+    end
+    total = total + w
+  end
+  if total <= 0 then error('sm.loot.table "' .. name .. '": the weights add up to 0', 2) end
+  tables[name] = { entries = entries, total = total }
+end
+-- the entry a roll picks
+function sm.loot.roll(name)
+  local t = tables[name]
+  if not t then error('no loot table "' .. tostring(name) .. '"', 2) end
+  local r = math.random(1, t.total)
+  for _, e in ipairs(t.entries) do
+    r = r - e[1]
+    if r <= 0 then return e end
+  end
+  return t.entries[#t.entries]
+end
+-- the item an entry gives: a limited item with no copy free falls to `otherwise`
+local function pick(e)
+  if e.nothing then return nil end
+  local item = e.item
+  if e.limited and not op('item_available', item) then item = e.otherwise end
+  return item
+end
+-- rolls `name` for a player: the item (to their pack, or the floor when it's full), or nil
+function sm.loot.give(p, name)
+  local item = pick(sm.loot.roll(name))
+  if item == nil then return nil end
+  local where = op('give_item', rawget(p, 'id'), item)
+  if where == 'none' then return nil end
+  return item, where
+end
+-- rolls `name` and leaves the item where the monster is
+function sm.loot.drop(m, name)
+  local item = pick(sm.loot.roll(name))
+  if item == nil then return nil end
+  if op('drop_item', rawget(m, 'id'), item) then return item end
+  return nil
+end
+function Monster.drop(m, item) return op('drop_item', rawget(m, 'id'), item) end
+function Player.give(p, item) return op('give_item', rawget(p, 'id'), item) end
+
 local sessions = {}
 function sm.session(p)
   local id = type(p) == 'table' and rawget(p, 'id') or p
@@ -207,7 +274,7 @@ end
 local function forget(id) sessions[id] = nil end
 
 return { hooks = hooks, player = player, monster = monster, forget = forget, commands = commands,
-         run_command = run_command }
+         run_command = run_command, clauses = clauses }
 "#;
 
 /// The world lent to one hook call, and the tier the hook runs at.
@@ -257,7 +324,8 @@ fn tier_needed(op: &str) -> Tier {
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
-        "spell_get" => Tier::Blow,
+        "spell_get" | "item_available" => Tier::Blow,
+        "give_item" | "drop_item" => Tier::Action,
         "damage" | "extra_blow" | "cast_now" | "spend_energy" | "attack_round" | "blow_preview" => {
             Tier::Action
         }
@@ -477,6 +545,59 @@ impl Host for EngineHost<'_> {
                     }
                     None => ().into_lua_multi(lua),
                 }
+            }
+            "item_available" => {
+                let n: i64 = arg(lua, &args, 0, op)?;
+                let free = i32::try_from(n)
+                    .ok()
+                    .and_then(|n| w.items.get(&silvermere_types::ids::ItemNo(n)))
+                    .is_some_and(|i| i.limit == 0 || i.active < i.limit);
+                free.into_lua_multi(lua)
+            }
+            "give_item" => {
+                let id = session_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                let Ok(item) = i32::try_from(n).map(silvermere_types::ids::ItemNo) else {
+                    return "none".into_lua_multi(lua);
+                };
+                let Some(charges) = w.items.get(&item).map(|i| i.charges) else {
+                    return "none".into_lua_multi(lua);
+                };
+                // as `giveitem` does: the pack, else the floor; a limited item with no copy
+                // free goes nowhere
+                if crate::items::inventory::add_item_to_inventory(w, id, item, -2) {
+                    return "pack".into_lua_multi(lua);
+                }
+                let room = w.session(id).and_then(|s| s.player()).map(|p| {
+                    silvermere_types::ids::RoomKey {
+                        map: p.map,
+                        room: p.room,
+                    }
+                });
+                let placed = room.is_some_and(|r| {
+                    crate::items::room_items::add_item_to_room(w, r, item, false, charges).is_some()
+                });
+                if placed { "floor" } else { "none" }.into_lua_multi(lua)
+            }
+            "drop_item" => {
+                let mon = monster_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                let Ok(item) = i32::try_from(n).map(silvermere_types::ids::ItemNo) else {
+                    return false.into_lua_multi(lua);
+                };
+                let Some(m) = w.active_monsters.peek(mon) else {
+                    return false.into_lua_multi(lua);
+                };
+                let room = silvermere_types::ids::RoomKey {
+                    map: m.map,
+                    room: m.room,
+                };
+                let Some(charges) = w.items.get(&item).map(|i| i.charges) else {
+                    return false.into_lua_multi(lua);
+                };
+                crate::items::room_items::add_item_to_room(w, room, item, false, charges)
+                    .is_some()
+                    .into_lua_multi(lua)
             }
             "spell_get" => {
                 let n: i64 = arg(lua, &args, 0, op)?;
@@ -745,6 +866,13 @@ fn player_field(
         "cha" => int(i64::from(p.cha)),
         "evil" => int(i64::from(p.evil)),
         "spellcast" => int(i64::from(p.spellcast)),
+        // the possessive pronoun combat lines use: his, her or its
+        "his" => crate::combat::possessive_pronoun(Some(p)).into_lua(lua),
+        // the monster the player's auto-combat is against, if any
+        "target" => match w.autocombat.entry(id).target {
+            Some(crate::combat::AutoTarget::Monster(m)) if w.is_in_game(id) => int(i64::from(m.0)),
+            _ => Ok(Value::Nil),
+        },
         "exp" => int(i64::from(p.exp)),
         "weapon" => int(i64::from(p.weapon.0)),
         _ => Ok(Value::Nil),

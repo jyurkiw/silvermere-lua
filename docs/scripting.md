@@ -1,0 +1,188 @@
+# Lua scripting
+
+silvermere can load Lua 5.4 scripts that add classes, items, shops, text and help to the
+world, and that hook into the game: new commands, combat, equipment, loot, and the text
+scripts' `lua` clause. Scripts are **off by default** (`scripts.enabled = false`, see
+[config.md](config.md)). With them off, silvermere plays exactly as it does without
+scripting.
+
+Two scripted classes come with the repository and show most of what is here:
+`scripts/classes/war_mage.lua` (Spellstrike: casting through a weapon) and
+`scripts/classes/armsman.lua` (tactics and maneuvers). `scripts/items/armsman_weapons.lua`
+adds items and shops and changes stock text blocks.
+
+## Turning scripts on
+
+```toml
+[scripts]
+enabled = true
+dir = "./scripts"   # every *.lua file under it, in path order
+memory_mb = 64      # all scripts together
+```
+
+Check the scripts without starting the server:
+
+```bash
+silvermere scripts check --dir scripts
+```
+
+`scripts check` loads every file against the imported world's names. It reports each
+file's first error and what the scripts define. It also writes new record numbers to
+`scripts/ids.lock` (see [Names and numbers](#names-and-numbers)). A script that fails to load
+also stops the server's start, naming the file.
+
+## How scripts run
+
+- **Load:** every `*.lua` file under `scripts.dir` runs once, in path order.
+  - `sm.require('classes.war_mage')` runs another file first and returns what it returned, as Lua's `require` does.
+  - The scripts run twice: once to collect definitions, applied to the world before it loads, and once in the game, where the hooks they register are kept. `sm.define.*` is a no-op in the game, and the hook functions are no-ops while collecting definitions, so one file does both.
+- **Sandbox:**
+  - The libraries are `table`, `string`, `math` and `utf8`. There is no `io`, `os` or `debug`, and no coroutines.
+  - `math.random` draws from the game's own seeded generator, so a seeded test replays exactly.
+- **Budgets:** every call into a script has an instruction budget for the kind of hook. It is counted every 100 instructions, and a call a script makes inside another spends the outer budget too. `pcall` can't catch a budget stop.
+
+  | Tier | Budget | Used by |
+  |---|---|---|
+  | Blow | 10,000 | `fighter`, `blow`, `monster_choice` |
+  | Action | 100,000 | commands, `can_use`, `counter`, `autocombat_round` |
+  | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `lua` clauses |
+  | Load | 10,000,000 | loading a file |
+
+  Some operations need at least a given tier: reading and telling work everywhere, but dealing damage, giving items or saving a value can't happen inside a Blow hook (see [The game API](#the-game-api)).
+- **Errors:** a hook that errors or runs out of budget is logged and skipped. The game goes on as if the hook weren't there. After 3 budget stops in a row, the script's file is switched off. Sysops see each script's hook counts with `/scripts` and switch a file back on with `/scripts on FILE`.
+
+## Definitions
+
+Definitions add records to the world in memory, before it loads. The database is never changed. Remove a script and its records are gone at the next start.
+
+```lua
+sm.define.class{ id = 'war_mage', number = 16, name = 'War Mage', hp = '5-9', exp = 220,
+  magic = 'Mage-1', fighting = 4, weapons = 'All', armour = 'Chainmail',
+  abilities = { { name = 'Bash', value = 0 } },
+  titles = { { from = 1, title = 'Apprentice Recruit' }, { from = 5, title = 'Recruit' } } }
+
+sm.define.item{ id = 'throwing_axe', like = 75, name = 'throwing axe',
+  weapon_type = 'OneHandSharp', mindmg = 2, maxdmg = 10, speed = 1050,
+  abilities = { { name = 'BackstabMin', value = -15 } }, tags = { 'thrown' } }
+
+sm.define.item{ change = 926, tags = { 'thrown' } }            -- a stock item, tagged
+sm.define.shop{ change = 10, items = { sm.id.item('throwing_axe') } }
+sm.define.text{ replace = 9468, text = '20:message 1434:lua gavel_or_nothing\n...' }
+sm.define.message{ id = 'greeting', texts = { 'Hello.', '', '' } }
+sm.define.help{ words = 'War Mages', text = 'War Mages fight with weapon and spell...' }
+```
+
+- **What a definition is for:**
+  - `id = 'name'` makes a new record, numbered from `ids.lock`. `number = n` pins the number.
+  - `change = n` changes a record already in the world: only the fields given.
+  - `like = n` starts a new record as a copy of record `n`.
+- **The kinds:**
+  - **Items:** the fields are `name`, `desc` (up to 6 lines), `cost`, `weapon_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `strreq`, `weight`, `limit`, `ac`, `dr`, `classes` and `abilities`.
+  - **Shops:** `items` are added to the shop's free slots. A changed shop keeps its stock; a new shop (`like`) starts empty.
+  - **Text blocks:** `sm.define.text{ replace = n }` replaces a stock block's whole text. `id` makes a new block.
+  - **Help:** a topic with the same `words` as a stock topic replaces it.
+- **Tags:** `tags = { 'thrown' }` puts script-only labels on a record. Hooks read them with `sm.item(n):has_tag('thrown')`.
+
+### Names and numbers
+
+Characters store their class and items by number, so a scripted record's number must never change.
+
+- `sm.id.item('throwing_axe')` returns the name's number. The first time a name is used, it gets a new one: classes from 16, items from 9000, shops from 900, text blocks and messages from 20000.
+- The numbers are kept in `scripts/ids.lock`. Commit that file with the scripts. A removed name keeps its number there, so it is never given to another record.
+- `sm.stock.item('long sword')` looks up a stock record by name, for any kind (`class`, `item`, `shop`, `text`, `message`). Two stock records with the same name are an error that lists their numbers; use the number then.
+
+## Hooks
+
+`sm.on(event, function ... end)` registers a hook. Hooks run in the order they registered.
+
+| Event | Arguments | Return |
+|---|---|---|
+| `login` | player | — |
+| `logout` | player (still in the game) | — |
+| `round_tick` | none: walk `sm.players()` | — |
+| `equip_changed` | player | — |
+| `can_use` | player, item number, `"wear"` or `"wield"` | `false` refuses with the stock line; a string refuses with that line |
+| `fighter` | attacker, defender, `a`, `d`, move | change `a` and `d` in place (below) |
+| `blow` | attacker, defender, `b`, move | set `b.damage` to change a hit's damage. A hit brought to 0 becomes one the armour stopped |
+| `monster_choice` | monster, player | a number added to the odds of the monster attacking that player |
+| `counter` | player, monster, outcome, damage, killed | — (a counter queued with `p:counter{}` was made) |
+| `autocombat_round` | player, monster, spell number or nil | `true` takes the player's auto-combat round. The script makes the round itself |
+| `monster_loot` | monster, killer or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`) |
+
+- **The attacker and defender** are player or monster handles. `move` is the blow's kind in lower case (`"attack"`, `"backstab"`, `"kick"`, ...).
+- **`fighter`'s `a` and `d`** hold the numbers the blow is rolled from: `av`, `dv`, `defalign`, `dr`, `energy`, `mindmg`, `maxdmg`, `dodge`, `crit`, `defmod`, `hit_pct` (added to the hit chance, which stays within 10–99) and `fast_bonus`.
+- **`blow`'s `b`** has `outcome` (`"hit"`, `"miss"`, `"dodged"`, `"nodamage"`), `damage` and `critical`.
+
+### Commands
+
+```lua
+sm.command{ word = 'tactic', min = 3, allow = function(p) return p.class == 21 end,
+  run = function(p, words, rest)
+    p:tell('Your tactic: ' .. rest)
+    -- return false to let the stock command (or the next script) have the line
+  end }
+```
+
+Script commands are tried before the stock commands, so a script can take over a stock word for one class (`allow`) and leave it for everyone else.
+
+### The `lua` clause in text scripts
+
+A text script line can call Lua: `20:message 1434:lua gavel_or_nothing`.
+
+```lua
+sm.clause('gavel_or_nothing', function(p)
+  p:give(sm.id.item('incineration_gavel'))
+end)
+```
+
+A clause that returns `false` stops the line, as a failed check does.
+
+## The game API
+
+- **Players:** `sm.player(id)`, `sm.players()` (everyone in the game), and the handles hooks are given.
+  - **Fields (read-only):** `name`, `full_name`, `level`, `class`, `class_name`, `race`, `hp`, `maxhp`, `mana`, `maxmana`, `energy`, `maxenergy`, `map`, `room`, `str`, `int`, `wil`, `agi`, `hea`, `cha`, `evil`, `exp`, `weapon`, `spellcast`, `his`, `target`. A player who left reads `nil`.
+  - **Methods:**
+    - `p:tell(text)` and `p:say_room(text)`: one line to the player, or to the others in the room.
+    - `p:wearing(location)`: the item worn there (`'OffHand'`, `'Head'`, ...) or nil.
+    - `p:carries()`: a list of item numbers in the pack.
+    - `p:give(item)`: to the pack, or to the floor when the pack is full. Returns `'pack'`, `'floor'`, or `'none'` for a limited item with no copy free.
+    - `p:monsters_here()`: monster handles for the player's room.
+    - `p:set_mod(name, value)` and `p:mod(name)`: standing changes, such as `'resist'`, the player's resistance to spell damage.
+- **Players in combat:**
+  - `p:extra_blow{ target, weapon, hit_pct, damage_pct, crit_add }`: one blow outside the round. Returns `{ outcome, damage, killed }`.
+  - `p:counter{ ... }`: the same blow, made after the monster's attack ends.
+  - `p:cast_now{ spell, target, chance_add }`: returns `{ outcome, mana_spent }`.
+  - `p:attack_round{ target }`: a melee round. `p:spend_energy(n)` and `p:blow_preview()` (`{ energy, crit, fast_bonus }`) help build one.
+- **Monsters:** `sm.monster(id)`.
+  - **Fields:** `name`, `number`, `level`, `hp`, `maxhp`, `map`, `room`, `down`. A dead monster reads `nil`.
+  - `m:knock_down(rounds)` and `m:stun(rounds)`: a stunned monster loses its rounds.
+  - `m:damage{ amount, element, by }`:
+    - `element` is one of `cold`, `fire`, `stone`, `poison`, `water` or `lightning`, cut by the monster's resistance.
+    - `by` is the player who gets the kill.
+    - Returns the damage dealt and whether it died.
+  - `m:drop(item)`: leaves an item in the monster's room.
+- **Records:**
+  - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.
+  - `sm.spell(n)`: `name`, `short`, `energy`, `mana`, `diff`, `level`, `type`, `target`, `element`, `damages`.
+- **State:**
+  - `sm.saved(p)` is a table kept with the character across logoffs: strings, numbers and booleans, set to nil to remove.
+  - `sm.session(p)` is a plain table for this login, gone at logoff.
+- **Loot:**
+  - `sm.loot.table(name, { { 10, item = n }, { 1, item = m, limited = true, otherwise = n }, { 89, nothing = true } })` defines a weighted table.
+  - `sm.loot.roll(name)` picks an entry.
+  - `sm.loot.give(p, name)` and `sm.loot.drop(m, name)` roll and give or drop the item. A limited item with no copy free falls to `otherwise`.
+
+| Operation | Lowest tier |
+|---|---|
+| reading fields, `tell`, `say_room`, `carries`, `wearing`, `monsters_here`, `mod`, `knock_down`, `stun`, `counter` | Blow |
+| `give`, `drop`, `damage`, `extra_blow`, `cast_now`, `spend_energy`, `attack_round`, `set_mod`, writing `sm.saved` | Action |
+
+## Not covered yet
+
+These are gaps in the first version (the War Mage and the Armsman):
+
+- Blows between players, and between monsters, don't run the `fighter` and `blow` hooks.
+- `monster_loot` can add drops but not take away the stock ones.
+- An admin world reload re-applies the definitions but not script help topics. TOPICS doesn't list script topics.
+- The tier budgets are fixed, and `scripts.memory_mb` stops at 4096. Both are to become settings a sysop can raise (design/lua-integration-plan.md, "Later: limits in silvermere.toml").
+- Pets come next.

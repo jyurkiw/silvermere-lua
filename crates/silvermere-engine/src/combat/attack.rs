@@ -296,8 +296,9 @@ pub fn attack_user_monster(
     if plr.room != mon.room {
         return None;
     }
-    // a round starts only with a full pool
-    if mode == Mode::Auto && plr.energy < plr.maxenergy {
+    // a round starts only with a full pool (a round a script builds goes on with what the
+    // script left: its cast came out of the same pool)
+    if mode == Mode::Auto && plr.energy < plr.maxenergy && !world.script_round {
         engage_autocombat(world, id, AutoTarget::Monster(monnum), mv);
         return None;
     }

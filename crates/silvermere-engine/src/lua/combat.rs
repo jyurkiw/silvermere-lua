@@ -523,6 +523,7 @@ pub fn attack_round(world: &mut World, id: SessionId, mon: ActiveMonsterId, no_c
         p.settings
             .insert(silvermere_types::flags::PlayerSettings::CANCAST);
     }
+    let was = std::mem::replace(&mut world.script_round, true);
     crate::combat::attack_user_monster(
         world,
         id,
@@ -531,6 +532,7 @@ pub fn attack_round(world: &mut World, id: SessionId, mon: ActiveMonsterId, no_c
         Move::Attack,
         crate::combat::Mode::Auto,
     );
+    world.script_round = was;
     if let (Some(p), Some(s)) = (crate::combat::player_mut(world, id), settings) {
         p.settings = s;
     }

@@ -13,6 +13,7 @@
 | [clients.md](clients.md) | connecting: plain telnet, MegaMud, Mudlet (the mapper package, health and mana) and other MUD clients; what the server negotiates |
 | [config.md](config.md) | every `silvermere.toml` key, its environment variable, default and original name |
 | [config-defaults.md](config-defaults.md) | every option of the original and what became of it (generated) |
+| [scripting.md](scripting.md) | Lua scripts: turning them on, definitions and record names, hooks, the game API |
 | [differences.md](differences.md) | what is different from the original |
 | [import.md](import.md) | importing the legacy world files |
 | [admin-api.md](admin-api.md) | the admin HTTP API |

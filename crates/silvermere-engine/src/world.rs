@@ -273,6 +273,9 @@ pub struct World {
     pub script_stuns: BTreeMap<ActiveMonsterId, i16>,
     /// Counters queued by scripts during a monster's attack, made when it ends.
     pub script_counters: Vec<(SessionId, ActiveMonsterId, crate::lua::combat::BlowOpts)>,
+    /// A script's round is making its blows (`p:attack_round`): they start from the energy
+    /// left, not only from a full pool.
+    pub script_round: bool,
     /// The occupied-room table, always [`NOCCROOMS`] entries.
     pub occupied: Vec<OccRoom>,
     /// Whether the room cache has an empty slot after the start-up's walk over every
@@ -405,6 +408,7 @@ impl World {
             script_mods: BTreeMap::new(),
             script_stuns: BTreeMap::new(),
             script_counters: Vec::new(),
+            script_round: false,
             config,
             compat: Compat::default(),
             rooms: BTreeMap::new(),
