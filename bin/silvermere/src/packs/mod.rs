@@ -3,6 +3,8 @@
 //! and `scripts list` commands are built on these.
 
 pub mod archive;
+pub mod fetch;
 pub mod forge;
+pub mod install;
 pub mod lock;
 pub mod source;
