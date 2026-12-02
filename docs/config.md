@@ -233,7 +233,11 @@ The daily backup the server takes, and the command run after each backup
 | `backup.after_timeout_secs` | `SILVERMERE_BACKUP__AFTER_TIMEOUT_SECS` | `1800` | Seconds `backup.after` may run before it is killed, with what it started. 1..=86400. | — |
 | `scripts.enabled` | `SILVERMERE_SCRIPTS__ENABLED` | `false` | Load the Lua scripts in `scripts.dir` at start. Off: no scripts load and silvermere behaves as it does without scripting. A script that fails to load stops the start, naming the file. | — |
 | `scripts.dir` | `SILVERMERE_SCRIPTS__DIR` | `"./scripts"` | The folder of `*.lua` scripts, relative to the working directory. Every `*.lua` file under it runs once, in path order; `silvermere scripts check` loads them without starting the server. See [scripting.md](scripting.md). | — |
-| `scripts.memory_mb` | `SILVERMERE_SCRIPTS__MEMORY_MB` | `64` | The most memory all scripts together may hold, in MiB. 1..=4096. | — |
+| `scripts.memory_mb` | `SILVERMERE_SCRIPTS__MEMORY_MB` | `64` | The most memory all scripts together may hold, in MiB. At least 1, with no upper limit: it caps what the scripts may take and sets nothing aside, so a machine with the memory can raise it. | — |
+| `scripts.budgets.blow` | `SILVERMERE_SCRIPTS__BUDGETS__BLOW` | `10000` | Lua instructions one call may run in hooks that run on every blow (`fighter`, `blow`, `monster_choice`). A call past its budget is stopped and logged. Counted in steps of 100, so at least 100. See [scripting.md](scripting.md). | — |
+| `scripts.budgets.action` | `SILVERMERE_SCRIPTS__BUDGETS__ACTION` | `100000` | The same, for hooks that run on a player's action: commands, `can_use`, `cast`, `swing`, `counter`. | — |
+| `scripts.budgets.event` | `SILVERMERE_SCRIPTS__BUDGETS__EVENT` | `1000000` | The same, for hooks that run on world events: `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `lua` clauses. | — |
+| `scripts.budgets.load` | `SILVERMERE_SCRIPTS__BUDGETS__LOAD` | `10000000` | The same, for running a script file's top level at start. | — |
 
 ## Original options with no key
 

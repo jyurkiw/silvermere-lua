@@ -22,7 +22,7 @@ pub use define::{Collector, Definitions, StockNames, WorldRecords};
 pub use error::ScriptError;
 pub use ids::{IdLock, Kind};
 pub use load::{LoadErrors, Loaded, load_dir, load_sources, script_files};
-pub use vm::{Budget, Host, Limits, Outcome, RngHost, Tier, Vm};
+pub use vm::{Budget, Budgets, Host, Limits, Outcome, RngHost, Tier, Vm};
 
 /// Re-exported so callers build values and functions without naming the `mlua` version.
 pub use mlua;

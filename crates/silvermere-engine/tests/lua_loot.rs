@@ -17,6 +17,7 @@ fn scripted(w: &mut World, source: &str) {
     w.script_setup = Some(Arc::new(ScriptSetup {
         sources: vec![("loot.lua".into(), source.into())],
         memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
         lock: IdLock::default(),
     }));
     lua::start(w).expect("scripts start");
@@ -215,6 +216,7 @@ fn bad_tables_and_clauses_fail_the_load() {
         w.script_setup = Some(Arc::new(ScriptSetup {
             sources: vec![("bad.lua".into(), bad.into())],
             memory: 16 * 1024 * 1024,
+            budgets: Default::default(),
             lock: IdLock::default(),
         }));
         assert!(lua::start(&mut w).is_err(), "{bad}");

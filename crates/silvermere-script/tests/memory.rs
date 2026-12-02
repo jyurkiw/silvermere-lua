@@ -8,6 +8,7 @@ use crate::support::rng;
 fn small_vm() -> Vm {
     Vm::new(Limits {
         memory: 4 * 1024 * 1024,
+        ..Limits::default()
     })
     .unwrap()
 }

@@ -28,6 +28,7 @@ fn scripted_with_lock(world: &mut World, sources: &[(&str, &str)], lock: IdLock)
             .map(|(p, t)| ((*p).to_string(), (*t).to_string()))
             .collect(),
         memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
         lock,
     }));
     lua::start(world).expect("scripts start");
@@ -265,4 +266,31 @@ fn player_fields_cannot_be_written() {
         1
     );
     lua::stop();
+}
+
+/// The engine runs hooks under the budgets its setup gives (`[scripts.budgets]`): a hook
+/// the default Blow budget lets finish is stopped under a lower one.
+#[test]
+fn hooks_run_under_the_setup_budgets() {
+    let spin =
+        "sm.on('blow', function() local x = 0 for i = 1, 1000 do x = x + i end return x end)";
+    for (blow, finishes) in [
+        (silvermere_script::Budgets::default().blow, true),
+        (1_000, false),
+    ] {
+        let mut w = tiny_world(4);
+        w.script_setup = Some(Arc::new(ScriptSetup {
+            sources: vec![("spin.lua".into(), spin.into())],
+            memory: 16 * 1024 * 1024,
+            budgets: silvermere_script::Budgets {
+                blow,
+                ..Default::default()
+            },
+            lock: IdLock::default(),
+        }));
+        lua::start(&mut w).expect("scripts start");
+        let id = enter(&mut w, "Aldric", ROOM, MessageLevel::High);
+        let out = fire_for(&mut w, "blow", Tier::Blow, id);
+        assert_eq!(out.len() == 1, finishes, "blow budget {blow}");
+    }
 }

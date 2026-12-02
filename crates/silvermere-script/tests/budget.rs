@@ -2,7 +2,7 @@
 
 use silvermere_script::mlua::Function;
 use silvermere_script::vm::HOOK_EVERY;
-use silvermere_script::{Budget, ScriptError, Tier, Vm};
+use silvermere_script::{Budget, Budgets, Limits, ScriptError, Tier, Vm};
 
 use crate::support::{rng, vm};
 
@@ -131,4 +131,45 @@ fn tiers_rise_with_rarity() {
     assert!(Tier::Blow.budget().0 < Tier::Action.budget().0);
     assert!(Tier::Action.budget().0 < Tier::Event.budget().0);
     assert!(Tier::Event.budget().0 < Tier::Load.budget().0);
+}
+
+/// A state's budgets come from its limits: a lower Blow budget stops a call the default
+/// lets through, and the other tiers keep theirs.
+#[test]
+fn budgets_come_from_the_limits() {
+    let tight = Vm::new(Limits {
+        budgets: Budgets {
+            blow: 1_000,
+            ..Budgets::default()
+        },
+        ..Limits::default()
+    })
+    .unwrap();
+    assert_eq!(tight.budget(Tier::Blow), Budget(1_000));
+    assert_eq!(tight.budget(Tier::Action), Tier::Action.budget());
+    tight
+        .load(
+            "spin",
+            "function spin(n) local x = 0 for i = 1, n do x = x + i end return x end",
+            &mut rng(),
+        )
+        .unwrap();
+    let f: silvermere_script::mlua::Function = tight.lua().globals().get("spin").unwrap();
+    assert!(
+        tight
+            .call::<i64>(&f, 1_000, tight.budget(Tier::Blow), &mut rng())
+            .is_err()
+    );
+    let vm = Vm::new(Limits::default()).unwrap();
+    vm.load(
+        "spin",
+        "function spin(n) local x = 0 for i = 1, n do x = x + i end return x end",
+        &mut rng(),
+    )
+    .unwrap();
+    let f: silvermere_script::mlua::Function = vm.lua().globals().get("spin").unwrap();
+    assert!(
+        vm.call::<i64>(&f, 1_000, vm.budget(Tier::Blow), &mut rng())
+            .is_ok()
+    );
 }

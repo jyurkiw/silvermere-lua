@@ -119,7 +119,7 @@ pub fn load_sources(
     let mut loaded = Loaded::default();
     let mut errors = LoadErrors::default();
     for (path, _) in sources {
-        match vm.call::<Value>(&runner, path.as_str(), Tier::Load.budget(), rng) {
+        match vm.call::<Value>(&runner, path.as_str(), vm.budget(Tier::Load), rng) {
             Ok(_) => loaded.files.push(path.clone()),
             Err(e) => errors.0.push((path.clone(), e)),
         }

@@ -58,6 +58,7 @@ fn scripted(world: &mut World, source: &str) {
     world.script_setup = Some(Arc::new(ScriptSetup {
         sources: vec![("items.lua".into(), source.into())],
         memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
         lock: IdLock::default(),
     }));
     lua::start(world).expect("scripts start");
@@ -215,6 +216,7 @@ fn tags_from_definitions_are_readable_at_run_time() {
                 .into(),
         )],
         memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
         lock: IdLock::parse("item knife = 9000\n").unwrap(),
     }));
     lua::start(&mut w).unwrap();

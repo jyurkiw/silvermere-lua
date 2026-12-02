@@ -21,6 +21,7 @@ fn scripted(world: &mut World, sources: &[(&str, &str)]) {
             .map(|(p, t)| ((*p).to_string(), (*t).to_string()))
             .collect(),
         memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
         lock: IdLock::default(),
     }));
     lua::start(world).expect("scripts start");
@@ -151,6 +152,7 @@ fn bad_command_specs_fail_the_load() {
         w.script_setup = Some(Arc::new(ScriptSetup {
             sources: vec![("bad.lua".into(), bad.into())],
             memory: 16 * 1024 * 1024,
+            budgets: Default::default(),
             lock: IdLock::default(),
         }));
         assert!(lua::start(&mut w).is_err(), "{bad}");

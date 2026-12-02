@@ -16,6 +16,7 @@ fn scripted(w: &mut World, source: &str) {
     w.script_setup = Some(Arc::new(ScriptSetup {
         sources: vec![("cast.lua".into(), source.into())],
         memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
         lock: IdLock::default(),
     }));
     lua::start(w).expect("scripts start");
