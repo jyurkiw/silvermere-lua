@@ -5,7 +5,8 @@
 //! up in the imported world when the database has one; without a world those lookups fail
 //! and say so. New record names are written to `ids.lock` as at start.
 //!
-//! `scripts install`, `scripts list` and `scripts update` manage script packs (see `crate::packs`).
+//! `scripts install`, `scripts list`, `scripts update` and `scripts remove` manage script
+//! packs (see `crate::packs`).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -42,6 +43,15 @@ pub enum ScriptsCmd {
         /// Don't ask before applying.
         #[arg(long)]
         yes: bool,
+    },
+    /// Remove an installed pack. Refuses while characters have its classes or carry its
+    /// items; its record numbers stay in ids.lock.
+    Remove {
+        /// The pack's name.
+        pack: String,
+        /// Remove it even while characters use it, or when the database can't be read.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -113,6 +123,30 @@ pub fn run(cfg: &Config, action: &ScriptsCmd) -> anyhow::Result<ExitCode> {
                 }
             }
         }
+        ScriptsCmd::Remove { pack, force } => {
+            let in_use = read_in_use(&cfg.database.url);
+            if let Err(e) = &in_use {
+                println!("the database couldn't be read: {e:#}");
+            }
+            let stock = read_stock_names(cfg);
+            if stock.is_none() {
+                println!("no imported world found: stock names (sm.stock) can't be checked");
+            }
+            match crate::packs::remove::remove(
+                &cfg.scripts,
+                pack,
+                *force,
+                in_use.as_ref().ok(),
+                stock.unwrap_or_default(),
+                &mut std::io::stdout(),
+            ) {
+                Ok(()) => Ok(ExitCode::SUCCESS),
+                Err(e) => {
+                    eprintln!("{e:#}");
+                    Ok(ExitCode::from(1))
+                }
+            }
+        }
         ScriptsCmd::List => {
             crate::packs::install::list(&cfg.scripts.dir, &mut std::io::stdout())?;
             Ok(ExitCode::SUCCESS)
@@ -140,6 +174,32 @@ fn read_stock_names(cfg: &Config) -> Option<StockNames> {
         };
         db.close().await;
         (!snapshot.items.is_empty()).then(|| script_world::stock_names(&snapshot))
+    })
+}
+
+/// The characters and bank books in the database at `url`, for `scripts remove`. Only
+/// read: a database a newer build hasn't migrated yet still reads.
+fn read_in_use(url: &str) -> anyhow::Result<crate::packs::remove::InUse> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let db = Db::connect(url).await?;
+        let r = async {
+            anyhow::Ok(crate::packs::remove::InUse {
+                characters: db.characters().all().await?,
+                bank_books: db
+                    .bank_books()
+                    .all()
+                    .await?
+                    .into_iter()
+                    .map(|(_, b)| b)
+                    .collect(),
+            })
+        }
+        .await;
+        db.close().await;
+        r
     })
 }
 
@@ -328,6 +388,38 @@ requires = \"{requires}\"
         let (code, out) = run_check(&d.0, StockNames::default());
         assert_eq!(code, ExitCode::from(1));
         assert!(out.contains("is a world imported?"), "{out}");
+    }
+
+    #[test]
+    fn remove_reads_characters_and_bank_books_from_the_database() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (test_db, url) = rt.block_on(async {
+            let t = silvermere_db::TestDb::sqlite_temp().await.unwrap();
+            let account = t
+                .accounts()
+                .insert(&silvermere_db::repo::accounts::Account::new(
+                    "gorin",
+                    "$argon2id$x",
+                    jiff::Timestamp::now(),
+                ))
+                .await
+                .unwrap();
+            let mut c = silvermere_engine::player_session::clear_player();
+            c.userid = "gorin".into();
+            c.firstname = "Gorin".into();
+            c.class = silvermere_types::ids::ClassNo(21);
+            t.characters().insert(account, &c).await.unwrap();
+            let url = t.url().to_string();
+            (t, url)
+        });
+        let in_use = read_in_use(&url).unwrap();
+        assert_eq!(in_use.characters.len(), 1);
+        assert_eq!(in_use.characters[0].character.class.0, 21);
+        assert!(in_use.bank_books.is_empty());
+        rt.block_on(test_db.close());
     }
 
     #[test]
