@@ -126,3 +126,10 @@ blow = 10000   # Lua instructions per call in hooks run on every blow
 action = 100000   # ... in hooks run on a player's action (commands, cast, can_use)
 event = 1000000   # ... in hooks run on world events (round_tick, login, loot)
 load = 10000000   # ... running a script file's top level at start
+
+[scripts.packs]
+default_host = "https://github.com"   # where `scripts install owner/repo` fetches from
+# [scripts.packs.hosts.pi]            # lets `scripts install pi/owner/repo` name this host
+# url = "http://192.168.1.50:3000"
+# kind = "gitea"                      # github, gitea, gitlab or bitbucket; asked when left out
+# token_env = "PI_GITEA_TOKEN"        # the variable holding a token, for private repositories
