@@ -1,0 +1,22 @@
+//! The Lua 5.4 scripting runtime: a sandboxed VM, per-call instruction budgets and a memory
+//! cap.
+//!
+//! Scripts are content: sysops write them, players never do. This crate gives them a Lua
+//! state with only the safe parts of the standard library (no `os`, `io`, `package`,
+//! `debug`, no loading of source or bytecode), randomness drawn from the caller's seeded
+//! [`Rng`](silvermere_rules::rng::Rng) so runs replay exactly, and a budget on every call
+//! counted in VM instructions so a runaway script is cut off at the same point on every
+//! machine. What scripts may *do* to the game (the API over the world) lives in the
+//! engine; this crate knows nothing of `World`.
+
+#![forbid(unsafe_code)]
+
+mod error;
+mod rng;
+pub mod vm;
+
+pub use error::ScriptError;
+pub use vm::{Budget, Limits, Outcome, Tier, Vm};
+
+/// Re-exported so callers build values and functions without naming the `mlua` version.
+pub use mlua;

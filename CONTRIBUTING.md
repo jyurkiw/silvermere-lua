@@ -24,6 +24,8 @@ Dependencies point strictly downward:
 
 ```
 types <- rules <- text <- engine <- {db, auth, net, api} <- bin
+rules <- script <- engine
+script <- bin
 web <- bin
 import -> {types, db}
 fsd <- engine
@@ -36,6 +38,8 @@ fsd <- engine
   and the sign-in check through its traits.
 - `silvermere-fsd` (the full-screen form library) depends on no other silvermere crate; only
   the engine uses it.
+- `silvermere-script` (the Lua runtime) knows nothing of `World`; the engine registers the
+  game API into its VM.
 - `silvermere-testkit` is a dev-dependency only.
 - Every crate's `Cargo.toml` already lists the lower crates it may use. Adding an upward or
   sideways dependency fails review by diff; if a card seems to need one, the design is
