@@ -213,3 +213,140 @@ fn a_blow_hook_cannot_write_and_functions_and_method_names_are_refused() {
     drop(stats);
     lua::stop();
 }
+
+/// Scripts in more than one file: (path, source).
+fn scripted_files(world: &mut World, files: &[(&str, &str)]) {
+    world.script_setup = Some(Arc::new(ScriptSetup {
+        sources: files
+            .iter()
+            .map(|(p, s)| (p.to_string(), s.to_string()))
+            .collect(),
+        memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
+        lock: IdLock::default(),
+    }));
+    lua::start(world).expect("scripts start");
+}
+
+const ARMSMAN: &str = r#"
+sm.on('pack_set', function(p) sm.saved(p).tactic = 'Aggressive' end)
+sm.on('pack_get', function(p) return sm.saved(p).tactic end)
+sm.on('pack_keys', function(p)
+  sm.saved(p).stance = 'low'
+  return table.concat(sm.saved(p):keys(), ',')
+end)
+"#;
+
+const LOOSE: &str = r#"
+sm.on('loose_set', function(p) sm.saved(p).tactic = 'Loose' end)
+sm.on('loose_get', function(p) return sm.saved(p).tactic end)
+sm.on('peek', function(p) return sm.saved(p, 'armsman').tactic end)
+sm.on('poke', function(p) sm.saved(p, 'armsman').tactic = 'Stolen' end)
+sm.on('colon', function(p) sm.saved(p)['a:b'] = 1 end)
+"#;
+
+fn string_of(v: &[Value]) -> Option<String> {
+    match v.first() {
+        Some(Value::String(s)) => Some(s.to_str().unwrap().to_string()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_packs_keys_are_its_own() {
+    let mut w = tiny_world(4);
+    scripted_files(
+        &mut w,
+        &[("packs/armsman/main.lua", ARMSMAN), ("loose.lua", LOOSE)],
+    );
+    let id = player_with_account(&mut w, "Aldric", 7);
+    fire(&mut w, "pack_set", Tier::Action, id);
+    fire(&mut w, "loose_set", Tier::Action, id);
+    let mut writes = saved_writes(&mut w);
+    writes.sort();
+    assert_eq!(
+        writes,
+        vec![
+            (7, "armsman:tactic".into(), Some("sAggressive".into())),
+            (7, "tactic".into(), Some("sLoose".into())),
+        ]
+    );
+    let pack = fire(&mut w, "pack_get", Tier::Action, id);
+    assert_eq!(string_of(&pack).as_deref(), Some("Aggressive"));
+    let loose = fire(&mut w, "loose_get", Tier::Action, id);
+    assert_eq!(string_of(&loose).as_deref(), Some("Loose"));
+    // keys() lists the pack's own, without its name
+    let keys = fire(&mut w, "pack_keys", Tier::Action, id);
+    assert_eq!(string_of(&keys).as_deref(), Some("stance,tactic"));
+    lua::stop();
+}
+
+#[test]
+fn a_pack_takes_over_a_bare_key_on_first_read() {
+    let mut w = tiny_world(4);
+    w.script_state
+        .entry(AccountId(7))
+        .or_default()
+        .insert("tactic".into(), "sAegis".into());
+    scripted_files(&mut w, &[("packs/armsman/main.lua", ARMSMAN)]);
+    let id = player_with_account(&mut w, "Aldric", 7);
+    let got = fire(&mut w, "pack_get", Tier::Action, id);
+    assert_eq!(string_of(&got).as_deref(), Some("Aegis"));
+    let mut writes = saved_writes(&mut w);
+    writes.sort();
+    assert_eq!(
+        writes,
+        vec![
+            (7, "armsman:tactic".into(), Some("sAegis".into())),
+            (7, "tactic".into(), None),
+        ]
+    );
+    assert!(!w.script_state[&AccountId(7)].contains_key("tactic"));
+    lua::stop();
+}
+
+#[test]
+fn a_bare_key_a_loose_script_writes_stays_with_it() {
+    let mut w = tiny_world(4);
+    scripted_files(
+        &mut w,
+        &[("packs/armsman/main.lua", ARMSMAN), ("loose.lua", LOOSE)],
+    );
+    let id = player_with_account(&mut w, "Aldric", 7);
+    fire(&mut w, "loose_set", Tier::Action, id);
+    w.take_outbox();
+    let got = fire(&mut w, "pack_get", Tier::Action, id);
+    assert_eq!(string_of(&got), None, "not taken over");
+    assert!(saved_writes(&mut w).is_empty());
+    let loose = fire(&mut w, "loose_get", Tier::Action, id);
+    assert_eq!(string_of(&loose).as_deref(), Some("Loose"));
+    lua::stop();
+}
+
+#[test]
+fn another_packs_values_are_read_only_and_keys_have_no_colon() {
+    let mut w = tiny_world(4);
+    scripted_files(
+        &mut w,
+        &[("packs/armsman/main.lua", ARMSMAN), ("loose.lua", LOOSE)],
+    );
+    let id = player_with_account(&mut w, "Aldric", 7);
+    fire(&mut w, "pack_set", Tier::Action, id);
+    w.take_outbox();
+    let peek = fire(&mut w, "peek", Tier::Action, id);
+    assert_eq!(string_of(&peek).as_deref(), Some("Aggressive"));
+    fire(&mut w, "poke", Tier::Action, id);
+    fire(&mut w, "colon", Tier::Action, id);
+    assert!(saved_writes(&mut w).is_empty());
+    let h = lua::host().unwrap();
+    let stats = h.stats.borrow();
+    for hook in ["poke", "colon"] {
+        assert_eq!(
+            stats.hooks[&("loose.lua".to_string(), hook.to_string())].errors,
+            1,
+            "{hook}"
+        );
+    }
+    drop(stats);
+    lua::stop();
+}

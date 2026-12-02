@@ -152,7 +152,7 @@ end
 
 -- saved values, kept with the character across logoffs: strings, numbers, booleans and
 -- tables of them (design/script-store.md). Reading gives a copy; assigning saves.
-local SAVED_ID = {}
+local SAVED_ID, SAVED_PACK = {}, {}
 local saved_methods = {}
 function saved_methods.update(t, k, fn)
   local v = fn(t[k])
@@ -160,24 +160,24 @@ function saved_methods.update(t, k, fn)
   return v
 end
 function saved_methods.keys(t)
-  return op('saved_keys', rawget(t, SAVED_ID))
+  return op('saved_keys', rawget(t, SAVED_ID), rawget(t, SAVED_PACK))
 end
 local saved_mt = {
   __index = function(t, k)
     local m = saved_methods[k]
     if m ~= nil then return m end
-    return op('saved_get', rawget(t, SAVED_ID), tostring(k))
+    return op('saved_get', rawget(t, SAVED_ID), tostring(k), nil, rawget(t, SAVED_PACK))
   end,
   __newindex = function(t, k, v)
     if saved_methods[k] ~= nil then
       error("sm.saved: '" .. k .. "' is a method, so it can't be a key", 2)
     end
-    op('saved_set', rawget(t, SAVED_ID), tostring(k), v)
+    op('saved_set', rawget(t, SAVED_ID), tostring(k), v, rawget(t, SAVED_PACK))
   end,
 }
-function sm.saved(p)
+function sm.saved(p, pack)
   local id = type(p) == 'table' and rawget(p, 'id') or p
-  return setmetatable({ [SAVED_ID] = id }, saved_mt)
+  return setmetatable({ [SAVED_ID] = id, [SAVED_PACK] = pack }, saved_mt)
 end
 
 -- clauses a text script's `lua <name>` runs
@@ -602,9 +602,18 @@ impl Host for EngineHost<'_> {
             }
             "saved_get" => {
                 let id = session_arg(lua, &args, op)?;
-                let key: String = arg(lua, &args, 1, op)?;
-                let value = account_of(w, id)
-                    .and_then(|a| w.script_state.get(&a).and_then(|m| m.get(&key)).cloned());
+                let key = SavedKey::new(lua, &args, op)?;
+                let Some(account) = account_of(w, id) else {
+                    return ().into_lua_multi(lua);
+                };
+                let mut value = w
+                    .script_state
+                    .get(&account)
+                    .and_then(|m| m.get(&key.stored))
+                    .cloned();
+                if value.is_none() && key.takes_over(w, account) {
+                    value = take_over_saved(w, account, &key);
+                }
                 match value {
                     Some(text) => silvermere_script::saved::decode(lua, &text)?.into_lua_multi(lua),
                     None => ().into_lua_multi(lua),
@@ -612,43 +621,45 @@ impl Host for EngineHost<'_> {
             }
             "saved_keys" => {
                 let id = session_arg(lua, &args, op)?;
+                let scope = saved_scope(lua, &args, 1, op)?;
                 let keys: Vec<String> = account_of(w, id)
                     .and_then(|a| w.script_state.get(&a))
-                    .map(|m| m.keys().cloned().collect())
+                    .map(|m| {
+                        m.keys()
+                            .filter_map(|k| match (&scope, k.split_once(':')) {
+                                (Some(p), Some((kp, rest))) if kp == p => Some(rest.to_string()),
+                                (None, None) => Some(k.clone()),
+                                _ => None,
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default();
                 keys.into_lua_multi(lua)
             }
             "saved_set" => {
                 let id = session_arg(lua, &args, op)?;
-                let key: String = arg(lua, &args, 1, op)?;
-                if key.is_empty() || key.len() > 64 {
-                    return Err(silvermere_script::mlua::Error::runtime(
-                        "sm.saved: a key is 1-64 characters",
-                    ));
+                let key = SavedKey::new(lua, &args, op)?;
+                if !key.own {
+                    return Err(silvermere_script::mlua::Error::runtime(format!(
+                        "sm.saved: pack `{}`'s values can only be read by other scripts",
+                        key.pack.as_deref().unwrap_or("")
+                    )));
                 }
                 let raw = args.get(2).cloned().unwrap_or(Value::Nil);
                 let value = silvermere_script::saved::encode(&raw).map_err(|e| {
-                    silvermere_script::mlua::Error::runtime(format!("sm.saved: {key}: {e}"))
+                    silvermere_script::mlua::Error::runtime(format!("sm.saved: {}: {e}", key.bare))
                 })?;
                 let Some(account) = account_of(w, id) else {
                     return ().into_lua_multi(lua);
                 };
-                let map = w.script_state.entry(account).or_default();
-                let changed = match &value {
-                    Some(v) => map.insert(key.clone(), v.clone()).as_ref() != Some(v),
-                    None => map.remove(&key).is_some(),
-                };
-                if map.is_empty() {
-                    w.script_state.remove(&account);
+                // a pack writing a key it never read still takes the bare one's place
+                let take = key.takes_over(w, account);
+                if key.pack.is_none() {
+                    w.script_saved_loose.insert((account, key.bare.clone()));
                 }
-                if changed {
-                    w.outbox.push(crate::event_loop::EngineOutput::Persist(
-                        crate::event_loop::PersistRequest::ScriptState {
-                            account,
-                            key,
-                            value,
-                        },
-                    ));
+                put_saved(w, account, &key.stored, value);
+                if take {
+                    put_saved(w, account, &key.bare, None);
                 }
                 ().into_lua_multi(lua)
             }
@@ -656,6 +667,117 @@ impl Host for EngineHost<'_> {
                 "no world operation `{op}`"
             ))),
         }
+    }
+}
+
+/// An `sm.saved` key as the store keeps it: the pack's name before it (`armsman:tactic`), or
+/// bare for a loose script (design/script-store.md).
+struct SavedKey {
+    /// The key as stored.
+    stored: String,
+    /// The key the script gave.
+    bare: String,
+    /// The pack whose value it is, if any.
+    pack: Option<String>,
+    /// Whether it's the calling script's own value (not another pack's, read by name).
+    own: bool,
+}
+
+impl SavedKey {
+    /// From an operation's arguments: the session, the key, the value (for a write), then
+    /// the pack a script named with `sm.saved(p, pack)`, if any.
+    fn new(lua: &Lua, args: &MultiValue, op: &str) -> silvermere_script::mlua::Result<SavedKey> {
+        let bare: String = arg(lua, args, 1, op)?;
+        if bare.is_empty() || bare.len() > 64 || bare.contains(':') {
+            return Err(silvermere_script::mlua::Error::runtime(format!(
+                "sm.saved: `{bare}`: a key is 1-64 characters, with no `:`"
+            )));
+        }
+        let caller = silvermere_script::define::script_pack(lua);
+        let named: Option<String> = arg(lua, args, 3, op)?;
+        if let Some(p) = &named
+            && !silvermere_script::pack::valid_pack_name(p)
+        {
+            return Err(silvermere_script::mlua::Error::runtime(format!(
+                "sm.saved: `{p}` isn't a pack name"
+            )));
+        }
+        let own = named.is_none() || named == caller;
+        let pack = named.or(caller);
+        Ok(SavedKey {
+            stored: silvermere_script::ids::scoped(pack.as_deref(), &bare),
+            bare,
+            pack,
+            own,
+        })
+    }
+
+    /// Whether the calling pack takes over the bare key's value: it's the pack's own key,
+    /// the bare key has a value, and no loose script has written it since the start.
+    fn takes_over(&self, w: &World, account: silvermere_types::ids::AccountId) -> bool {
+        self.own
+            && self.pack.is_some()
+            && w.script_state
+                .get(&account)
+                .is_some_and(|m| m.contains_key(&self.bare))
+            && !w.script_saved_loose.contains(&(account, self.bare.clone()))
+    }
+}
+
+/// Whose keys `s:keys()` lists: the pack named by `sm.saved(p, pack)` (argument `i`), else
+/// the calling script's pack; `None` for a loose script's bare keys.
+fn saved_scope(
+    lua: &Lua,
+    args: &MultiValue,
+    i: usize,
+    op: &str,
+) -> silvermere_script::mlua::Result<Option<String>> {
+    let named: Option<String> = arg(lua, args, i, op)?;
+    match named {
+        Some(p) if !silvermere_script::pack::valid_pack_name(&p) => Err(
+            silvermere_script::mlua::Error::runtime(format!("sm.saved: `{p}` isn't a pack name")),
+        ),
+        Some(p) => Ok(Some(p)),
+        None => Ok(silvermere_script::define::script_pack(lua)),
+    }
+}
+
+/// Moves the bare key's value to the pack's key, and returns it.
+fn take_over_saved(
+    w: &mut World,
+    account: silvermere_types::ids::AccountId,
+    key: &SavedKey,
+) -> Option<String> {
+    let value = w.script_state.get(&account)?.get(&key.bare).cloned()?;
+    put_saved(w, account, &key.stored, Some(value.clone()));
+    put_saved(w, account, &key.bare, None);
+    Some(value)
+}
+
+/// Sets (or with `None` removes) one saved value, and queues the database write if it
+/// changed.
+fn put_saved(
+    w: &mut World,
+    account: silvermere_types::ids::AccountId,
+    key: &str,
+    value: Option<String>,
+) {
+    let map = w.script_state.entry(account).or_default();
+    let changed = match &value {
+        Some(v) => map.insert(key.to_string(), v.clone()).as_ref() != Some(v),
+        None => map.remove(key).is_some(),
+    };
+    if map.is_empty() {
+        w.script_state.remove(&account);
+    }
+    if changed {
+        w.outbox.push(crate::event_loop::EngineOutput::Persist(
+            crate::event_loop::PersistRequest::ScriptState {
+                account,
+                key: key.to_string(),
+                value,
+            },
+        ));
     }
 }
 
