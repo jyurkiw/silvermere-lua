@@ -5,7 +5,7 @@
 //! up in the imported world when the database has one; without a world those lookups fail
 //! and say so. New record names are written to `ids.lock` as at start.
 //!
-//! `scripts install` and `scripts list` manage script packs (see `crate::packs`).
+//! `scripts install`, `scripts list` and `scripts update` manage script packs (see `crate::packs`).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -34,6 +34,15 @@ pub enum ScriptsCmd {
     },
     /// List the installed script packs.
     List,
+    /// Update one installed pack, or all of them, to its newest release: shows what would
+    /// change and asks first.
+    Update {
+        /// The pack, or `NAME@REF` for a tag, branch or commit (default: every pack).
+        pack: Option<String>,
+        /// Don't ask before applying.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 /// Runs a `scripts` subcommand.
@@ -65,6 +74,37 @@ pub fn run(cfg: &Config, action: &ScriptsCmd) -> anyhow::Result<ExitCode> {
                 stock.unwrap_or_default(),
                 &fetcher,
                 &mut out,
+            ) {
+                Ok(_) => Ok(ExitCode::SUCCESS),
+                Err(e) => {
+                    eprintln!("{e:#}");
+                    Ok(ExitCode::from(1))
+                }
+            }
+        }
+        ScriptsCmd::Update { pack, yes } => {
+            let which = crate::packs::update::Which::parse(pack.as_deref())?;
+            let stock = read_stock_names(cfg);
+            if stock.is_none() {
+                println!("no imported world found: stock names (sm.stock) can't be checked");
+            }
+            let yes = *yes;
+            let mut confirm = |out: &mut dyn std::io::Write| {
+                yes || {
+                    let _ = write!(out, "apply these changes? [y/N] ");
+                    let _ = out.flush();
+                    let mut line = String::new();
+                    std::io::stdin().read_line(&mut line).is_ok()
+                        && matches!(line.trim(), "y" | "Y" | "yes")
+                }
+            };
+            match crate::packs::update::update(
+                &cfg.scripts,
+                &which,
+                stock.unwrap_or_default(),
+                &crate::packs::fetch::Fetcher::default(),
+                &mut std::io::stdout(),
+                &mut confirm,
             ) {
                 Ok(_) => Ok(ExitCode::SUCCESS),
                 Err(e) => {
