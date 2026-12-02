@@ -1,6 +1,6 @@
 # The script data store: saved values with lists and tables, per pack, per character and world-wide
 
-Status: **design, awaiting approval.** Extends `sm.saved` so scripts can keep real data
+Status: **approved** (2026-12-02), with the proposed answers to every decision below. Extends `sm.saved` so scripts can keep real data
 (lists, nested tables) for a character and for the whole world, with each pack's keys
 kept apart. Pets, quests, extra equipment slots, world events and currencies all need
 it, which is why it comes before them.
@@ -14,7 +14,7 @@ it, which is why it comes before them.
 - [Storage](#storage)
 - [Order of work](#order-of-work)
 - [Not in this design](#not-in-this-design)
-- [Decisions for you](#decisions-for-you)
+- [Decisions](#decisions)
 
 ## Why
 
@@ -148,9 +148,11 @@ Each step is a small PR with its own tests.
 - **Queries across characters**, such as "every character with a pet". A leaderboard or an index is kept as a world value by the script that needs it.
 - **Admin views.** The admin API doesn't show script values yet. A read-only endpoint is a natural later step.
 
-## Decisions for you
+## Decisions
 
-1. **Names:** `sm.saved(p)` and `sm.saved_world()` (proposed), which keeps today's name, or a new `sm.store.character(p)` and `sm.store.world()` with `sm.saved` kept as the old name.
-2. **Copies on read** (proposed), with `update` for changes, rather than tables that save themselves when changed.
-3. **Other packs' values read-only** (proposed), or writable.
+Settled as proposed:
+
+1. **Names:** `sm.saved(p)` and `sm.saved_world()`, keeping today's name.
+2. **Copies on read**, with `update` for changes, rather than tables that save themselves when changed.
+3. **Other packs' values are read-only.** A pack that wants others to change its values offers functions to do it.
 4. **The limits' defaults:** 64 KiB a value, 256 KiB per pack per character, 4 MiB per pack world-wide.
