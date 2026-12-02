@@ -340,7 +340,9 @@ fn load(dir: &Path, root: &Path) -> Result<(Schema, Vec<String>), String> {
             .strip_prefix(root)
             .unwrap_or(&file)
             .display()
-            .to_string();
+            .to_string()
+            // the same document on every system: Windows would write `\`
+            .replace('\\', "/");
         let sql = fs::read_to_string(&file).map_err(|e| format!("{rel}: {e}"))?;
         let schema = parse(&sql, &rel)?;
         all.tables.extend(schema.tables);
