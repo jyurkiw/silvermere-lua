@@ -98,6 +98,25 @@ Characters store their class and items by number, so a scripted record's number 
 - The numbers are kept in `scripts/ids.lock`. Commit that file with the scripts. A removed name keeps its number there, so it is never given to another record.
 - `sm.stock.item('long sword')` looks up a stock record by name, for any kind (`class`, `item`, `shop`, `text`, `message`). Two stock records with the same name are an error that lists their numbers; use the number then.
 
+### Packs
+
+A pack is a folder of scripts under `scripts/packs/<name>/` with a `pack.toml` at its top. It loads like any other scripts (every `*.lua` under `scripts.dir`), with two differences: its record names are its own, and silvermere checks its manifest first.
+
+```toml
+name = "armsman"               # the folder's name
+version = "1.2.0"
+description = "The Armsman: tactics and maneuvers"
+requires = ">=1"               # the script API versions it works with; ">=1, <3" for a range
+depends = ["armsman-weapons"]  # other packs it needs
+```
+
+- **Its own names:** `sm.id.item('throwing_axe')` in a file of the `armsman-weapons` pack is `armsman-weapons:throwing_axe` in `ids.lock`. Two packs can each name a record the same. A pack names another's record in full: `sm.id.item('armsman-weapons:mjolnir')`. A script's pack is the folder it's in, worked out at each call, so a hook that names a record during play gets its own pack too.
+- **Moving a loose script into a pack** keeps its numbers. The first time a pack asks for a name the lock only has bare (`class armsman = 21`), the pack takes it over (`class armsman:armsman = 21`), so characters keep their class and items. A bare name a loose script still uses stays with it.
+- **The checks:** before any script runs, at start and in `scripts check`, each folder under `scripts/packs/` must have a `pack.toml` whose `name` is the folder. `requires` must include this build's script API version (1), and every pack in `depends` must be installed. Any problem stops the start, naming the pack.
+- `scripts check` lists the packs it loaded, with their versions.
+
+Installing packs from a git host is designed in [design/script-packs.md](../design/script-packs.md) and not built yet. Until it is, copy a pack's folder into `scripts/packs/`.
+
 ## Hooks
 
 `sm.on(event, function ... end)` registers a hook. Hooks run in the order they registered.
