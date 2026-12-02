@@ -301,6 +301,19 @@ pub fn caller_pack(lua: &Lua) -> Option<String> {
     crate::pack::pack_of(source.strip_prefix('@')?).map(str::to_string)
 }
 
+/// The pack of the nearest script file on the stack: like [`caller_pack`], but looking past
+/// the prelude's own functions (`=silvermere.*`), for operations a script reaches through
+/// them, such as `sm.saved`. `None` for a loose script, or when no script is calling.
+pub fn script_pack(lua: &Lua) -> Option<String> {
+    for level in 1..64 {
+        let source = lua.inspect_stack(level, |d| d.source().source.map(|s| s.into_owned()))?;
+        if let Some(path) = source.as_deref().and_then(|s| s.strip_prefix('@')) {
+            return crate::pack::pack_of(path).map(str::to_string);
+        }
+    }
+    None
+}
+
 fn sm_table(lua: &Lua) -> mlua::Result<Table> {
     match lua.globals().raw_get::<Value>("sm")? {
         Value::Table(t) => Ok(t),

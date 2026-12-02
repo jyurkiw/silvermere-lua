@@ -265,6 +265,9 @@ pub struct World {
     /// The Lua scripts' saved values per account (`sm.saved`), written back through the
     /// persistence worker as they change.
     pub script_state: BTreeMap<AccountId, BTreeMap<String, String>>,
+    /// The bare `sm.saved` keys loose scripts (in no pack) have written since the start, per
+    /// account: a pack doesn't take one of these over (design/script-store.md).
+    pub script_saved_loose: std::collections::BTreeSet<(AccountId, String)>,
     /// Standing changes scripts make to a character, by user-id (`p:set_mod`), read where
     /// the game works out the numbers they change. Lost at a restart: scripts set them
     /// again at login.
@@ -405,6 +408,7 @@ impl World {
             script_help: Vec::new(),
             script_setup: None,
             script_state: BTreeMap::new(),
+            script_saved_loose: Default::default(),
             script_mods: BTreeMap::new(),
             script_stuns: BTreeMap::new(),
             script_counters: Vec::new(),
