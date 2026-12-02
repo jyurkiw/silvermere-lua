@@ -56,3 +56,45 @@ async fn unsupported_url_is_refused() {
         Err(silvermere_db::DbError::UnsupportedUrl(_))
     ));
 }
+
+/// A database a vanilla silvermere made (its migrations 0001 to 0003, unchanged since
+/// v1.0.0) upgrades in place: the next start adds 0004 `script_state` and keeps the data.
+#[tokio::test]
+async fn a_vanilla_database_upgrades_in_place() {
+    let dir = std::env::temp_dir().join(format!("sm-vanilla-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations/sqlite");
+    for name in [
+        "0001_schema.sql",
+        "0002_world_import.sql",
+        "0003_moderation.sql",
+    ] {
+        std::fs::copy(format!("{src}/{name}"), dir.join(name)).unwrap();
+    }
+    let vanilla = sqlx::migrate::Migrator::new(dir.as_path()).await.unwrap();
+    let file = dir.join("silvermere.db");
+    let url = format!("sqlite://{}?mode=rwc", file.display());
+
+    let db = Db::connect(&url).await.unwrap();
+    vanilla.run(&db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO accounts (username, password_hash, created) VALUES ('ann', '', '2026-01-01T00:00:00Z')")
+        .execute(&db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+
+    let db = Db::connect_and_migrate(&url).await.unwrap();
+    let ann = db
+        .accounts()
+        .by_username("ann")
+        .await
+        .unwrap()
+        .expect("ann kept");
+    db.script_state()
+        .put(ann.id, "tactic", "sAegis")
+        .await
+        .unwrap();
+    assert_eq!(db.script_state().all().await.unwrap().len(), 1);
+    db.close().await;
+    std::fs::remove_dir_all(&dir).ok();
+}
