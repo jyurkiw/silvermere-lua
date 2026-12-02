@@ -6,10 +6,9 @@ scripts' `lua` clause. Scripts are **off by default** (`scripts.enabled = false`
 [config.md](config.md)). With them off, silvermere plays exactly as it does without
 scripting.
 
-Two scripted classes come with the repository and show most of what is here:
-`scripts/classes/war_mage.lua` (Spellstrike: casting through a weapon) and
-`scripts/classes/armsman.lua` (tactics and maneuvers). `scripts/items/armsman_weapons.lua`
-adds items and shops and changes stock text blocks.
+For worked examples, see [silvermere-modules](https://github.com/jyurkiw/silvermere-modules), a separate repo of script packs:
+`war-mage` (Spellstrike: casting through a weapon), `armsman` (tactics and maneuvers) and
+`armsman-weapons` (items and shops, and changes to stock text blocks).
 
 ## Turning scripts on
 
@@ -34,7 +33,7 @@ also stops the server's start, naming the file.
 ## How scripts run
 
 - **Load:** every `*.lua` file under `scripts.dir` runs once, in path order.
-  - `sm.require('classes.war_mage')` runs another file first and returns what it returned, as Lua's `require` does.
+  - `sm.require('lib.tables')` runs another file first and returns what it returned, as Lua's `require` does.
   - The scripts run twice: once to collect definitions, applied to the world before it loads, and once in the game, where the hooks they register are kept. `sm.define.*` is a no-op in the game, and the hook functions are no-ops while collecting definitions, so one file does both.
 - **Sandbox:**
   - The libraries are `table`, `string`, `math` and `utf8`. There is no `io`, `os` or `debug`, and no coroutines.
@@ -44,7 +43,7 @@ also stops the server's start, naming the file.
   | Tier | Budget | Used by |
   |---|---|---|
   | Blow | 10,000 | `fighter`, `blow`, `monster_choice` |
-  | Action | 100,000 | commands, `can_use`, `counter`, `autocombat_round` |
+  | Action | 100,000 | commands, `can_use`, `counter`, `cast`, `swing` |
   | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `lua` clauses |
   | Load | 10,000,000 | loading a file |
 
@@ -106,12 +105,28 @@ Characters store their class and items by number, so a scripted record's number 
 | `blow` | attacker, defender, `b`, move | set `b.damage` to change a hit's damage. A hit brought to 0 becomes one the armour stopped |
 | `monster_choice` | monster, player | a number added to the odds of the monster attacking that player |
 | `counter` | player, monster, outcome, damage, killed | — (a counter queued with `p:counter{}` was made) |
-| `autocombat_round` | player, monster, spell number or nil | `true` takes the player's auto-combat round. The script makes the round itself |
+| `cast` | player, target or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
+| `swing` | player, monster, blow number (1, 2, ...) | `false` ends the auto-combat round before this blow, with its energy spent |
 | `monster_loot` | monster, killer or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`) |
 
 - **The attacker and defender** are player or monster handles. `move` is the blow's kind in lower case (`"attack"`, `"backstab"`, `"kick"`, ...).
 - **`fighter`'s `a` and `d`** hold the numbers the blow is rolled from: `av`, `dv`, `defalign`, `dr`, `energy`, `mindmg`, `maxdmg`, `dodge`, `crit`, `defmod`, `hit_pct` (added to the hit chance, which stays within 10–99) and `fast_bonus`.
 - **`blow`'s `b`** has `outcome` (`"hit"`, `"miss"`, `"dodged"`, `"nodamage"`), `damage` and `critical`.
+
+### Changing a round: `cast` and `swing`
+
+These two hooks change the round the game makes. They don't replace it.
+
+- **`cast`** fires before a player's cast is rolled, by hand or in auto-combat. Item and chained casts don't fire it.
+  - `c.chance_add`: points added to the success chance (start 0).
+  - `c.energy` and `c.energy_if_failed`: what the cast costs from the round's energy when it succeeds, and when it fails or is resisted (start: the spell's energy). With less in the pool than `c.energy`, the cast waits for the next round.
+  - `c.then_melee`: in auto-combat at a monster, the round goes on with weapon blows on the energy left. Those blows don't cost the after-casting extra, and the player's auto-combat stays on the spell.
+  - For reading: `c.auto` (an auto-combat cast), `c.at` (`"monster"`, `"player"`, `"room"`, `"item"`), `c.blow_energy` and `c.fast_bonus` (what the player's next weapon blow would cost, and the critical chance its speed adds).
+  - Returning `false` cancels the cast with nothing spent. In auto-combat at a monster, the round is a melee round instead; by hand, the cast is refused without a word, so the script says why.
+  - Each hook gets its own `c`, and their changes add up in the order the hooks registered.
+- **`swing`** fires before each weapon blow of a player's auto-combat round at a monster. Returning `false` ends the round there, with its energy spent: a script makes blows of its own (`p:extra_blow`) and returns `false` to have them be the round.
+
+The War Mage's Spellstrike is a `cast` hook: it prices the cast from `c.blow_energy`, moves the speed bonus to the cast chance and sets `c.then_melee`. The Armsman's Sweep is a `swing` hook on blow 1.
 
 ### Commands
 
@@ -151,8 +166,6 @@ A clause that returns `false` stops the line, as a failed check does.
 - **Players in combat:**
   - `p:extra_blow{ target, weapon, hit_pct, damage_pct, crit_add }`: one blow outside the round. Returns `{ outcome, damage, killed }`.
   - `p:counter{ ... }`: the same blow, made after the monster's attack ends.
-  - `p:cast_now{ spell, target, chance_add }`: returns `{ outcome, mana_spent }`.
-  - `p:attack_round{ target }`: a melee round. `p:spend_energy(n)` and `p:blow_preview()` (`{ energy, crit, fast_bonus }`) help build one.
 - **Monsters:** `sm.monster(id)`.
   - **Fields:** `name`, `number`, `level`, `hp`, `maxhp`, `map`, `room`, `down`. A dead monster reads `nil`.
   - `m:knock_down(rounds)` and `m:stun(rounds)`: a stunned monster loses its rounds.
@@ -175,11 +188,11 @@ A clause that returns `false` stops the line, as a failed check does.
 | Operation | Lowest tier |
 |---|---|
 | reading fields, `tell`, `say_room`, `carries`, `wearing`, `monsters_here`, `mod`, `knock_down`, `stun`, `counter` | Blow |
-| `give`, `drop`, `damage`, `extra_blow`, `cast_now`, `spend_energy`, `attack_round`, `set_mod`, writing `sm.saved` | Action |
+| `give`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
 
 ## Not covered yet
 
-These are gaps in the first version (the War Mage and the Armsman):
+These are gaps in the first version, which was built for the War Mage and the Armsman:
 
 - Blows between players, and between monsters, don't run the `fighter` and `blow` hooks.
 - `monster_loot` can add drops but not take away the stock ones.

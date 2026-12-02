@@ -77,22 +77,6 @@ function Player.extra_blow(p, spec)
   return { outcome = outcome, damage = damage, killed = killed }
 end
 function Player.counter(p, spec) op('queue_counter', rawget(p, 'id'), blow_opts(spec)) end
-function Player.cast_now(p, spec)
-  local t = spec.target
-  if type(t) == 'table' then t = rawget(t, 'id') end
-  local outcome, mana = op('cast_now', rawget(p, 'id'), spec.spell, t, spec.chance_add or 0)
-  return { outcome = outcome, mana_spent = mana }
-end
-function Player.spend_energy(p, n) op('spend_energy', rawget(p, 'id'), n) end
-function Player.attack_round(p, spec)
-  local t = spec.target
-  if type(t) == 'table' then t = rawget(t, 'id') end
-  op('attack_round', rawget(p, 'id'), t, spec.no_cast_extra and true or false)
-end
-function Player.blow_preview(p)
-  local energy, crit, fast_bonus = op('blow_preview', rawget(p, 'id'))
-  return { energy = energy, crit = crit, fast_bonus = fast_bonus }
-end
 
 local Spell = {}
 local spell_mt = {
@@ -326,9 +310,7 @@ fn tier_needed(op: &str) -> Tier {
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
         "spell_get" | "item_available" => Tier::Blow,
         "give_item" | "drop_item" => Tier::Action,
-        "damage" | "extra_blow" | "cast_now" | "spend_energy" | "attack_round" | "blow_preview" => {
-            Tier::Action
-        }
+        "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // a saved value is a database write: not on every blow
         "saved_set" => Tier::Action,
@@ -499,51 +481,6 @@ impl Host for EngineHost<'_> {
                 match super::combat::extra_blow(w, id, mon, opts) {
                     Some(d) => (d.outcome, d.damage, d.killed).into_lua_multi(lua),
                     None => ("none", 0, false).into_lua_multi(lua),
-                }
-            }
-            "cast_now" => {
-                let id = session_arg(lua, &args, op)?;
-                let spell: i64 = arg(lua, &args, 1, op)?;
-                let target: i64 = arg(lua, &args, 2, op)?;
-                let chance: i64 = arg(lua, &args, 3, op)?;
-                let (Ok(spell), Ok(target)) = (i16::try_from(spell), i32::try_from(target)) else {
-                    return ("refused", 0).into_lua_multi(lua);
-                };
-                match super::combat::cast_now(
-                    w,
-                    id,
-                    silvermere_types::ids::SpellNo(spell),
-                    silvermere_types::ids::ActiveMonsterId(target),
-                    chance.clamp(-100, 100) as i32,
-                ) {
-                    Some(d) => (d.outcome, d.mana_spent).into_lua_multi(lua),
-                    None => ("refused", 0).into_lua_multi(lua),
-                }
-            }
-            "spend_energy" => {
-                let id = session_arg(lua, &args, op)?;
-                let n: i64 = arg(lua, &args, 1, op)?;
-                super::combat::spend_energy(w, id, n.clamp(0, i64::from(u16::MAX)) as i32);
-                ().into_lua_multi(lua)
-            }
-            "attack_round" => {
-                let id = session_arg(lua, &args, op)?;
-                let target = i32::try_from(arg::<i64>(lua, &args, 1, op)?)
-                    .map(silvermere_types::ids::ActiveMonsterId)
-                    .map_err(|_| {
-                        silvermere_script::mlua::Error::runtime("attack_round: no such monster")
-                    })?;
-                let no_extra: bool = arg(lua, &args, 2, op)?;
-                super::combat::attack_round(w, id, target, no_extra);
-                ().into_lua_multi(lua)
-            }
-            "blow_preview" => {
-                let id = session_arg(lua, &args, op)?;
-                match super::combat::blow_preview(w, id) {
-                    Some((energy, crit, fast)) => {
-                        (i64::from(energy), crit, fast).into_lua_multi(lua)
-                    }
-                    None => ().into_lua_multi(lua),
                 }
             }
             "item_available" => {

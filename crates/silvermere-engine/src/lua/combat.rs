@@ -11,7 +11,9 @@ use silvermere_script::mlua::{IntoLuaMulti, Lua, Table, Value};
 
 use super::{Host, fire, has_hooks};
 use crate::World;
-use silvermere_types::ids::{ActiveMonsterId, SessionId};
+use silvermere_types::ids::{ActiveMonsterId, SessionId, SpellNo};
+
+use crate::spells::cast::{CastOpts, CastOutcome, CastResult, CastTarget};
 use silvermere_types::records::ActiveMonster;
 
 /// One side of a blow.
@@ -418,108 +420,197 @@ pub fn run_counters(world: &mut World) {
 }
 
 // ---------------------------------------------------------------------------------------
-// Rounds scripts run: a class whose rounds work differently (the War Mage casting through
-// a weapon) takes the player's auto-combat round and builds it from these pieces.
+// Pre-hooks on a player's cast and weapon blows: a class whose rounds work differently
+// (the War Mage casting through a weapon, the Armsman's Sweep) changes the round the game
+// makes instead of making its own.
 
-/// `autocombat_round(player, monster, spell)`: before the player's auto-combat round against
-/// a monster, a script may take it (returning `true`) and make it itself with
-/// [`cast_now`], [`attack_round`] and friends. A taken round keeps the player's one place in
-/// the ring and the auto-combat entry as it was (casting stays casting). `spell` is nil for a
-/// melee round.
-pub fn take_round(world: &mut World, id: SessionId, mon: ActiveMonsterId) -> bool {
-    if !has_hooks("autocombat_round") {
-        return false;
-    }
-    let entry = world.autocombat.entry(id);
-    let spell = entry.casting.then_some(entry.spell);
-    let answers = fire(world, "autocombat_round", Tier::Action, |h, lua| {
-        (
-            h.player(id)?,
-            h.monster(mon)?,
-            spell.map(|s| i64::from(s.0)),
-        )
-            .into_lua_multi(lua)
-    });
-    let taken = answers.iter().any(|v| matches!(v, Value::Boolean(true)));
-    if taken {
-        crate::combat::autocombat::keep_one_queued(world, id);
-        if world.autocombat.queued(id) {
-            crate::combat::autocombat::restore_entry(
-                world,
-                id,
-                entry.casting,
-                entry.spell,
-                entry.mv,
-            );
-        }
-    }
-    taken
-}
-
-/// What a cast made from a script did.
+/// What the `cast` hooks made of a cast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CastDone {
-    /// "refused" (nothing spent), "cast" (cast, failed or resisted and charged), "killed".
-    pub outcome: &'static str,
-    /// The mana it cost.
-    pub mana_spent: i32,
+struct CastPlan {
+    chance_add: i32,
+    energy: i32,
+    energy_if_failed: i32,
+    then_melee: bool,
+    cancel: bool,
 }
 
-/// Casts `spell` at `mon` now, as an auto-combat cast, with `chance_add` points on the cast
-/// chance for this cast alone. The player's energy is left as it was: a script that wants
-/// the cast to cost energy spends it ([`spend_energy`]).
-pub fn cast_now(
+/// `cast(player, target, spell, c)`: before a player's cast is rolled, scripts may change
+/// it through `c`: `chance_add` (on the success chance), `energy` and `energy_if_failed`
+/// (what it costs from the round's energy), `then_melee` (in auto-combat, the round goes on
+/// with weapon blows at a monster after the cast). `c.auto`, `c.at` ("monster", "player",
+/// "room", "item"), `c.blow_energy` and `c.fast_bonus` (what one weapon blow would cost and
+/// the critical chance its speed adds) are for reading. A hook returning `false` cancels the
+/// cast: nothing is spent and, in auto-combat at a monster, the round is a melee round.
+///
+/// Then the game's cast (`cast`), with the energy and the chance as the hooks left them.
+pub fn hooked_cast(
     world: &mut World,
     id: SessionId,
-    spell: silvermere_types::ids::SpellNo,
-    mon: ActiveMonsterId,
-    chance_add: i32,
-) -> Option<CastDone> {
-    let plr = crate::combat::player(world, id)?.clone();
-    let spl = world.spells.get(&spell)?.clone();
-    if let Some(p) = crate::combat::player_mut(world, id) {
-        // enough energy for the cast itself; the round's energy comes back after
-        p.energy = p.energy.max(spl.energy);
+    spell: SpellNo,
+    target: CastTarget,
+    opts: CastOpts,
+    cast: fn(&mut World, SessionId, SpellNo, CastTarget, CastOpts) -> CastResult,
+) -> CastResult {
+    let Some(plr) = crate::combat::player(world, id).cloned() else {
+        return cast(world, id, spell, target, opts);
+    };
+    let Some(spl) = world.spells.get(&spell).cloned() else {
+        return cast(world, id, spell, target, opts);
+    };
+    let (blow_energy, fast_bonus) = blow_numbers(world, id, &plr);
+    let base = i32::from(spl.energy);
+    let mut plan = CastPlan {
+        chance_add: 0,
+        energy: base,
+        energy_if_failed: base,
+        then_melee: false,
+        cancel: false,
+    };
+    let (at, handle): (&str, Option<Side>) = match target {
+        CastTarget::None => ("room", None),
+        CastTarget::User(t) => ("player", Some(Side::Player(t))),
+        CastTarget::Monster(m) => ("monster", Some(Side::Monster(m))),
+        CastTarget::Item(_) => ("item", None),
+    };
+    let tables: std::cell::RefCell<Vec<Table>> = std::cell::RefCell::new(Vec::new());
+    let answers = fire(world, "cast", Tier::Action, |h, lua| {
+        let c = lua.create_table()?;
+        c.set("chance_add", plan.chance_add)?;
+        c.set("energy", plan.energy)?;
+        c.set("energy_if_failed", plan.energy_if_failed)?;
+        c.set("then_melee", plan.then_melee)?;
+        c.set("auto", opts.autocombat)?;
+        c.set("at", at)?;
+        c.set("blow_energy", blow_energy)?;
+        c.set("fast_bonus", fast_bonus)?;
+        tables.borrow_mut().push(c.clone());
+        let t = match handle {
+            Some(s) => s.handle(h)?,
+            None => Value::Nil,
+        };
+        (h.player(id)?, t, i64::from(spell.0), c).into_lua_multi(lua)
+    });
+    // each hook saw its own table: their changes add up in the order they ran
+    for c in tables.into_inner() {
+        let get = |k: &str, d: i32| c.get::<Option<i32>>(k).ok().flatten().unwrap_or(d);
+        plan.chance_add += get("chance_add", 0);
+        let e = get("energy", base);
+        if e != base {
+            plan.energy = e;
+        }
+        let e = get("energy_if_failed", base);
+        if e != base {
+            plan.energy_if_failed = e;
+        }
+        if c.get::<Option<bool>>("then_melee").ok().flatten() == Some(true) {
+            plan.then_melee = true;
+        }
+    }
+    plan.cancel = answers.iter().any(|v| matches!(v, Value::Boolean(false)));
+    if plan.cancel {
+        let mut r = CastResult::new(CastOutcome::Refused);
+        r.cancelled = opts.autocombat;
+        return r;
+    }
+    let priced = plan.energy != base || plan.energy_if_failed != base;
+    let energy0 = plr.energy;
+    if priced {
+        // not enough for the cast's price: it waits for a fuller pool, as the game's own
+        // shortage does
+        if i32::from(energy0) < plan.energy.max(0) {
+            let mut r = CastResult::new(CastOutcome::Refused);
+            if opts.autocombat {
+                r.engaged = Some(crate::spells::cast::Engage {
+                    target: match target {
+                        CastTarget::User(t) => Some(crate::combat::AutoTarget::Player(t)),
+                        CastTarget::Monster(m) => Some(crate::combat::AutoTarget::Monster(m)),
+                        _ => None,
+                    },
+                    spell,
+                });
+            }
+            return r;
+        }
+        // the game's checks see enough for the spell itself; the price is charged after
+        if let Some(p) = crate::combat::player_mut(world, id) {
+            p.energy = p.energy.max(spl.energy);
+        }
+    }
+    if plan.chance_add != 0
+        && let Some(p) = crate::combat::player_mut(world, id)
+    {
         p.spellcast = p
             .spellcast
-            .saturating_add(chance_add.clamp(-100, 100) as i16);
+            .saturating_add(plan.chance_add.clamp(-100, 100) as i16);
     }
-    let r = crate::spells::autocombat_cast(
-        world,
-        id,
-        spell,
-        Some(crate::combat::AutoTarget::Monster(mon)),
-    );
-    let mana_after = crate::combat::player(world, id).map_or(plr.mana, |p| p.mana);
+    let mut r = cast(world, id, spell, target, opts);
     if let Some(p) = crate::combat::player_mut(world, id) {
         p.spellcast = plr.spellcast;
-        p.energy = plr.energy;
+        if priced {
+            p.energy = match r.outcome {
+                // nothing cast: the pool as it was, unless the game emptied it
+                CastOutcome::Refused if p.energy == 0 => 0,
+                CastOutcome::Refused => energy0,
+                _ => {
+                    // a success takes the full mana, a failed or resisted cast half
+                    let spent = i32::from(plr.mana) - i32::from(p.mana);
+                    let ok = spl.mana <= 0 || spent >= i32::from(spl.mana);
+                    let cost = if ok {
+                        plan.energy
+                    } else {
+                        plan.energy_if_failed
+                    };
+                    energy0.saturating_sub(cost.clamp(0, i32::from(u16::MAX)) as u16)
+                }
+            };
+        }
     }
-    let outcome = match r.outcome {
-        crate::spells::cast::CastOutcome::Refused => "refused",
-        crate::spells::cast::CastOutcome::KilledTarget => "killed",
-        _ => "cast",
+    r.then_melee = plan.then_melee && opts.autocombat && r.outcome != CastOutcome::Refused;
+    r
+}
+
+/// The energy of the player's next weapon blow (no after-casting extra) and the critical
+/// chance its speed adds; nothing random is drawn.
+fn blow_numbers(
+    world: &World,
+    id: SessionId,
+    plr: &silvermere_types::records::Character,
+) -> (u32, i32) {
+    let mut fresh = plr.clone();
+    fresh
+        .settings
+        .insert(silvermere_types::flags::PlayerSettings::CANCAST);
+    crate::combat::player_fighter_side(
+        world,
+        id,
+        &fresh,
+        Move::Attack,
+        Move::Attack,
+        silvermere_rules::combat::AlignGroup::Neutral,
+    )
+    .map_or((0, 0), |f| (f.energy, f.fast_bonus))
+}
+
+/// After an auto-combat cast a `cast` hook asked to go on (`after_cast`), the player's weapon
+/// blows at `mon` with the energy left, without the after-casting extra; after one a hook
+/// cancelled, an ordinary melee round. Either way the player keeps one place in the ring and
+/// their entry goes on casting `spell`.
+pub fn melee_after_cast(
+    world: &mut World,
+    id: SessionId,
+    mon: ActiveMonsterId,
+    spell: SpellNo,
+    after_cast: bool,
+) {
+    let Some(p) = crate::combat::player(world, id) else {
+        return;
     };
-    Some(CastDone {
-        outcome,
-        mana_spent: i32::from(plr.mana) - i32::from(mana_after),
-    })
-}
-
-/// Takes `n` energy from the player (not below 0).
-pub fn spend_energy(world: &mut World, id: SessionId, n: i32) {
-    if let Some(p) = crate::combat::player_mut(world, id) {
-        p.energy = p
-            .energy
-            .saturating_sub(n.clamp(0, i32::from(u16::MAX)) as u16);
+    if p.hp <= 0 || world.active_monsters.peek(mon).is_none() {
+        return;
     }
-}
-
-/// The player's blows at `mon` with the energy they have, as an auto-combat round makes
-/// them; with `no_cast_extra` the blows don't cost the after-casting extra.
-pub fn attack_round(world: &mut World, id: SessionId, mon: ActiveMonsterId, no_cast_extra: bool) {
-    let settings = crate::combat::player(world, id).map(|p| p.settings);
-    if no_cast_extra && let Some(p) = crate::combat::player_mut(world, id) {
+    let settings = p.settings;
+    let entry = world.autocombat.entry(id);
+    if after_cast && let Some(p) = crate::combat::player_mut(world, id) {
         p.settings
             .insert(silvermere_types::flags::PlayerSettings::CANCAST);
     }
@@ -533,25 +624,30 @@ pub fn attack_round(world: &mut World, id: SessionId, mon: ActiveMonsterId, no_c
         crate::combat::Mode::Auto,
     );
     world.script_round = was;
-    if let (Some(p), Some(s)) = (crate::combat::player_mut(world, id), settings) {
-        p.settings = s;
+    if let Some(p) = crate::combat::player_mut(world, id) {
+        p.settings = settings;
+    }
+    crate::combat::autocombat::keep_one_queued(world, id);
+    if world.autocombat.queued(id) {
+        crate::combat::autocombat::restore_entry(world, id, true, spell, entry.mv);
     }
 }
 
-/// The player's first blow of a round as the game works it out (no after-casting extra):
-/// its energy, the critical chance and how much of that a fast blow added.
-pub fn blow_preview(world: &mut World, id: SessionId) -> Option<(u32, i32, i32)> {
-    let mut fresh = crate::combat::player(world, id)?.clone();
-    fresh
-        .settings
-        .insert(silvermere_types::flags::PlayerSettings::CANCAST);
-    let (f, _) = crate::combat::player_side(
-        world,
-        id,
-        &fresh,
-        Move::Attack,
-        Move::Attack,
-        silvermere_rules::combat::AlignGroup::Neutral,
-    )?;
-    Some((f.energy, f.crit, f.fast_bonus))
+/// `swing(player, monster, n)`: before the `n`th weapon blow of a player's auto-combat round
+/// at a monster. A hook returning `false` ends the round there with its energy spent (the
+/// Armsman's Sweep makes its own blows and ends the round). True when the round goes on.
+pub fn swing(world: &mut World, id: SessionId, mon: ActiveMonsterId, n: u32) -> bool {
+    if !has_hooks("swing") {
+        return true;
+    }
+    let answers = fire(world, "swing", Tier::Action, |h, lua| {
+        (h.player(id)?, h.monster(mon)?, n).into_lua_multi(lua)
+    });
+    if answers.iter().any(|v| matches!(v, Value::Boolean(false))) {
+        if let Some(p) = crate::combat::player_mut(world, id) {
+            p.energy = 0;
+        }
+        return false;
+    }
+    true
 }
