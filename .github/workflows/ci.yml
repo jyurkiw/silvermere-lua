@@ -63,6 +63,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -83,6 +84,12 @@ jobs:
     name: ci (lint, test sqlite, test postgres subset)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The stock zip's private mirror (S3, reached through the AWS_ROLE_ARN role by OIDC). Set
+    # at the job so a step's `if` can read it: a step's own `env` isn't there yet when its
+    # `if` is decided.
+    env:
+      HAS_AWS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
+      STOCK_S3: s3://jyurkiw-mmud-ci-artifacts-618536401898-us-east-2-an/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
     services:
       postgres:
         image: postgres:16
@@ -109,21 +116,29 @@ jobs:
         id: stock
         run: |
           echo "sha=$(sed -n 's/^pub const SHA256: &str = "\(.*\)";/\1/p' crates/silvermere-import/src/stock.rs)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - name: Cache stock data
+        id: stock-cache
+        uses: actions/cache@v4
         with:
           path: ~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
           key: stock-${{ steps.stock.outputs.sha }}
-      # The publisher's server refuses GitHub-hosted runners, so a failed download retries from
-      # the mirror in the SILVERMERE_STOCK_URL secret when one is set; the sha256 is checked either way.
-      - name: Stock data (download when not cached, check)
-        env:
-          MIRROR: ${{ secrets.SILVERMERE_STOCK_URL }}
+      - name: Configure AWS Credentials
+        if: steps.stock-cache.outputs.cache-hit != 'true' && env.HAS_AWS_ROLE == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-2
+      # The publisher's server refuses GitHub-hosted runners: a cache miss copies the zip from
+      # the private mirror when the role is set; fetch-stock.sh then checks its sha256 (and
+      # downloads from the publisher only when there's still no good copy).
+      - name: Stock data (copy from the mirror when not cached, check)
         run: |
-          tools/differential/fetch-stock.sh || {
-            [ -n "$MIRROR" ] || { echo "no SILVERMERE_STOCK_URL mirror secret to retry from" >&2; exit 1; }
-            echo "retrying from the SILVERMERE_STOCK_URL mirror" >&2
-            SILVERMERE_STOCK_URL="$MIRROR" tools/differential/fetch-stock.sh
-          }
+          zip=~/.cache/silvermere/stock/WCCMMUD_1.11p_DOS_MBBSEmu_v2.zip
+          if [ ! -f "$zip" ] && [ "$HAS_AWS_ROLE" = "true" ]; then
+            mkdir -p "$(dirname "$zip")"
+            aws s3 cp --no-progress "$STOCK_S3" "$zip"
+          fi
+          tools/differential/fetch-stock.sh
       - run: cargo fmt --all --check
       - name: clippy
         if: ${{ !cancelled() }}
