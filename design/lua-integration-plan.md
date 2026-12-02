@@ -19,6 +19,8 @@ The two classes' scripts and design notes have since moved to their own repo,
 - [Working method](#working-method)
 - [Risks](#risks)
 - [Decisions for you](#decisions-for-you)
+- [Lua-point-one: pets](#lua-point-one-pets)
+- [Later: script libraries](#later-script-libraries)
 
 ## Goals and limits
 
@@ -390,7 +392,7 @@ end)
 - `sm.define.monster`: new monsters, or changes to stock ones, with names in `ids.lock`.
 - Scripted monster attacks and spells (the record's 5 attacks and 5 spells are all there is).
 - Spawning: spawn hooks and Lua spawn tables in place of room groups and lair settings.
-- Blows between monsters, and sides (monsters fighting for a player or each other).
+- Blows between monsters, and sides (monsters fighting for a player or each other). These and `sm.define.monster` are [lua-point-one](#lua-point-one-pets).
 - Taking away a monster's stock drops in `monster_loot`.
 
 ### Chests and loot tables
@@ -650,3 +652,51 @@ machine can use what it has:
 The budgets have a table of their own, not flat `scripts.*` keys, so the shape stays open
 for how scripts might run later: on a thread of their own, or async, with budgets as time
 beside the instruction counts. Neither is planned yet.
+
+## Lua-point-one: pets
+
+Pets are built in Lua from the ground up. The stock charm spells stay as they are and
+keep working as they always have. Scripted pets don't use their state, so the two can't
+get in each other's way. The engine adds general pieces with no pet rules in them; the
+pet itself (taming, commands, loyalty, upkeep) is a script, shipped as a pack.
+
+**The engine pieces**, each usable on its own:
+
+| Piece | What it gives |
+|---|---|
+| `sm.define.monster` | New monsters, or changes to stock ones, named in `ids.lock` like classes and items |
+| Sides | A monster can be on a player's side, or on a side of its own. Monsters on different sides can attack each other |
+| Blows between monsters | A monster's attack can land on another monster, through the same `fighter` and `blow` hooks, with a monster handle on both ends |
+| Following | A monster follows a player or another monster from room to room |
+| Spawning a monster in Lua | `sm.spawn(number, room)`, for a summoned or bought pet |
+| Monster commands | A script can make a monster attack a target, stop, follow or stay |
+
+**When monsters fight** is the script's choice, not the engine's. The engine runs a fight
+between monsters whenever a script starts one, whether or not players are in the room or
+logged on. A pack decides whether its monsters fight only with players around, all the
+time, or never on their own.
+
+**Not decided yet:** how a pet is kept across logoffs (see `sm.saved`, which keeps
+strings, numbers and booleans per character), and what a pet's death costs. These are
+choices for the pets pack, but the engine may need to offer a way to store and respawn a
+monster for a character.
+
+The Warden, the other part of lua-point-one, is a class script on top of these pieces.
+
+## Later: script libraries
+
+Shared libraries of "best practice" patterns that scripts call or build on, so a pack
+doesn't start from nothing: a base monster to extend, pet behaviour, common checks.
+
+- **They'd be packs.** A library is a pack that others list in `depends`, so it installs
+  and updates like any other. A script loads it with `sm.require`, which already exists
+  and works across packs: `sm.require('packs.stdlib.ai')` runs
+  `scripts/packs/stdlib/ai.lua` once and returns what it returned, as Lua's `require` does.
+- **Building on a library** uses Lua's metatables: a table whose `__index` is the base
+  falls back to the base's functions, the usual way to write a base monster that each
+  monster extends.
+- **To decide before writing one:** a record name is scoped to the pack whose file makes
+  the call. A library function that calls `sm.define` or `sm.id` for its caller would name
+  the record under the library's pack, not the caller's. A library needs a way to name
+  records for the pack that called it, for example passing the caller's pack in, or
+  scoping by the outermost pack file on the stack rather than the innermost.
