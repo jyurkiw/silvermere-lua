@@ -2524,6 +2524,7 @@ dependencies = [
  "mlua",
  "proptest",
  "silvermere-rules",
+ "silvermere-types",
  "thiserror",
  "tracing",
 ]

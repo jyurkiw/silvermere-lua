@@ -11,12 +11,16 @@
 
 #![forbid(unsafe_code)]
 
+pub mod define;
 mod error;
+pub mod ids;
 pub mod load;
 mod rng;
 pub mod vm;
 
+pub use define::{Collector, Definitions, StockNames, WorldRecords};
 pub use error::ScriptError;
+pub use ids::{IdLock, Kind};
 pub use load::{LoadErrors, Loaded, load_dir, load_sources, script_files};
 pub use vm::{Budget, Limits, Outcome, Tier, Vm};
 

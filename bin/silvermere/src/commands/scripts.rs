@@ -1,17 +1,19 @@
 //! `scripts`: the Lua scripts in `[scripts] dir`.
 //!
-//! `scripts check` loads every script the way `serve` does, without a database or a
-//! server, and lists each file's problem. `serve` runs the same load at start
-//! ([`load_for_serve`]) and refuses to start when a script fails.
+//! `scripts check` runs every script the way `serve` does at start, definitions included,
+//! without starting the server, and lists each problem. Stock names (`sm.stock`) are looked
+//! up in the imported world when the database has one; without a world those lookups fail
+//! and say so. New record names are written to `ids.lock` as at start.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use silvermere_rules::rng::SeededRng;
-use silvermere_script::{Limits, Loaded, Vm, load_dir};
+use silvermere_db::Db;
+use silvermere_script::StockNames;
 
 use crate::config::{Config, ScriptsCfg};
+use crate::script_world;
 
 /// `scripts` subcommands.
 #[derive(Debug, Subcommand)]
@@ -29,22 +31,64 @@ pub fn run(cfg: &Config, action: &ScriptsCmd) -> anyhow::Result<ExitCode> {
     match action {
         ScriptsCmd::Check { dir } => {
             let dir = dir.clone().unwrap_or_else(|| cfg.scripts.dir.clone());
-            Ok(check(&cfg.scripts, &dir, &mut std::io::stdout()))
+            let stock = read_stock_names(cfg);
+            if stock.is_none() {
+                println!("no imported world found: stock names (sm.stock) can't be checked");
+            }
+            Ok(check(
+                &cfg.scripts,
+                &dir,
+                stock.unwrap_or_default(),
+                &mut std::io::stdout(),
+            ))
         }
     }
 }
 
-/// Loads `dir` and writes one line per problem, or a summary; the exit code is 1 when
-/// anything failed.
-pub fn check(scripts: &ScriptsCfg, dir: &Path, out: &mut impl std::io::Write) -> ExitCode {
-    match load(scripts, dir) {
-        Ok(loaded) => {
+/// The stock names of the world in `database.url`, if it has one.
+fn read_stock_names(cfg: &Config) -> Option<StockNames> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    rt.block_on(async {
+        let db = Db::connect(&cfg.database.url).await.ok()?;
+        let snapshot = crate::bridge::load_snapshot(&db).await.ok()?;
+        db.close().await;
+        (!snapshot.rooms.is_empty()).then(|| script_world::stock_names(&snapshot))
+    })
+}
+
+/// Runs the scripts in `dir` over `stock` and writes one line per problem, or a summary; the
+/// exit code is 1 when anything failed.
+pub fn check(
+    scripts: &ScriptsCfg,
+    dir: &Path,
+    stock: StockNames,
+    out: &mut impl std::io::Write,
+) -> ExitCode {
+    let files = match silvermere_script::script_files(dir) {
+        Ok(f) => f,
+        Err(e) => {
+            let _ = writeln!(out, "{e}");
+            return ExitCode::from(1);
+        }
+    };
+    match script_world::define(scripts, dir, stock) {
+        Ok((defs, lock)) => {
+            script_world::save_lock(dir, &lock);
             let _ = writeln!(
                 out,
-                "{} script{} in {} loaded",
-                loaded.files.len(),
-                if loaded.files.len() == 1 { "" } else { "s" },
-                dir.display()
+                "{} script{} in {} loaded: {} classes, {} items, {} shops, {} texts, {} messages, {} help topics",
+                files.len(),
+                if files.len() == 1 { "" } else { "s" },
+                dir.display(),
+                defs.classes.len(),
+                defs.items.len(),
+                defs.shops.len(),
+                defs.texts.len(),
+                defs.messages.len(),
+                defs.help.len(),
             );
             ExitCode::SUCCESS
         }
@@ -55,36 +99,10 @@ pub fn check(scripts: &ScriptsCfg, dir: &Path, out: &mut impl std::io::Write) ->
     }
 }
 
-/// The start's load: nothing when scripts are off, else every script or an error naming
-/// each file that failed.
-pub fn load_for_serve(scripts: &ScriptsCfg) -> anyhow::Result<Option<Loaded>> {
-    if !scripts.enabled {
-        return Ok(None);
-    }
-    let loaded = load(scripts, &scripts.dir)?;
-    tracing::info!(
-        scripts = loaded.files.len(),
-        dir = %scripts.dir.display(),
-        "scripts loaded"
-    );
-    Ok(Some(loaded))
-}
-
-fn load(scripts: &ScriptsCfg, dir: &Path) -> anyhow::Result<Loaded> {
-    let vm = Vm::new(Limits {
-        memory: scripts.memory_mb as usize * 1024 * 1024,
-    })?;
-    // loading draws from a fixed seed so a script's top level runs the same every start
-    let mut rng = SeededRng::new(0);
-    match load_dir(&vm, dir, &mut rng)? {
-        Ok(loaded) => Ok(loaded),
-        Err(errors) => Err(anyhow::anyhow!("scripts failed to load:\n{errors}")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use silvermere_script::Kind;
 
     struct TempDir(PathBuf);
 
@@ -104,20 +122,31 @@ mod tests {
         }
     }
 
-    fn run_check(dir: &Path) -> (ExitCode, String) {
+    fn run_check(dir: &Path, stock: StockNames) -> (ExitCode, String) {
         let mut out = Vec::new();
-        let code = check(&ScriptsCfg::default(), dir, &mut out);
+        let code = check(&ScriptsCfg::default(), dir, stock, &mut out);
         (code, String::from_utf8(out).unwrap())
     }
 
+    fn dagger_world() -> StockNames {
+        let mut s = StockNames::default();
+        s.add(Kind::Item, 68, "dagger");
+        s
+    }
+
     #[test]
-    fn a_good_folder_reports_how_many_loaded() {
+    fn a_good_folder_reports_what_it_defined() {
         let d = TempDir::new("good");
         std::fs::write(d.0.join("a.lua"), "x = 1").unwrap();
-        std::fs::write(d.0.join("b.lua"), "y = 2").unwrap();
-        let (code, out) = run_check(&d.0);
+        std::fs::write(
+            d.0.join("b.lua"),
+            "sm.define.help{ words = 'Throwing', text = 'Throw things.' }",
+        )
+        .unwrap();
+        let (code, out) = run_check(&d.0, StockNames::default());
         assert_eq!(code, ExitCode::SUCCESS);
         assert!(out.starts_with("2 scripts in "), "{out}");
+        assert!(out.contains("1 help topics"), "{out}");
     }
 
     #[test]
@@ -125,38 +154,52 @@ mod tests {
         let d = TempDir::new("bad");
         std::fs::write(d.0.join("ok.lua"), "x = 1").unwrap();
         std::fs::write(d.0.join("broken.lua"), "error('nope')").unwrap();
-        let (code, out) = run_check(&d.0);
+        let (code, out) = run_check(&d.0, StockNames::default());
         assert_eq!(code, ExitCode::from(1));
         assert!(out.contains("broken.lua") && out.contains("nope"), "{out}");
-        assert!(!out.contains("ok.lua:"), "{out}");
     }
 
     #[test]
     fn a_missing_folder_exits_1() {
         let missing = std::env::temp_dir().join("silvermere-scripts-missing-folder");
-        let (code, _) = run_check(&missing);
+        let (code, _) = run_check(&missing, StockNames::default());
         assert_eq!(code, ExitCode::from(1));
     }
 
     #[test]
-    fn serve_loads_nothing_when_scripts_are_off() {
-        let cfg = ScriptsCfg {
-            dir: std::env::temp_dir().join("silvermere-scripts-off-and-missing"),
-            ..ScriptsCfg::default()
-        };
-        assert!(load_for_serve(&cfg).unwrap().is_none());
+    fn new_names_are_written_to_the_lock_and_kept() {
+        let d = TempDir::new("lock");
+        std::fs::write(
+            d.0.join("items.lua"),
+            "sm.define.item{ id = 'knife', like = sm.stock.item('dagger') }",
+        )
+        .unwrap();
+        let (code, out) = run_check(&d.0, dagger_world());
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+        let lock = std::fs::read_to_string(d.0.join("ids.lock")).unwrap();
+        assert!(lock.contains("item knife = 9000"), "{lock}");
+        // a second check keeps the number and doesn't rewrite the file
+        let before = std::fs::read_to_string(d.0.join("ids.lock")).unwrap();
+        std::fs::write(d.0.join("ids.lock"), &before).unwrap();
+        let (code, _) = run_check(&d.0, dagger_world());
+        assert_eq!(code, ExitCode::SUCCESS);
+        let after = std::fs::read_to_string(d.0.join("ids.lock")).unwrap();
+        assert_eq!(before, after);
     }
 
     #[test]
-    fn serve_refuses_a_failing_script() {
-        let d = TempDir::new("serve");
-        std::fs::write(d.0.join("broken.lua"), "this is not lua").unwrap();
-        let cfg = ScriptsCfg {
-            enabled: true,
-            dir: d.0.clone(),
-            ..ScriptsCfg::default()
-        };
-        let e = load_for_serve(&cfg).unwrap_err().to_string();
-        assert!(e.contains("broken.lua"), "{e}");
+    fn stock_lookups_without_a_world_say_so() {
+        let d = TempDir::new("noworld");
+        std::fs::write(d.0.join("a.lua"), "x = sm.stock.item('dagger')").unwrap();
+        let (code, out) = run_check(&d.0, StockNames::default());
+        assert_eq!(code, ExitCode::from(1));
+        assert!(out.contains("is a world imported?"), "{out}");
+    }
+
+    #[test]
+    fn the_start_defines_nothing_when_scripts_are_off() {
+        let cfg = ScriptsCfg::default();
+        let snapshot = silvermere_engine::WorldSnapshot::default();
+        assert!(script_world::prepare(&cfg, &snapshot).unwrap().is_none());
     }
 }

@@ -97,9 +97,13 @@ impl DbWorldLoader {
 impl WorldLoader for DbWorldLoader {
     fn load(&self) -> BoxFuture<'_, Result<Box<WorldSnapshot>, LogError>> {
         Box::pin(async move {
-            let snapshot = crate::bridge::load_snapshot(&self.db)
+            let mut snapshot = crate::bridge::load_snapshot(&self.db)
                 .await
                 .map_err(|e| LogError::from(e.to_string()))?;
+            if let Some(sw) = crate::script_world::active() {
+                crate::script_world::apply(&sw, &mut snapshot)
+                    .map_err(|e| LogError::from(e.to_string()))?;
+            }
             Ok(Box::new(snapshot))
         })
     }

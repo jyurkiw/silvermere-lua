@@ -247,6 +247,9 @@ pub struct World {
     /// thread's one `Rng`. `World::load` seeds it from the OS; `Engine::new` reseeds it
     /// from the engine's `Rng`; tests replace it with a fixed seed.
     pub rng: SeededRng,
+    /// HELP topics the Lua scripts define, as (words, text): tried before the installed
+    /// help text, so a script topic with a stock topic's words replaces it.
+    pub script_help: Vec<(String, String)>,
     /// The occupied-room table, always [`NOCCROOMS`] entries.
     pub occupied: Vec<OccRoom>,
     /// Whether the room cache has an empty slot after the start-up's walk over every
@@ -373,6 +376,7 @@ impl World {
         let mut world = Self {
             scheduler: Scheduler::new(Periods::from_config(&config)),
             rng: SeededRng::new(seed),
+            script_help: Vec::new(),
             config,
             compat: Compat::default(),
             rooms: BTreeMap::new(),

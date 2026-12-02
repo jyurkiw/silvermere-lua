@@ -1,0 +1,929 @@
+//! Definitions: the records scripts add to the world, or change in it, at start.
+//!
+//! While the scripts load, `sm.define.class`, `.item`, `.shop`, `.text`, `.message` and
+//! `.help` collect what each script asks for; `sm.id.<kind>(name)` gives the number of a
+//! named record (from `ids.lock`, or a new one) and `sm.stock.<kind>(name)` the number of a
+//! stock record by its name in the imported world. Nothing touches the world during the
+//! load: [`Definitions::apply`] builds the records afterwards, onto the records the world was
+//! read with, so a re-import can't lose them and nothing is written to the database.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
+
+use mlua::{Lua, Table, Value};
+use silvermere_types::enums::{Ability, ArmourType, Magery, WeaponClass, WeaponType};
+use silvermere_types::ids::{ClassNo, ItemNo, MessageNo, ShopNo, TextBlockNo};
+use silvermere_types::records::{Class, Item, Message, Shop, ShopSlot, TextBlock};
+
+use crate::ids::{IdError, IdLock, Kind};
+
+/// Levels a class's titles block covers, one line each.
+pub const TITLE_LEVELS: u16 = 110;
+/// Bytes in one text block part.
+const TEXT_PART: usize = 1999;
+
+/// Stock record names by kind, read from the world before the scripts load.
+#[derive(Debug, Clone, Default)]
+pub struct StockNames {
+    names: HashMap<Kind, HashMap<String, Vec<i64>>>,
+    numbers: HashMap<Kind, HashSet<i64>>,
+}
+
+impl StockNames {
+    /// Records a stock record's number and name.
+    pub fn add(&mut self, kind: Kind, number: i64, name: &str) {
+        self.numbers.entry(kind).or_default().insert(number);
+        if !name.trim().is_empty() {
+            self.names
+                .entry(kind)
+                .or_default()
+                .entry(name.trim().to_ascii_lowercase())
+                .or_default()
+                .push(number);
+        }
+    }
+
+    /// Whether the world has a record of `kind` numbered `n`.
+    pub fn has(&self, kind: Kind, n: i64) -> bool {
+        self.numbers.get(&kind).is_some_and(|s| s.contains(&n))
+    }
+
+    /// The one stock record of `kind` called `name` (any case).
+    pub fn lookup(&self, kind: Kind, name: &str) -> Result<i64, String> {
+        if self.numbers.get(&kind).is_none_or(HashSet::is_empty) {
+            return Err(format!(
+                "no {kind}s to look `{name}` up in: is a world imported?"
+            ));
+        }
+        match self
+            .names
+            .get(&kind)
+            .and_then(|m| m.get(&name.trim().to_ascii_lowercase()))
+            .map(Vec::as_slice)
+        {
+            Some([n]) => Ok(*n),
+            Some(many) => Err(format!(
+                "{} stock {kind}s are called `{name}` ({}); use the number",
+                many.len(),
+                many.iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            None => Err(format!("no stock {kind} is called `{name}`")),
+        }
+    }
+}
+
+/// A new record, or a change to one already in the world.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    New(i64),
+    Change(i64),
+}
+
+impl Target {
+    pub fn number(&self) -> i64 {
+        match self {
+            Target::New(n) | Target::Change(n) => *n,
+        }
+    }
+}
+
+/// `sm.define.class`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassDef {
+    pub target: Target,
+    pub name: Option<String>,
+    pub hp: Option<(i16, i16)>,
+    pub exp: Option<i16>,
+    pub magic: Option<(Magery, i16)>,
+    pub fighting: Option<i16>,
+    pub weapons: Option<WeaponClass>,
+    pub armour: Option<ArmourType>,
+    pub abilities: Vec<(Ability, i16)>,
+    /// The titles block's number and its text.
+    pub titles: Option<(i64, String)>,
+}
+
+/// `sm.define.item`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemDef {
+    pub target: Target,
+    pub like: Option<i64>,
+    pub name: Option<String>,
+    pub desc: Option<Vec<String>>,
+    pub cost: Option<u16>,
+    pub weapon_type: Option<WeaponType>,
+    pub mindmg: Option<i16>,
+    pub maxdmg: Option<i16>,
+    pub speed: Option<i16>,
+    pub accuracy: Option<i16>,
+    pub strreq: Option<i16>,
+    pub weight: Option<i16>,
+    pub limit: Option<u16>,
+    pub ac: Option<i16>,
+    pub dr: Option<i16>,
+    pub classes: Option<Vec<i64>>,
+    pub abilities: Vec<(Ability, i16)>,
+}
+
+/// `sm.define.shop`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShopDef {
+    pub target: Target,
+    pub like: Option<i64>,
+    pub name: Option<String>,
+    pub items: Vec<i64>,
+}
+
+/// `sm.define.text`: a new block, or a stock one replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextDef {
+    pub target: Target,
+    pub text: String,
+    pub link: i64,
+}
+
+/// `sm.define.message`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageDef {
+    pub target: Target,
+    pub texts: [String; 3],
+}
+
+/// `sm.define.help`: a HELP topic, new or replacing a stock one with the same words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpDef {
+    pub words: String,
+    pub text: String,
+}
+
+/// Everything the scripts defined.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Definitions {
+    pub classes: Vec<ClassDef>,
+    pub items: Vec<ItemDef>,
+    pub shops: Vec<ShopDef>,
+    pub texts: Vec<TextDef>,
+    pub messages: Vec<MessageDef>,
+    pub help: Vec<HelpDef>,
+    /// Script tags on records (`tags = { "thrown" }`), by kind and number.
+    pub tags: BTreeMap<(Kind, i64), Vec<String>>,
+}
+
+#[derive(Default)]
+struct State {
+    defs: Definitions,
+    lock: IdLock,
+    stock: StockNames,
+    /// Names given numbers through `sm.id` or a definition's `id`.
+    named: BTreeSet<(Kind, String)>,
+    /// Names a definition defined.
+    defined: BTreeSet<(Kind, String)>,
+}
+
+/// The definitions being collected while scripts load.
+#[derive(Clone)]
+pub struct Collector(Rc<RefCell<State>>);
+
+/// Puts `sm.define`, `sm.id` and `sm.stock` into `lua`, over `lock` and `stock`.
+pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Collector> {
+    let col = Collector(Rc::new(RefCell::new(State {
+        lock,
+        stock,
+        ..State::default()
+    })));
+    let sm = sm_table(lua)?;
+    let define = lua.create_table()?;
+    let id = lua.create_table()?;
+    let stock_t = lua.create_table()?;
+    for kind in Kind::ALL {
+        let c = col.clone();
+        id.raw_set(
+            kind.word(),
+            lua.create_function(move |_, name: String| c.name_number(kind, &name, None))?,
+        )?;
+        let c = col.clone();
+        stock_t.raw_set(
+            kind.word(),
+            lua.create_function(move |_, name: String| {
+                c.0.borrow()
+                    .stock
+                    .lookup(kind, &name)
+                    .map_err(mlua::Error::runtime)
+            })?,
+        )?;
+    }
+    let c = col.clone();
+    define.raw_set(
+        "class",
+        lua.create_function(move |_, t: Table| c.class(&t))?,
+    )?;
+    let c = col.clone();
+    define.raw_set("item", lua.create_function(move |_, t: Table| c.item(&t))?)?;
+    let c = col.clone();
+    define.raw_set("shop", lua.create_function(move |_, t: Table| c.shop(&t))?)?;
+    let c = col.clone();
+    define.raw_set("text", lua.create_function(move |_, t: Table| c.text(&t))?)?;
+    let c = col.clone();
+    define.raw_set(
+        "message",
+        lua.create_function(move |_, t: Table| c.message(&t))?,
+    )?;
+    let c = col.clone();
+    define.raw_set("help", lua.create_function(move |_, t: Table| c.help(&t))?)?;
+    sm.raw_set("define", define)?;
+    sm.raw_set("id", id)?;
+    sm.raw_set("stock", stock_t)?;
+    Ok(col)
+}
+
+fn sm_table(lua: &Lua) -> mlua::Result<Table> {
+    match lua.globals().raw_get::<Value>("sm")? {
+        Value::Table(t) => Ok(t),
+        _ => {
+            let t = lua.create_table()?;
+            lua.globals().raw_set("sm", t.clone())?;
+            Ok(t)
+        }
+    }
+}
+
+fn err(what: &str, problem: impl std::fmt::Display) -> mlua::Error {
+    mlua::Error::runtime(format!("sm.define.{what}: {problem}"))
+}
+
+fn opt<T: mlua::FromLua>(t: &Table, what: &str, key: &str) -> mlua::Result<Option<T>> {
+    t.get::<Option<T>>(key)
+        .map_err(|e| err(what, format!("`{key}`: {e}")))
+}
+
+fn text_lines(t: &Table, what: &str, key: &str, max: usize) -> mlua::Result<Option<Vec<String>>> {
+    let Some(v) = opt::<Value>(t, what, key)? else {
+        return Ok(None);
+    };
+    let lines: Vec<String> = match v {
+        Value::String(s) => s.to_str()?.lines().map(str::to_string).collect(),
+        Value::Table(list) => list
+            .sequence_values::<String>()
+            .collect::<mlua::Result<_>>()?,
+        _ => return Err(err(what, format!("`{key}` is a string or a list of lines"))),
+    };
+    if lines.len() > max {
+        return Err(err(what, format!("`{key}` has at most {max} lines")));
+    }
+    Ok(Some(lines))
+}
+
+fn by_name<T: Copy + std::fmt::Debug>(all: &[T], name: &str) -> Option<T> {
+    all.iter()
+        .copied()
+        .find(|v| format!("{v:?}").eq_ignore_ascii_case(name))
+}
+
+fn abilities(t: &Table, what: &str, max: usize) -> mlua::Result<Vec<(Ability, i16)>> {
+    let Some(list) = opt::<Table>(t, what, "abilities")? else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for entry in list.sequence_values::<Table>() {
+        let entry = entry?;
+        let name: String = entry
+            .get("name")
+            .map_err(|_| err(what, "an ability is { name = \"...\", value = n }"))?;
+        let value: i16 = entry.get::<Option<i16>>("value")?.unwrap_or(0);
+        let a = by_name(Ability::ALL, &name)
+            .filter(|&a| a != Ability::None)
+            .ok_or_else(|| err(what, format!("unknown ability `{name}`")))?;
+        out.push((a, value));
+    }
+    if out.len() > max {
+        return Err(err(what, format!("at most {max} abilities")));
+    }
+    Ok(out)
+}
+
+impl Collector {
+    fn name_number(&self, kind: Kind, name: &str, wanted: Option<i64>) -> mlua::Result<i64> {
+        let mut st = self.0.borrow_mut();
+        let State { lock, stock, .. } = &mut *st;
+        let n = lock
+            .assign(kind, name, wanted, &|k, n| stock.has(k, n))
+            .map_err(|e: IdError| mlua::Error::runtime(e.to_string()))?;
+        st.named.insert((kind, name.to_string()));
+        Ok(n)
+    }
+
+    /// The record a definition is for: `id` (a new record, `number` pins its number) or
+    /// `change` (a record already in the world).
+    fn target(&self, t: &Table, kind: Kind, what: &str) -> mlua::Result<Target> {
+        let id: Option<String> = opt(t, what, "id")?;
+        let change: Option<i64> = opt(t, what, "change")?;
+        let number: Option<i64> = opt(t, what, "number")?;
+        match (id, change) {
+            (Some(id), None) => {
+                let n = self.name_number(kind, &id, number)?;
+                let mut st = self.0.borrow_mut();
+                if !st.defined.insert((kind, id.clone())) {
+                    return Err(err(what, format!("`{id}` is defined twice")));
+                }
+                Ok(Target::New(n))
+            }
+            (None, Some(n)) => {
+                if !self.0.borrow().stock.has(kind, n) {
+                    return Err(err(
+                        what,
+                        format!("change = {n}: the world has no {kind} {n}"),
+                    ));
+                }
+                Ok(Target::Change(n))
+            }
+            _ => Err(err(
+                what,
+                "give `id` for a new record or `change` for one in the world",
+            )),
+        }
+    }
+
+    fn tags(&self, t: &Table, what: &str, kind: Kind, n: i64) -> mlua::Result<()> {
+        if let Some(list) = opt::<Table>(t, what, "tags")? {
+            let tags: Vec<String> = list
+                .sequence_values::<String>()
+                .collect::<mlua::Result<_>>()?;
+            if !tags.is_empty() {
+                self.0
+                    .borrow_mut()
+                    .defs
+                    .tags
+                    .entry((kind, n))
+                    .or_default()
+                    .extend(tags);
+            }
+        }
+        Ok(())
+    }
+
+    fn class(&self, t: &Table) -> mlua::Result<()> {
+        let w = "class";
+        let target = self.target(t, Kind::Class, w)?;
+        let name: Option<String> = opt(t, w, "name")?;
+        if let Some(n) = &name
+            && (n.is_empty() || n.len() > 29)
+        {
+            return Err(err(w, "a class name is 1-29 characters"));
+        }
+        if matches!(target, Target::New(_)) && name.is_none() {
+            return Err(err(w, "a new class needs a `name`"));
+        }
+        let hp = match opt::<String>(t, w, "hp")? {
+            None => None,
+            Some(s) => Some(
+                s.split_once('-')
+                    .and_then(|(a, b)| {
+                        Some((a.trim().parse::<i16>().ok()?, b.trim().parse::<i16>().ok()?))
+                    })
+                    .filter(|&(lo, hi)| lo >= 1 && hi >= lo)
+                    .ok_or_else(|| err(w, format!("hp `{s}` is not a range like \"5-9\"")))?,
+            ),
+        };
+        let exp: Option<i16> = opt(t, w, "exp")?;
+        if exp.is_some_and(|e| !(1..=1000).contains(&e)) {
+            return Err(err(w, "exp is a percentage, 100 for a Warrior's"));
+        }
+        let magic =
+            match opt::<String>(t, w, "magic")? {
+                None => None,
+                Some(s) if s.eq_ignore_ascii_case("none") => Some((Magery::None, 0)),
+                Some(s) => {
+                    let parsed = s.split_once('-').and_then(|(m, l)| {
+                        Some((
+                            by_name(Magery::ALL, m.trim())?,
+                            l.trim()
+                                .parse::<i16>()
+                                .ok()
+                                .filter(|l| (1..=3).contains(l))?,
+                        ))
+                    });
+                    Some(parsed.ok_or_else(|| {
+                        err(w, format!("magic `{s}` is like \"Mage-1\" or \"None\""))
+                    })?)
+                }
+            };
+        let fighting: Option<i16> = opt(t, w, "fighting")?;
+        if fighting.is_some_and(|f| !(1..=5).contains(&f)) {
+            return Err(err(w, "fighting is 1-5"));
+        }
+        let weapons = match opt::<String>(t, w, "weapons")? {
+            None => None,
+            Some(s) => Some(
+                by_name(WeaponClass::ALL, &s)
+                    .ok_or_else(|| err(w, format!("unknown weapon class `{s}`")))?,
+            ),
+        };
+        let armour = match opt::<String>(t, w, "armour")? {
+            None => None,
+            Some(s) => Some(
+                by_name(ArmourType::ALL, &s)
+                    .ok_or_else(|| err(w, format!("unknown armour type `{s}`")))?,
+            ),
+        };
+        if let Target::New(_) = target
+            && (hp.is_none()
+                || exp.is_none()
+                || magic.is_none()
+                || fighting.is_none()
+                || weapons.is_none()
+                || armour.is_none())
+        {
+            return Err(err(
+                w,
+                "a new class needs hp, exp, magic, fighting, weapons and armour",
+            ));
+        }
+        let abilities = abilities(t, w, silvermere_types::NRECABILS)?;
+        let titles = match opt::<Table>(t, w, "titles")? {
+            None => None,
+            Some(ranks) => {
+                let id: String =
+                    opt(t, w, "id")?.unwrap_or_else(|| format!("class_{}", target.number()));
+                let block = self.name_number(Kind::Text, &format!("{id}_titles"), None)?;
+                Some((block, titles_text(&ranks)?))
+            }
+        };
+        let def = ClassDef {
+            target,
+            name,
+            hp,
+            exp,
+            magic,
+            fighting,
+            weapons,
+            armour,
+            abilities,
+            titles,
+        };
+        self.0.borrow_mut().defs.classes.push(def);
+        Ok(())
+    }
+
+    fn item(&self, t: &Table) -> mlua::Result<()> {
+        let w = "item";
+        let target = self.target(t, Kind::Item, w)?;
+        let like: Option<i64> = opt(t, w, "like")?;
+        if let Target::New(_) = target {
+            match like {
+                None => return Err(err(w, "a new item needs `like`, the item it copies")),
+                Some(l)
+                    if !self.0.borrow().stock.has(Kind::Item, l)
+                        && !self.defined_number(Kind::Item, l) =>
+                {
+                    return Err(err(w, format!("like = {l}: no such item")));
+                }
+                _ => {}
+            }
+        }
+        let weapon_type = match opt::<String>(t, w, "weapon_type")? {
+            None => None,
+            Some(s) => Some(
+                by_name(WeaponType::ALL, &s)
+                    .ok_or_else(|| err(w, format!("unknown weapon type `{s}`")))?,
+            ),
+        };
+        let classes: Option<Vec<i64>> = match opt::<Table>(t, w, "classes")? {
+            None => None,
+            Some(list) => {
+                let v: Vec<i64> = list.sequence_values::<i64>().collect::<mlua::Result<_>>()?;
+                if v.len() > 10 {
+                    return Err(err(w, "at most 10 classes"));
+                }
+                Some(v)
+            }
+        };
+        let number = target.number();
+        let def = ItemDef {
+            like,
+            name: opt(t, w, "name")?,
+            desc: text_lines(t, w, "desc", 6)?,
+            cost: opt(t, w, "cost")?,
+            weapon_type,
+            mindmg: opt(t, w, "mindmg")?,
+            maxdmg: opt(t, w, "maxdmg")?,
+            speed: opt(t, w, "speed")?,
+            accuracy: opt(t, w, "accuracy")?,
+            strreq: opt(t, w, "strreq")?,
+            weight: opt(t, w, "weight")?,
+            limit: opt(t, w, "limit")?,
+            ac: opt(t, w, "ac")?,
+            dr: opt(t, w, "dr")?,
+            classes,
+            abilities: abilities(t, w, silvermere_types::NITEMABILS)?,
+            target,
+        };
+        if let (Some(lo), Some(hi)) = (def.mindmg, def.maxdmg)
+            && lo > hi
+        {
+            return Err(err(w, "mindmg is above maxdmg"));
+        }
+        self.tags(t, w, Kind::Item, number)?;
+        self.0.borrow_mut().defs.items.push(def);
+        Ok(())
+    }
+
+    fn defined_number(&self, kind: Kind, n: i64) -> bool {
+        let st = self.0.borrow();
+        st.defined
+            .iter()
+            .any(|(k, name)| *k == kind && st.lock.get(kind, name) == Some(n))
+    }
+
+    fn shop(&self, t: &Table) -> mlua::Result<()> {
+        let w = "shop";
+        let target = self.target(t, Kind::Shop, w)?;
+        let like: Option<i64> = opt(t, w, "like")?;
+        if matches!(target, Target::New(_)) && like.is_none() {
+            return Err(err(w, "a new shop needs `like`, the shop it copies"));
+        }
+        let items: Vec<i64> = match opt::<Table>(t, w, "items")? {
+            None => Vec::new(),
+            Some(list) => list.sequence_values::<i64>().collect::<mlua::Result<_>>()?,
+        };
+        if items.len() > silvermere_types::NSHOPITEMS {
+            return Err(err(
+                w,
+                format!("at most {} items", silvermere_types::NSHOPITEMS),
+            ));
+        }
+        let def = ShopDef {
+            target,
+            like,
+            name: opt(t, w, "name")?,
+            items,
+        };
+        self.0.borrow_mut().defs.shops.push(def);
+        Ok(())
+    }
+
+    fn text(&self, t: &Table) -> mlua::Result<()> {
+        let w = "text";
+        let replace: Option<i64> = opt(t, w, "replace")?;
+        let target = match replace {
+            Some(n) => {
+                if !self.0.borrow().stock.has(Kind::Text, n) {
+                    return Err(err(
+                        w,
+                        format!("replace = {n}: the world has no text block {n}"),
+                    ));
+                }
+                Target::Change(n)
+            }
+            None => self.target(t, Kind::Text, w)?,
+        };
+        let text: String = opt(t, w, "text")?.ok_or_else(|| err(w, "`text` is required"))?;
+        if text.lines().any(|l| l.len() >= TEXT_PART) {
+            return Err(err(w, format!("a line is at most {} bytes", TEXT_PART - 1)));
+        }
+        let def = TextDef {
+            target,
+            text,
+            link: opt(t, w, "link")?.unwrap_or(0),
+        };
+        self.0.borrow_mut().defs.texts.push(def);
+        Ok(())
+    }
+
+    fn message(&self, t: &Table) -> mlua::Result<()> {
+        let w = "message";
+        let target = self.target(t, Kind::Message, w)?;
+        let lines = text_lines(t, w, "texts", 3)?.ok_or_else(|| err(w, "`texts` is required"))?;
+        let mut texts: [String; 3] = Default::default();
+        for (slot, l) in texts.iter_mut().zip(lines) {
+            *slot = l;
+        }
+        self.0
+            .borrow_mut()
+            .defs
+            .messages
+            .push(MessageDef { target, texts });
+        Ok(())
+    }
+
+    fn help(&self, t: &Table) -> mlua::Result<()> {
+        let w = "help";
+        let words: String = opt(t, w, "words")?.ok_or_else(|| err(w, "`words` is required"))?;
+        let text: String = opt(t, w, "text")?.ok_or_else(|| err(w, "`text` is required"))?;
+        if words.trim().is_empty() {
+            return Err(err(w, "`words` is empty"));
+        }
+        self.0.borrow_mut().defs.help.push(HelpDef { words, text });
+        Ok(())
+    }
+
+    /// The definitions and the lock after the scripts loaded, or every name used through
+    /// `sm.id` that no definition defines.
+    pub fn finish(&self) -> Result<(Definitions, IdLock), Vec<String>> {
+        let st = self.0.borrow();
+        let missing: Vec<String> = st
+            .named
+            .iter()
+            .filter(|(k, n)| !st.defined.contains(&(*k, n.clone())) && !n.ends_with("_titles"))
+            .map(|(k, n)| format!("sm.id.{k}(\"{n}\") names a {k} no script defines"))
+            .collect();
+        if missing.is_empty() {
+            Ok((st.defs.clone(), st.lock.clone()))
+        } else {
+            Err(missing)
+        }
+    }
+}
+
+/// A titles block's text from `{ { from = 1, title = "Novice" }, ... }`: one line per level
+/// 1..=110, each the title of the last rank at or below it.
+fn titles_text(ranks: &Table) -> mlua::Result<String> {
+    let w = "class";
+    let mut list: Vec<(u16, String)> = Vec::new();
+    for r in ranks.sequence_values::<Table>() {
+        let r = r?;
+        let from: u16 = r
+            .get("from")
+            .map_err(|_| err(w, "a rank is { from = level, title = \"...\" }"))?;
+        let title: String = r
+            .get("title")
+            .map_err(|_| err(w, "a rank is { from = level, title = \"...\" }"))?;
+        if title.trim().is_empty() || title.contains('\n') {
+            return Err(err(w, "a rank needs a one-line title"));
+        }
+        list.push((from, title.trim().to_string()));
+    }
+    match list.first() {
+        None => return Err(err(w, "titles with no ranks")),
+        Some((f, _)) if *f != 1 => return Err(err(w, "the first rank starts at level 1")),
+        _ => {}
+    }
+    if list.windows(2).any(|p| p[1].0 <= p[0].0) {
+        return Err(err(w, "ranks go up in level"));
+    }
+    let mut lines = Vec::with_capacity(usize::from(TITLE_LEVELS));
+    for level in 1..=TITLE_LEVELS {
+        let (_, t) = list
+            .iter()
+            .rev()
+            .find(|(f, _)| *f <= level)
+            .expect("rank 1 exists");
+        lines.push(t.clone());
+    }
+    Ok(lines.join("\n") + "\n")
+}
+
+/// Puts `text` into block parts of at most [`TEXT_PART`] bytes, each ending a line.
+pub fn text_parts(text: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    for line in text.split_inclusive('\n') {
+        let cur = parts.last_mut().expect("one part");
+        if !cur.is_empty() && cur.len() + line.len() > TEXT_PART {
+            parts.push(String::new());
+        }
+        parts.last_mut().expect("one part").push_str(line);
+    }
+    parts
+}
+
+/// The world's records a definition can be applied to.
+pub struct WorldRecords<'a> {
+    pub classes: &'a mut Vec<Class>,
+    pub items: &'a mut Vec<Item>,
+    pub shops: &'a mut Vec<Shop>,
+    pub text_blocks: &'a mut Vec<TextBlock>,
+    pub messages: &'a mut Vec<Message>,
+}
+
+impl Definitions {
+    /// Builds and puts every defined record into `w`; every problem is listed.
+    pub fn apply(&self, w: WorldRecords<'_>) -> Result<(), Vec<String>> {
+        let mut problems = Vec::new();
+        for m in &self.messages {
+            let rec = Message {
+                number: MessageNo(m.target.number() as i32),
+                msgs: m.texts.clone(),
+            };
+            replace_or_push(w.messages, rec, |x| x.number);
+        }
+        for t in &self.texts {
+            put_text(w.text_blocks, t.target.number(), t.link, &t.text);
+        }
+        for c in &self.classes {
+            let n = c.target.number();
+            if let Some((block, text)) = &c.titles {
+                put_text(w.text_blocks, *block, 0, text);
+            }
+            let mut rec = match &c.target {
+                Target::Change(_) => match w.classes.iter().find(|x| i64::from(x.number.0) == n) {
+                    Some(x) => x.clone(),
+                    None => {
+                        problems.push(format!("class {n}: not in the world"));
+                        continue;
+                    }
+                },
+                Target::New(_) => Class {
+                    number: ClassNo(n as u16),
+                    name: String::new(),
+                    basehp: 0,
+                    hplevel: 0,
+                    exp: 0,
+                    attmult: 0,
+                    maxenergy: 0,
+                    restored: 0,
+                    abilities: [(Ability::None, 0); silvermere_types::NRECABILS],
+                    magery: Magery::None,
+                    magelvl: 0,
+                    weapon: WeaponClass::ALL[0],
+                    armour: ArmourType::ALL[0],
+                    combat: 0,
+                    titles: TextBlockNo(0),
+                },
+            };
+            if let Some(name) = &c.name {
+                rec.name = name.clone();
+            }
+            if let Some((lo, hi)) = c.hp {
+                rec.basehp = lo;
+                rec.hplevel = hi - lo;
+            }
+            if let Some(e) = c.exp {
+                rec.exp = e - 100;
+            }
+            if let Some((m, l)) = c.magic {
+                rec.magery = m;
+                rec.magelvl = l;
+            }
+            if let Some(f) = c.fighting {
+                rec.combat = f + 2;
+            }
+            if let Some(wc) = c.weapons {
+                rec.weapon = wc;
+            }
+            if let Some(a) = c.armour {
+                rec.armour = a;
+            }
+            if let Some((block, _)) = &c.titles {
+                rec.titles = TextBlockNo(*block as i32);
+            }
+            if let Err(e) = set_abilities(&mut rec.abilities, &c.abilities) {
+                problems.push(format!("class {n}: {e}"));
+            }
+            replace_or_push(w.classes, rec, |x| x.number);
+        }
+        // items copied from items defined earlier in the list see those
+        for i in &self.items {
+            let n = i.target.number();
+            let base_number = match &i.target {
+                Target::Change(c) => *c,
+                Target::New(_) => i.like.unwrap_or(0),
+            };
+            let Some(mut rec) = w
+                .items
+                .iter()
+                .find(|x| i64::from(x.number.0) == base_number)
+                .cloned()
+            else {
+                problems.push(format!(
+                    "item {n}: the item it starts from ({base_number}) is not in the world"
+                ));
+                continue;
+            };
+            rec.number = ItemNo(n as i32);
+            if let Some(v) = &i.name {
+                rec.name = v.clone();
+            }
+            if let Some(lines) = &i.desc {
+                let mut d: [String; 6] = Default::default();
+                for (slot, l) in d.iter_mut().zip(lines) {
+                    *slot = l.clone();
+                }
+                rec.desc = d;
+            }
+            if let Some(v) = i.cost {
+                rec.cost = v;
+            }
+            if let Some(v) = i.weapon_type {
+                rec.wpntype = v;
+            }
+            macro_rules! set {
+                ($($f:ident => $r:ident),*) => { $( if let Some(v) = i.$f { rec.$r = v; } )* };
+            }
+            set!(mindmg => mindmg, maxdmg => maxdmg, speed => speed, accuracy => accuracy,
+                 strreq => strreq, weight => weight, limit => limit, ac => ac, dr => dr);
+            if let Some(list) = &i.classes {
+                for (k, slot) in rec.classes.iter_mut().enumerate() {
+                    *slot = ClassNo(list.get(k).map_or(0, |&c| c as u16));
+                }
+            }
+            if let Err(e) = set_abilities(&mut rec.abilities, &i.abilities) {
+                problems.push(format!("item {n}: {e}"));
+            }
+            replace_or_push(w.items, rec, |x| x.number);
+        }
+        for s in &self.shops {
+            let n = s.target.number();
+            let base_number = match &s.target {
+                Target::Change(c) => *c,
+                Target::New(_) => s.like.unwrap_or(0),
+            };
+            let Some(mut rec) = w
+                .shops
+                .iter()
+                .find(|x| i64::from(x.number.0) == base_number)
+                .cloned()
+            else {
+                problems.push(format!(
+                    "shop {n}: the shop it starts from ({base_number}) is not in the world"
+                ));
+                continue;
+            };
+            rec.number = ShopNo(n as i32);
+            if let Some(v) = &s.name {
+                rec.name = v.clone();
+            }
+            if let Target::New(_) = s.target {
+                for slot in rec.stock.iter_mut() {
+                    *slot = ShopSlot {
+                        item: ItemNo(0),
+                        maxqty: 0,
+                        qty: 0,
+                        regentime: 0,
+                        regennum: 0,
+                        regenpct: 0,
+                    };
+                }
+            }
+            for &item in &s.items {
+                if !w.items.iter().any(|x| i64::from(x.number.0) == item) {
+                    problems.push(format!("shop {n}: item {item} is not in the world"));
+                    continue;
+                }
+                if rec.stock.iter().any(|x| i64::from(x.item.0) == item) {
+                    continue;
+                }
+                match rec.stock.iter_mut().find(|x| x.item.0 == 0) {
+                    Some(slot) => {
+                        *slot = ShopSlot {
+                            item: ItemNo(item as i32),
+                            maxqty: 1,
+                            qty: 1,
+                            regentime: 0,
+                            regennum: 1,
+                            regenpct: 100,
+                        };
+                    }
+                    None => problems.push(format!("shop {n}: no free slot for item {item}")),
+                }
+            }
+            replace_or_push(w.shops, rec, |x| x.number);
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems)
+        }
+    }
+}
+
+fn set_abilities(slots: &mut [(Ability, i16)], add: &[(Ability, i16)]) -> Result<(), String> {
+    for &(a, v) in add {
+        if let Some(s) = slots.iter_mut().find(|s| s.0 == a) {
+            s.1 = v;
+        } else if let Some(s) = slots.iter_mut().find(|s| s.0 == Ability::None) {
+            *s = (a, v);
+        } else {
+            return Err("no free ability slot".into());
+        }
+    }
+    Ok(())
+}
+
+fn replace_or_push<T, K: PartialEq>(list: &mut Vec<T>, rec: T, key: impl Fn(&T) -> K) {
+    let k = key(&rec);
+    match list.iter_mut().find(|x| key(x) == k) {
+        Some(slot) => *slot = rec,
+        None => list.push(rec),
+    }
+}
+
+fn put_text(blocks: &mut Vec<TextBlock>, number: i64, link: i64, text: &str) {
+    let n = TextBlockNo(number as i32);
+    blocks.retain(|b| b.number != n);
+    for (i, part) in text_parts(text).into_iter().enumerate() {
+        blocks.push(TextBlock {
+            part: i as i16,
+            number: n,
+            link: TextBlockNo(if i == 0 { link as i32 } else { 0 }),
+            text: part,
+        });
+    }
+}
+
+/// A record's script tags.
+pub fn tags_of(defs: &Definitions, kind: Kind, n: i64) -> &[String] {
+    defs.tags.get(&(kind, n)).map_or(&[], Vec::as_slice)
+}
