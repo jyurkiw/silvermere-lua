@@ -283,6 +283,9 @@ pub struct World {
     /// owned monster never reaches the store and goes when its owner leaves
     /// ([`crate::monsters::owned`]). Lost at a restart.
     pub owners: BTreeMap<ActiveMonsterId, String>,
+    /// Owned monsters that couldn't follow their owner and a `pet_left_behind` hook kept,
+    /// with the room their owner was in then: they try again once the owner moves on.
+    pub owned_left_behind: BTreeMap<ActiveMonsterId, RoomKey>,
     /// Monsters a script stunned, and the attacks each still loses.
     pub script_stuns: BTreeMap<ActiveMonsterId, i16>,
     /// Counters queued by scripts during a monster's attack, made when it ends.
@@ -424,6 +427,7 @@ impl World {
             script_store_limits: Default::default(),
             script_mods: BTreeMap::new(),
             owners: BTreeMap::new(),
+            owned_left_behind: BTreeMap::new(),
             script_stuns: BTreeMap::new(),
             script_counters: Vec::new(),
             script_round: false,

@@ -316,3 +316,144 @@ fn a_content_reload_leaves_an_owned_monster_worth_nothing() {
     assert_eq!(w.active_monsters.peek(rat).unwrap().exp, 0);
     lua::stop();
 }
+
+// ---- following (step 2) ----
+
+/// A room north of the arena (exit 0), and the arena south of it.
+const YARD: u32 = 9001;
+
+fn with_yard(w: &mut World) -> RoomKey {
+    use silvermere_types::enums::ExitType;
+    use silvermere_types::ids::RoomId;
+    let key = RoomKey::new(1, YARD);
+    let mut yard = silvermere_engine::world::blank::clear_room(key);
+    yard.name = "Yard".into();
+    yard.exits[1].target = RoomId(ARENA);
+    yard.exits[1].kind = ExitType::Normal;
+    w.room_state
+        .insert(key, silvermere_engine::world::RoomState::of(&yard));
+    w.rooms.insert(key, yard);
+    let arena = w.rooms.get_mut(&ROOM).unwrap();
+    arena.exits[0].target = RoomId(YARD);
+    arena.exits[0].kind = ExitType::Normal;
+    key
+}
+
+fn room_of(w: &World, m: ActiveMonsterId) -> u32 {
+    w.active_monsters.peek(m).unwrap().room.0
+}
+
+#[test]
+fn a_pet_follows_its_owner_through_an_exit() {
+    let mut w = world();
+    scripted(&mut w, SCRIPT);
+    with_yard(&mut w);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let watcher = kang(&mut w, "Bors", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    let wild = spawn(&mut w, RAT, ARENA, 2);
+    call(&mut w, "tame", Tier::Action, k, rat);
+    crate::combat_flow::lines(&mut w, watcher);
+    assert!(silvermere_engine::movement::move_user(&mut w, k, 0, 0));
+    assert_eq!(room_of(&w, rat), YARD);
+    assert!(
+        w.room_state
+            .get(&RoomKey::new(1, YARD))
+            .unwrap()
+            .monsters
+            .contains(&rat)
+    );
+    assert!(!w.room_state.get(&ROOM).unwrap().monsters.contains(&rat));
+    // a wild monster stays
+    assert_eq!(room_of(&w, wild), ARENA);
+    // the room left sees it go the stock way
+    let seen = crate::combat_flow::lines(&mut w, watcher).join("\n");
+    assert!(seen.contains("giant rat just left to the "), "{seen}");
+    lua::stop();
+}
+
+#[test]
+fn a_pet_catches_up_after_a_teleport() {
+    let mut w = world();
+    scripted(&mut w, SCRIPT);
+    let yard = with_yard(&mut w);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    call(&mut w, "tame", Tier::Action, k, rat);
+    silvermere_engine::movement::move_user::set_user_location(&mut w, k, yard, false);
+    crate::combat_flow::lines(&mut w, k);
+    owned::catch_up(&mut w);
+    assert_eq!(room_of(&w, rat), YARD);
+    let seen = crate::combat_flow::lines(&mut w, k).join("\n");
+    assert!(
+        seen.contains("giant rat follows Kasimir into the room"),
+        "{seen}"
+    );
+    // nothing more to do
+    owned::catch_up(&mut w);
+    assert_eq!(room_of(&w, rat), YARD);
+    lua::stop();
+}
+
+/// Fills every free monster place in `room` with wild rats.
+fn fill(w: &mut World, room: RoomKey) {
+    let free = w
+        .room_state
+        .get(&room)
+        .unwrap()
+        .monsters
+        .iter()
+        .filter(|m| m.0 == 0)
+        .count();
+    for i in 0..free {
+        spawn(w, RAT, room.room.0, 100 + i as u16);
+    }
+}
+
+#[test]
+fn a_pet_left_behind_leaves_by_default() {
+    let mut w = world();
+    scripted(&mut w, SCRIPT);
+    let yard = with_yard(&mut w);
+    fill(&mut w, yard);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    call(&mut w, "tame", Tier::Action, k, rat);
+    assert!(silvermere_engine::movement::move_user(&mut w, k, 0, 0));
+    assert!(!alive(&w, rat));
+    lua::stop();
+}
+
+#[test]
+fn a_hook_can_keep_a_pet_left_behind() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        &format!(
+            "{SCRIPT}
+             heard = 0
+             sm.on('pet_left_behind', function(pet, owner)
+               heard = heard + 1
+               return owner ~= nil and pet:owner() == owner
+             end)"
+        ),
+    );
+    let yard = with_yard(&mut w);
+    fill(&mut w, yard);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    call(&mut w, "tame", Tier::Action, k, rat);
+    silvermere_engine::movement::move_user::set_user_location(&mut w, k, yard, false);
+    owned::catch_up(&mut w);
+    owned::catch_up(&mut w);
+    // kept where it was, and heard about once while its owner stays put
+    assert_eq!(room_of(&w, rat), ARENA);
+    let heard: i64 = lua::host().unwrap().global("heard").unwrap();
+    assert_eq!(heard, 1);
+    // its owner comes back: it's with them again
+    silvermere_engine::movement::move_user::set_user_location(&mut w, k, ROOM, false);
+    owned::catch_up(&mut w);
+    assert!(owned::is_owned(&w, rat) && room_of(&w, rat) == ARENA);
+    assert!(w.owned_left_behind.is_empty());
+    lua::stop();
+}

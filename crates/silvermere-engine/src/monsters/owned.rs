@@ -13,11 +13,18 @@
 //! - **Never stored.** Its active-monster row is deleted when it becomes owned, and it's
 //!   left out of every row written while it's owned, rooms included, so a restart never
 //!   brings it back as a wild monster. Packs keep what they need in their own store.
+//! - **It goes where its owner goes.** Through the exit its owner took, whatever the exit
+//!   ([`follow_through`]), and after any other move (a teleport, a room spell, a map
+//!   change) at the end of the event ([`catch_up`]). None of the gates a wild monster has
+//!   apply. One that can't follow (the room has no free monster place) is left behind:
+//!   `pet_left_behind` hooks hear it, and it's despawned unless one keeps it.
 //! - **It leaves with its owner.** When the owner leaves the game, after the `logout`
 //!   hooks, any monster they still own is despawned.
 //!
 //! The owner is kept by user-id in [`World::owners`].
 
+use silvermere_text::Msg;
+use silvermere_types::enums::Direction;
 use silvermere_types::flags::ActiveMonsterFlags;
 use silvermere_types::ids::{ActiveMonsterId, MonsterNo, RoomKey, SessionId};
 
@@ -105,6 +112,7 @@ pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>
                 return false;
             }
             world.owners.remove(&n);
+            world.owned_left_behind.remove(&n);
             count_here(world, n);
             save_active_monster(world, n);
             if let Some(room) = room_of(world, n) {
@@ -307,5 +315,159 @@ pub fn strip_owned(world: &World, out: EngineOutput) -> Option<EngineOutput> {
             Some(EngineOutput::Persist(PersistRequest::RoomState(s)))
         }
         other => Some(other),
+    }
+}
+
+/// The room the player on `id` stands in.
+fn player_room(world: &World, id: SessionId) -> Option<RoomKey> {
+    world.session(id).and_then(|s| s.player()).map(|p| RoomKey {
+        map: p.map,
+        room: p.room,
+    })
+}
+
+/// Moves monster `n` into `to`, which needs a free monster place; false when it has none.
+/// Nothing is said.
+fn move_to(world: &mut World, n: ActiveMonsterId, to: RoomKey) -> bool {
+    let Some(from) = room_of(world, n) else {
+        return false;
+    };
+    let free = world
+        .room_state
+        .get(&to)
+        .is_some_and(|s| s.monsters.iter().any(|m| m.0 == 0));
+    if !free {
+        return false;
+    }
+    take_monster_from_room(world, from, n);
+    add_monster_to_room(world, to, n);
+    if let Some(m) = world.active_monsters.peek_mut(n) {
+        m.map = to.map;
+        m.room = to.room;
+    }
+    world.active_monsters.mark_dirty(n);
+    world.owned_left_behind.remove(&n);
+    true
+}
+
+/// The player on `id` walked from `from` through `dir`: the monsters they own there come
+/// along through the same exit, straight after them, with the stock lines of a monster
+/// leaving and arriving.
+pub fn follow_through(world: &mut World, id: SessionId, from: RoomKey, dir: Direction) {
+    let Some(to) = player_room(world, id) else {
+        return;
+    };
+    if to == from {
+        return;
+    }
+    for n in owned_by(world, id) {
+        if room_of(world, n) != Some(from) {
+            continue;
+        }
+        if !move_to(world, n, to) {
+            left_behind(world, n, Some(id));
+            continue;
+        }
+        let name = world
+            .active_monsters
+            .peek(n)
+            .map(|m| m.name.clone())
+            .unwrap_or_default();
+        super::move_monster::announce(world, &name, from, to, dir, None);
+    }
+}
+
+/// The session holding the character with `userid`, in the realm or not (in an editor,
+/// say); none when the character isn't loaded anywhere.
+fn holder_of(world: &World, userid: &str) -> Option<SessionId> {
+    world.session_ids().into_iter().find(|&id| {
+        world
+            .session(id)
+            .and_then(|s| s.player())
+            .is_some_and(|p| p.userid == userid)
+    })
+}
+
+/// Every owned monster not in its owner's room goes there: its owner was moved by something
+/// other than an exit (a teleport, a room spell, a map change, a summons). Run at the end of
+/// each event, before its output goes out. A monster whose owner isn't in the game is left
+/// behind.
+pub fn catch_up(world: &mut World) {
+    if world.owners.is_empty() {
+        return;
+    }
+    let pets: Vec<(ActiveMonsterId, String)> =
+        world.owners.iter().map(|(n, u)| (*n, u.clone())).collect();
+    for (n, userid) in pets {
+        // an earlier one's hook may have taken this one away
+        let Some(here) = room_of(world, n).filter(|_| is_owned(world, n)) else {
+            continue;
+        };
+        let Some(id) = holder_of(world, &userid) else {
+            left_behind(world, n, None);
+            continue;
+        };
+        // not in the realm for now (an editor): it waits
+        if !world.is_in_game(id) {
+            continue;
+        }
+        let Some(to) = player_room(world, id) else {
+            continue;
+        };
+        if to == here {
+            world.owned_left_behind.remove(&n);
+            continue;
+        }
+        if world.owned_left_behind.get(&n) == Some(&to) {
+            continue;
+        }
+        if !move_to(world, n, to) {
+            left_behind(world, n, Some(id));
+            continue;
+        }
+        let mon = world
+            .active_monsters
+            .peek(n)
+            .map(|m| m.name.clone())
+            .unwrap_or_default();
+        let who = world
+            .session(id)
+            .and_then(|s| s.player())
+            .map(|p| p.firstname.clone())
+            .unwrap_or_default();
+        crate::movement::exits::tell_room_all(
+            world,
+            here,
+            [None, None],
+            Msg::PetHurriesAfter {
+                mon: mon.clone(),
+                who: who.clone(),
+            },
+        );
+        crate::movement::exits::tell_room_all(
+            world,
+            to,
+            [None, None],
+            Msg::PetFollowsIn { mon, who },
+        );
+    }
+}
+
+/// Monster `n` couldn't follow its owner (on `owner`, or `None` when the owner isn't in the
+/// game): `pet_left_behind` hooks hear it. It's despawned unless a hook returned true and
+/// its owner is in the game, when it stays where it is until its owner moves on.
+fn left_behind(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>) {
+    let keep = crate::lua::on_pet_left_behind(world, n, owner);
+    // a hook may have despawned it or let it go
+    if !is_owned(world, n) {
+        return;
+    }
+    match owner.and_then(|id| player_room(world, id)) {
+        Some(room) if keep => {
+            world.owned_left_behind.insert(n, room);
+        }
+        _ => {
+            despawn(world, n);
+        }
     }
 }

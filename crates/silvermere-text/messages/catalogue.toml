@@ -1909,6 +1909,16 @@ text = "{@ANSI_CLRLINE}{@ANSI_YELLOW}{mon}{@ANSI_GREEN} just arrived from the {d
 pattern = "monster_arrives_generic"
 example = { mon = "giant rat", dir = "east" }
 
+[messages.pet_hurries_after]
+text = "{@ANSI_CLRLINE}{@ANSI_YELLOW}{mon}{@ANSI_GREEN} hurries after {who}.\r"
+example = { mon = "giant rat", who = "Devin" }
+note = "silvermere's own: an owned monster (a pet) leaves to catch up with its owner, who was moved by something other than an exit (design/pets.md)."
+
+[messages.pet_follows_in]
+text = "{@ANSI_CLRLINE}{@ANSI_YELLOW}{mon}{@ANSI_GREEN} follows {who} into the room.\r"
+example = { mon = "giant rat", who = "Devin" }
+note = "silvermere's own: an owned monster (a pet) catches up with its owner, who was moved by something other than an exit (design/pets.md)."
+
 [messages.poison_tick]
 text = "{@ANSI_CLRLINE}{@ANSI_BROWN}You feel ill.\r"
 pattern = "poison_tick"
