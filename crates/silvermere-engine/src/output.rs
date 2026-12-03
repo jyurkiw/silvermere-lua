@@ -78,6 +78,11 @@ impl OutputBatch {
         self.reprompt = false;
     }
 
+    /// Whether the last item queued is a prompt: text sent now would follow it on its line.
+    pub fn ends_with_prompt(&self) -> bool {
+        matches!(self.items.last(), Some(Item::Prompt(_)))
+    }
+
     /// Appends a prompt sent as one message with the item before it.
     pub fn push_joined_prompt(&mut self, state: Option<PromptState>) {
         self.joined.push(self.items.len());
