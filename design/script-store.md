@@ -145,7 +145,8 @@ Each step is a small PR with its own tests.
 
 - **Per-item values.** A stock item is an item number and its uses left; two swords of the same kind can't be told apart, so there's nowhere to keep "this sword has +2 fire". That needs item instances in the engine, a design of its own.
 - **Per-room values.** World values keyed by room (`'room:3:1204'`) cover most uses until there's a reason for more.
-- **Queries across characters**, such as "every character with a pet". A leaderboard or an index is kept as a world value by the script that needs it.
+- **Queries across characters**, such as "every character with a pet". A leaderboard or an index is kept as a world value by the script that needs it, or in a mod's own tables ([mod-tables.md](mod-tables.md)).
+- **Tables of a mod's own**, beside silvermere's: designed in [mod-tables.md](mod-tables.md).
 - **Admin views.** The admin API doesn't show script values yet. A read-only endpoint is a natural later step.
 
 ## Decisions
