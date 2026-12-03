@@ -253,6 +253,23 @@ impl ActiveMonsters {
         self.touch_raw(n.0 as u32)
     }
 
+    /// Pins monster `n` in the cache and brings it in: it's never pushed out
+    /// ([`MonsterCache`], design/pets.md). Lost at a restart.
+    pub fn pin(&self, n: ActiveMonsterId) {
+        self.cache.borrow_mut().pin(n.0 as u32);
+        self.touch(n);
+    }
+
+    /// Unpins monster `n`: it comes and goes like any other.
+    pub fn unpin(&self, n: ActiveMonsterId) {
+        self.cache.borrow_mut().unpin(n.0 as u32);
+    }
+
+    /// Whether monster `n` is pinned.
+    pub fn is_pinned(&self, n: ActiveMonsterId) -> bool {
+        self.cache.borrow().is_pinned(n.0 as u32)
+    }
+
     /// [`Self::touch`] with a raw 32-bit number, for callers that
     /// pass a number cut to 16 bits and sign-extended.
     pub fn touch_raw(&self, monnum: u32) -> Lookup {

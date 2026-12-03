@@ -457,3 +457,74 @@ fn a_hook_can_keep_a_pet_left_behind() {
     assert!(w.owned_left_behind.is_empty());
     lua::stop();
 }
+
+// ---- pinning (step 3) ----
+
+#[test]
+fn an_owned_monster_stays_in_the_cache() {
+    let mut w = world();
+    scripted(&mut w, SCRIPT);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    // a cache of 4 + 1 slots
+    *w.active_monsters.cache_mut() = silvermere_engine::monsters::cache::MonsterCache::new(4);
+    let rat = counted_rat(&mut w);
+    call(&mut w, "tame", Tier::Action, k, rat);
+    assert!(w.active_monsters.is_pinned(rat));
+    assert!(w.active_monsters.cache().slot_of(rat).is_some());
+    // a wild monster in the cache too
+    let wild = spawn(&mut w, RAT, ARENA, 2);
+    w.active_monsters.touch(wild);
+    // more live monsters than the cache holds pass through it
+    let free = w
+        .room_state
+        .get(&ROOM)
+        .unwrap()
+        .monsters
+        .iter()
+        .filter(|m| m.0 == 0)
+        .count();
+    for i in 0..free {
+        let m = spawn(&mut w, RAT, ARENA, 3 + i as u16);
+        w.active_monsters.touch(m);
+    }
+    assert!(w.active_monsters.cache().slot_of(rat).is_some());
+    // the wild one was pushed out
+    assert!(w.active_monsters.cache().slot_of(wild).is_none());
+    // made wild again it comes and goes like any other
+    call(&mut w, "release", Tier::Action, k, rat);
+    assert!(!w.active_monsters.is_pinned(rat));
+    lua::stop();
+}
+
+#[test]
+fn a_script_pins_and_unpins_a_monster() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('pin', function(p, m) local ok = m:pin() return { ok, m.pinned } end)
+         sm.on('unpin', function(p, m) local ok = m:unpin() return { ok, m.pinned } end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    let pair = |v: Value| {
+        let Value::Table(t) = v else { panic!("{v:?}") };
+        (t.get::<bool>(1).unwrap(), t.get::<bool>(2).unwrap())
+    };
+    assert_eq!(
+        pair(call(&mut w, "pin", Tier::Action, k, rat)),
+        (true, true)
+    );
+    assert!(w.active_monsters.cache().slot_of(rat).is_some());
+    assert_eq!(
+        pair(call(&mut w, "unpin", Tier::Action, k, rat)),
+        (true, false)
+    );
+    // a blow hook may not
+    assert_eq!(call(&mut w, "pin", Tier::Blow, k, rat), Value::Nil);
+    assert!(!w.active_monsters.is_pinned(rat));
+    // gone, it's unpinned
+    call(&mut w, "pin", Tier::Action, k, rat);
+    silvermere_engine::monsters::owned::despawn(&mut w, rat);
+    assert!(!w.active_monsters.is_pinned(rat));
+    lua::stop();
+}

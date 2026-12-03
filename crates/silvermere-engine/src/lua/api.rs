@@ -286,6 +286,8 @@ end
 function Monster.despawn(m, reason)
   return op('despawn', rawget(m, 'id'), reason ~= nil and tostring(reason) or nil)
 end
+function Monster.pin(m) return op('pin', rawget(m, 'id'), true) end
+function Monster.unpin(m) return op('pin', rawget(m, 'id'), false) end
 function Monster.level_value(m) return op('monster_get', rawget(m, 'id'), 'level_value') end
 function Player.pets(p)
   local out = {}
@@ -369,7 +371,7 @@ fn tier_needed(op: &str) -> Tier {
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
-        "set_owner" | "despawn" | "spawn" => Tier::Action,
+        "set_owner" | "despawn" | "spawn" | "pin" => Tier::Action,
         // a saved value is a database write: not on every blow
         "saved_set" | "saved_world_set" => Tier::Action,
         _ => Tier::Event,
@@ -649,6 +651,19 @@ impl Host for EngineHost<'_> {
                     },
                 };
                 crate::monsters::owned::set_owner(w, mon, owner).into_lua_multi(lua)
+            }
+            "pin" => {
+                let mon = monster_arg(lua, &args, op)?;
+                let on: bool = arg(lua, &args, 1, op)?;
+                if w.active_monsters.peek(mon).is_none() {
+                    return false.into_lua_multi(lua);
+                }
+                if on {
+                    w.active_monsters.pin(mon);
+                } else {
+                    w.active_monsters.unpin(mon);
+                }
+                true.into_lua_multi(lua)
             }
             "despawn" => {
                 let mon = monster_arg(lua, &args, op)?;
@@ -1111,6 +1126,7 @@ fn monster_field(
         "maxhp" => int(i64::from(m.maxhp)),
         "map" => int(i64::from(m.map.0)),
         "room" => int(i64::from(m.room.0)),
+        "pinned" => w.active_monsters.is_pinned(m.number).into_lua(lua),
         // the kind's stock experience value, for packs that rank monsters
         "level_value" => int(w.monsters.get(&m.knownnum).map_or(0, |k| i64::from(k.exp))),
         "down" => m

@@ -217,7 +217,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `p:extra_blow{ target, weapon, hit_pct, damage_pct, crit_add }`: one blow outside the round. Returns `{ outcome, damage, killed }`.
   - `p:counter{ ... }`: the same blow, made after the monster's attack ends.
 - **Monsters:** `sm.monster(id)`.
-  - **Fields:** `name`, `number`, `level`, `hp`, `maxhp`, `map`, `room`, `down`. A dead monster reads `nil`.
+  - **Fields:** `name`, `number`, `level`, `hp`, `maxhp`, `map`, `room`, `down`, `pinned`. A dead monster reads `nil`.
   - `m:knock_down(rounds)` and `m:stun(rounds)`: a stunned monster loses its rounds.
   - `m:damage{ amount, element, by }`:
     - `element` is one of `cold`, `fire`, `stone`, `poison`, `water` or `lightning`, cut by the monster's resistance.
@@ -226,6 +226,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `m:drop(item)`: leaves an item in the monster's room.
   - `m:level_value()`: its kind's stock experience value, for packs that rank monsters.
   - `m:owner()`, `m:set_owner(p)` and `m:despawn(reason)`: [owned monsters](#owned-monsters).
+  - `m:pin()` and `m:unpin()`: keep a monster in the active-monster cache, so it goes on acting with no player near, a trade caravan say. Returns whether the monster is there. [Below](#staying-active).
 - **Records:**
   - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.
   - `sm.spell(n)`: `name`, `short`, `energy`, `mana`, `diff`, `level`, `type`, `target`, `element`, `damages`.
@@ -249,7 +250,7 @@ A clause that returns `false` stops the line, as a failed check does.
 | reading fields, `tell`, `say_room`, `carries`, `wearing`, `monsters_here`, `mod`, `knock_down`, `stun`, `counter` | Blow |
 | `give`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
 | `owner`, `pets`, `level_value` | Blow |
-| `set_owner`, `despawn`, `sm.spawn` | Action |
+| `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin` | Action |
 
 ### Owned monsters
 
@@ -269,10 +270,17 @@ What owning changes:
 | Killed | drops, experience to the killer, `monster_loot` | nothing: no drops, no experience, no `monster_loot` |
 | Moving | wanders, hunts, follows a group leader, through the exits monsters may take | only with its owner: through the exit they took, whatever its kind, or after any other move (a teleport, a room spell, a map change, a summons) at the end of the event |
 | Fighting | picks fights | picks no fights by the stock rules |
+| Active-monster cache | comes and goes | pinned ([below](#staying-active)) |
 | Stored | its row in `active_monsters` | never: its row is deleted, and rooms are written without it. A restart doesn't bring it back |
 | Owner leaves the game | — | despawned, after the `logout` hooks. A pack keeps what it needs in its store and brings the pet back with `sm.spawn` at `login` |
 
 A pet that follows through an exit leaves and arrives with the stock monster lines. One that catches up after another kind of move is announced with "giant rat hurries after Devin." in the room it leaves and "giant rat follows Devin into the room." where it arrives.
+
+#### Staying active
+
+Only the monsters in the active-monster cache act: `game.buffers.monsbuf` slots ([config.md](config.md)), which monsters come into when something looks them up (a room display, a fight, a spell) and are pushed out of to make room. A **pinned** monster is never pushed out. Owned monsters are pinned from the moment they're owned until they're wild again or gone (`m:set_owner(nil)` unpins, even a monster a script also pinned). `m:pin()` pins any monster. Pins are lost at a restart.
+
+Pinned monsters take slots like any other, so a realm with many pets in play may want a bigger `monsbuf`. When every slot a monster could go in holds a pinned monster, the cache is too small, and a pinned monster is pushed out after all.
 
 An owned monster that can't follow (its owner's room has no free monster place, or its owner isn't in the game) is **left behind**: `pet_left_behind(pet, owner)` hooks run. If one returns `true` and the owner is in the game, the pet stays where it is and tries again once its owner moves somewhere else; otherwise it's despawned.
 
@@ -283,4 +291,4 @@ These are gaps in the first version, which was built for the War Mage and the Ar
 - Blows between players, and between monsters, don't run the `fighter` and `blow` hooks.
 - `monster_loot` can add drops but not take away the stock ones.
 - An admin world reload re-applies the definitions but not script help topics. TOPICS doesn't list script topics.
-- Pets are partly built: owned monsters and following are in; fighting beside their owner and the rest of [design/pets.md](../design/pets.md) come next.
+- Pets are partly built: owned monsters, following and pinning are in; fighting beside their owner and the rest of [design/pets.md](../design/pets.md) come next.
