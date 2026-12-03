@@ -108,8 +108,14 @@ version = "1.2.0"
 description = "The Armsman: tactics and maneuvers"
 requires = ">=1"               # the script API versions it works with; ">=1, <3" for a range
 depends = ["armsman-weapons"]  # other packs it needs
+
+[settings]                     # the pack's own settings, any TOML
+change_rounds = 5
+[settings.bonus]
+per_level_pct = 4
 ```
 
+- **Its settings:** `sm.settings()` returns the calling pack's `[settings]` as a Lua table: strings, numbers, booleans, lists (arrays) and tables, with dates as text. A sysop changes a pack's numbers there without touching its scripts. Each call returns a fresh copy, so changing it changes nothing. It works at load time and in hooks. A loose script gets an empty table. `sm.settings('armsman')` reads another pack's settings. The settings are read at start, with the scripts, so a change takes a restart (or a script reload).
 - **Its own names:** `sm.id.item('throwing_axe')` in a file of the `armsman-weapons` pack is `armsman-weapons:throwing_axe` in `ids.lock`. Two packs can each name a record the same. A pack names another's record in full: `sm.id.item('armsman-weapons:mjolnir')`. A script's pack is the folder it's in, worked out at each call, so a hook that names a record during play gets its own pack too.
 - **Moving a loose script into a pack** keeps its numbers. The first time a pack asks for a name the lock only has bare (`class armsman = 21`), the pack takes it over (`class armsman:armsman = 21`), so characters keep their class and items. A bare name a loose script still uses stays with it.
 - **The checks:** before any script runs, at start and in `scripts check`, each folder under `scripts/packs/` must have a `pack.toml` whose `name` is the folder. `requires` must include this build's script API version (1), and every pack in `depends` must be installed. Any problem stops the start, naming the pack.
