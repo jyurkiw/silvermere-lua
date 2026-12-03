@@ -39,7 +39,7 @@ local player_mt = {
 local function player(id) return setmetatable({ id = id }, player_mt) end
 sm.player = player
 
-function Player.tell(p, text) op('tell', rawget(p, 'id'), tostring(text)) end
+function Player.tell(p, text, colour) op('tell', rawget(p, 'id'), tostring(text), colour) end
 function Player.wearing(p, location) return op('wearing', rawget(p, 'id'), location) end
 function Player.carries(p) return op('carried', rawget(p, 'id')) end
 
@@ -390,6 +390,24 @@ fn monster_arg(
 }
 
 /// The lowest tier an operation may run at: reading and telling are allowed in any hook.
+/// A script's line in `colour` (`p:tell(text, colour)`): none, or red, yellow, green, cyan
+/// or white. Any other name is an error, so a misspelt colour is found at once.
+fn coloured_text(colour: Option<&str>, text: String) -> Result<Msg, String> {
+    Ok(match colour {
+        None => Msg::ScriptText { text },
+        Some("red") => Msg::ScriptTextRed { text },
+        Some("yellow") => Msg::ScriptTextYellow { text },
+        Some("green") => Msg::ScriptTextGreen { text },
+        Some("cyan") => Msg::ScriptTextCyan { text },
+        Some("white") => Msg::ScriptTextWhite { text },
+        Some(other) => {
+            return Err(format!(
+                "tell: no colour '{other}' (red, yellow, green, cyan or white)"
+            ));
+        }
+    })
+}
+
 fn tier_needed(op: &str) -> Tier {
     match op {
         "player_get" | "players" | "tell" | "say_room" | "saved_get" | "saved_keys"
@@ -458,6 +476,9 @@ impl Host for EngineHost<'_> {
             "tell" => {
                 let id = session_arg(lua, &args, op)?;
                 let text: String = arg(lua, &args, 1, op)?;
+                let colour: Option<String> = arg(lua, &args, 2, op)?;
+                let msg = coloured_text(colour.as_deref(), text)
+                    .map_err(silvermere_script::mlua::Error::runtime)?;
                 // a line between commands (a hook in a fight) starts on its own line, as
                 // the game's own do: the prompt waiting before it is cleared first
                 if let Some(s) = w.session_mut(id)
@@ -465,7 +486,7 @@ impl Host for EngineHost<'_> {
                 {
                     s.output.push(Msg::Clrline);
                 }
-                tell_user(w, id, Msg::ScriptText { text });
+                tell_user(w, id, msg);
                 ().into_lua_multi(lua)
             }
             "say_room" => {

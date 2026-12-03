@@ -320,3 +320,35 @@ fn a_tell_after_a_prompt_starts_its_own_line() {
     assert!(!raw.contains("\x1b[79D"), "{raw:?}");
     lua::stop();
 }
+
+// p:tell(text, colour) colours the line, and the colour ends with it; a colour the game
+// doesn't offer is the script's error.
+#[test]
+fn a_tell_can_be_coloured() {
+    use crate::combat_flow::{kang, lines, raw, world};
+    let mut w = world();
+    scripted(
+        &mut w,
+        &[(
+            "t.lua",
+            "sm.on('ping', function(p, colour) p:tell('No.', colour) end)",
+        )],
+    );
+    let id = kang(&mut w, "Kasimir", MessageLevel::High);
+    lines(&mut w, id);
+    let ping = |w: &mut World, colour: Option<&'static str>| {
+        lua::fire(w, "ping", Tier::Event, |h, lua| {
+            (h.player(id)?, colour).into_lua_multi(lua)
+        })
+    };
+    ping(&mut w, Some("red"));
+    assert_eq!(raw(&mut w, id), "\x1b[1;31mNo.\x1b[0;37;40m\r\n");
+    ping(&mut w, Some("green"));
+    assert_eq!(raw(&mut w, id), "\x1b[0;32mNo.\x1b[0;37;40m\r\n");
+    ping(&mut w, None);
+    assert_eq!(raw(&mut w, id), "No.\r\n");
+    // a misspelt colour: nothing is told, and the hook's error names the colour
+    ping(&mut w, Some("crimson"));
+    assert_eq!(raw(&mut w, id), "");
+    lua::stop();
+}

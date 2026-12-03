@@ -1000,6 +1000,31 @@ text = "{text}\r"
 example = { text = "You strike with steel and spell!" }
 note = "A line a Lua script sends to a player (sm.tell, a room line): the script's own words, not the original's."
 
+[messages.script_text_red]
+text = "{@ANSI_LTRED}{text}{@ANSI_NORMAL}\r"
+example = { text = "The dire wolf ignores your offer of friendship." }
+note = "A script's line in red, as the game's refusals are (p:tell(text, 'red')); the colour ends with the line."
+
+[messages.script_text_yellow]
+text = "{@ANSI_YELLOW}{text}{@ANSI_NORMAL}\r"
+example = { text = "You set your feet for a crushing strike." }
+note = "A script's line in yellow (p:tell(text, 'yellow')); the colour ends with the line."
+
+[messages.script_text_green]
+text = "{@ANSI_GREEN}{text}{@ANSI_NORMAL}\r"
+example = { text = "The giant rat accepts your friendship." }
+note = "A script's line in green (p:tell(text, 'green')); the colour ends with the line."
+
+[messages.script_text_cyan]
+text = "{@ANSI_CYAN}{text}{@ANSI_NORMAL}\r"
+example = { text = "You take up Aggressive Tactics." }
+note = "A script's line in cyan (p:tell(text, 'cyan')); the colour ends with the line."
+
+[messages.script_text_white]
+text = "{@ANSI_WHITE}{text}{@ANSI_NORMAL}\r"
+example = { text = "Your pet Fang has died." }
+note = "A script's line in white (p:tell(text, 'white')); the colour ends with the line."
+
 [messages.help_topics_head]
 text = "{@ANSI_NORMAL}The following help topics are currently available: \r"
 pattern = "help_topics"
