@@ -370,6 +370,15 @@ pub fn on_level_changed(world: &mut World, id: crate::SessionId, old: u16, new: 
     });
 }
 
+/// A resting player's rest tick came round (every 21st fast tick, when a resting player
+/// heals): `rested(player)` hooks, where a pack can heal what rests with them. It fires
+/// whether or not the player was hurt.
+pub fn on_rested(world: &mut World, id: crate::SessionId) {
+    fire(world, "rested", Tier::Event, |h, lua| {
+        h.player(id)?.into_lua_multi(lua)
+    });
+}
+
 /// An owned monster couldn't follow its owner: `pet_left_behind(pet, owner)` hooks, the
 /// owner nil when they aren't in the game. True when a hook returned true: keep it.
 pub fn on_pet_left_behind(

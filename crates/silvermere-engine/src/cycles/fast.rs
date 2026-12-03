@@ -95,7 +95,7 @@ pub fn direction_player_travelling(
 
 /// While resting, every 21st fast tick heals the slow amount
 /// tripled ([`regen::rest_hp_regen`]), never above the maximum, and the prompt is sent
-/// again (also at full hit points).
+/// again (also at full hit points). Then the `rested` hooks run.
 fn rest_tick(world: &mut World, id: SessionId) {
     let Some(s) = world.sessions.get_mut(&id) else {
         return;
@@ -123,6 +123,7 @@ fn rest_tick(world: &mut World, id: SessionId) {
         }
     }
     prompt(world, id);
+    crate::lua::on_rested(world, id);
 }
 
 /// While meditating, every 15th fast tick restores the slow mana

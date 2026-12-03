@@ -66,6 +66,11 @@ function Monster.damage(m, spec)
   return op('damage', rawget(m, 'id'), spec.amount or 0, spec.element, by)
 end
 
+function Monster.heal(m, amount)
+  if math.type(amount) ~= 'integer' or amount < 0 then error('m:heal(whole number, 0 or more)', 2) end
+  return op('monster_heal', rawget(m, 'id'), amount)
+end
+
 local function blow_opts(spec)
   spec = spec or {}
   local t = spec.target
@@ -422,6 +427,7 @@ fn tier_needed(op: &str) -> Tier {
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
         "spell_get" | "item_available" => Tier::Blow,
         "give_item" | "drop_item" => Tier::Action,
+        "monster_heal" => Tier::Action,
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
@@ -565,6 +571,23 @@ impl Host for EngineHost<'_> {
                     super::combat::knock_down(w, n, rounds);
                 }
                 ().into_lua_multi(lua)
+            }
+            "monster_heal" => {
+                let n = monster_arg(lua, &args, op)?;
+                let amount: i64 = arg(lua, &args, 1, op)?;
+                let amount = amount.clamp(0, i64::from(i16::MAX)) as i16;
+                let Some(m) = w.active_monsters.peek_mut(n) else {
+                    return 0.into_lua_multi(lua);
+                };
+                let before = m.hp;
+                if m.hp < m.maxhp {
+                    m.hp = m.hp.saturating_add(amount).min(m.maxhp);
+                }
+                let healed = i64::from(m.hp - before);
+                if healed > 0 {
+                    w.active_monsters.mark_dirty(n);
+                }
+                healed.into_lua_multi(lua)
             }
             "damage" => {
                 let n = monster_arg(lua, &args, op)?;
@@ -1283,6 +1306,8 @@ fn monster_field(
         "level" => int(i64::from(m.level)),
         "hp" => int(i64::from(m.hp)),
         "maxhp" => int(i64::from(m.maxhp)),
+        // hit points it heals each slow tick (every 30 seconds)
+        "hpregen" => int(i64::from(m.hpregen)),
         "ac" => int(i64::from(m.ac)),
         "dr" => int(i64::from(m.dr)),
         "map" => int(i64::from(m.map.0)),
