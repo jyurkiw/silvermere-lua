@@ -666,12 +666,26 @@ impl Host for EngineHost<'_> {
                     )));
                 }
                 let raw = args.get(2).cloned().unwrap_or(Value::Nil);
-                let value = silvermere_script::saved::encode(&raw).map_err(|e| {
+                let limits = w.script_store_limits;
+                let value = silvermere_script::saved::encode(&raw, limits.value).map_err(|e| {
                     silvermere_script::mlua::Error::runtime(format!("sm.saved: {}: {e}", key.bare))
                 })?;
                 let Some(account) = account_of(w, id) else {
                     return ().into_lua_multi(lua);
                 };
+                if let Some(v) = &value {
+                    let empty = std::collections::BTreeMap::new();
+                    let map = w.script_state.get(&account).unwrap_or(&empty);
+                    check_total(
+                        map,
+                        &key,
+                        v,
+                        limits.per_character,
+                        "sm.saved",
+                        "this character",
+                        "character_kb",
+                    )?;
+                }
                 // a pack writing a key it never read still takes the bare one's place
                 let take = key.takes_over(w, account);
                 if key.pack.is_none() {
@@ -708,12 +722,24 @@ impl Host for EngineHost<'_> {
                     )));
                 }
                 let raw = args.get(1).cloned().unwrap_or(Value::Nil);
-                let value = silvermere_script::saved::encode(&raw).map_err(|e| {
+                let limits = w.script_store_limits;
+                let value = silvermere_script::saved::encode(&raw, limits.value).map_err(|e| {
                     silvermere_script::mlua::Error::runtime(format!(
                         "sm.saved_world: {}: {e}",
                         key.bare
                     ))
                 })?;
+                if let Some(v) = &value {
+                    check_total(
+                        &w.script_world_state,
+                        &key,
+                        v,
+                        limits.per_world,
+                        "sm.saved_world",
+                        "the world",
+                        "world_kb",
+                    )?;
+                }
                 let changed = match &value {
                     Some(v) => {
                         w.script_world_state
@@ -833,6 +859,45 @@ fn scoped_key(scope: &Option<String>, k: &str) -> Option<String> {
         (None, None) => Some(k.to_string()),
         _ => None,
     }
+}
+
+/// Refuses setting `key` to `value` when the pack's values in `map` (a loose script's: the
+/// bare keys) would then be more than `max` bytes, keys and values together. A write that
+/// doesn't grow the total is let through, so values saved under a higher limit can still
+/// shrink.
+fn check_total(
+    map: &std::collections::BTreeMap<String, String>,
+    key: &SavedKey,
+    value: &str,
+    max: usize,
+    what: &str,
+    whose: &str,
+    setting: &str,
+) -> silvermere_script::mlua::Result<()> {
+    let mut before = 0;
+    let mut old = 0;
+    for (k, v) in map {
+        if scoped_key(&key.pack, k).is_none() {
+            continue;
+        }
+        before += k.len() + v.len();
+        if *k == key.stored {
+            old = k.len() + v.len();
+        }
+    }
+    let after = before - old + key.stored.len() + value.len();
+    if after > max && after > before {
+        let owner = match &key.pack {
+            Some(p) => format!("pack `{p}`'s"),
+            None => "loose scripts'".to_string(),
+        };
+        return Err(silvermere_script::mlua::Error::runtime(format!(
+            "{what}: {}: {owner} values for {whose} would be {after} bytes, and the most is {} ([scripts.store] {setting})",
+            key.bare,
+            silvermere_script::saved::size_text(max)
+        )));
+    }
+    Ok(())
 }
 
 /// Moves the bare key's value to the pack's key, and returns it.

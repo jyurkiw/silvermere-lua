@@ -9,15 +9,47 @@
 use mlua::{Lua, Table, Value};
 use serde_json::{Map, Number, Value as Json};
 
-/// The most an encoded value may be, in bytes.
+/// The most an encoded value may be by default, in bytes.
 pub const MAX_VALUE: usize = 64 * 1024;
+
+/// How much the scripts may save (`[scripts.store]`), in bytes. A total counts each key as
+/// stored (with its pack's name) and its encoded value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// One encoded value.
+    pub value: usize,
+    /// One pack's values for one character (a loose script's bare keys count as one pack).
+    pub per_character: usize,
+    /// One pack's values for the whole world.
+    pub per_world: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            value: MAX_VALUE,
+            per_character: 256 * 1024,
+            per_world: 4 * 1024 * 1024,
+        }
+    }
+}
+
+/// `bytes` for people: whole KiB when it is, bytes otherwise.
+pub fn size_text(bytes: usize) -> String {
+    if bytes >= 1024 && bytes.is_multiple_of(1024) {
+        format!("{} KiB", bytes / 1024)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
 
 /// How deep tables may nest.
 pub const MAX_DEPTH: usize = 16;
 
 /// The text for `value`, or `None` for nil (which removes the key). The error says what
-/// can't be saved and where in the value it is (`pet.knows[2]`).
-pub fn encode(value: &Value) -> Result<Option<String>, String> {
+/// can't be saved and where in the value it is (`pet.knows[2]`), or that the text would be
+/// longer than `max` bytes.
+pub fn encode(value: &Value, max: usize) -> Result<Option<String>, String> {
     let text = match value {
         Value::Nil => return Ok(None),
         Value::Boolean(b) => if *b { "b1" } else { "b0" }.to_string(),
@@ -36,10 +68,11 @@ pub fn encode(value: &Value) -> Result<Option<String>, String> {
         }
         other => return Err(format!("a {} can't be saved", other.type_name())),
     };
-    if text.len() > MAX_VALUE {
+    if text.len() > max {
         return Err(format!(
-            "the value is {} bytes, and the most is {MAX_VALUE}",
-            text.len()
+            "the value is {} bytes, and the most is {} ([scripts.store] value_kb)",
+            text.len(),
+            size_text(max)
         ));
     }
     Ok(Some(text))
@@ -209,7 +242,18 @@ mod tests {
 
     fn enc(lua: &Lua, code: &str) -> Result<Option<String>, String> {
         let v: Value = lua.load(code).eval().unwrap();
-        encode(&v)
+        encode(&v, MAX_VALUE)
+    }
+
+    #[test]
+    fn the_value_limit_is_the_callers() {
+        let lua = Lua::new();
+        let v: Value = lua.load("string.rep('x', 100)").eval().unwrap();
+        assert!(encode(&v, 101).is_ok());
+        let e = encode(&v, 100).unwrap_err();
+        assert!(e.contains("101 bytes") && e.contains("value_kb"), "{e}");
+        assert_eq!(size_text(64 * 1024), "64 KiB");
+        assert_eq!(size_text(100), "100 bytes");
     }
 
     #[test]
@@ -286,6 +330,6 @@ mod tests {
         let deep = format!("{}1{}", "{".repeat(17), "}".repeat(17));
         assert!(err(&deep).contains("nest deeper than 16"));
         assert!(enc(&lua, &format!("{}1{}", "{".repeat(16), "}".repeat(16))).is_ok());
-        assert!(err("string.rep('x', 70000)").contains("and the most is 65536"));
+        assert!(err("string.rep('x', 70000)").contains("and the most is 64 KiB"));
     }
 }

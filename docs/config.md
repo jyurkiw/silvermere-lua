@@ -238,6 +238,9 @@ The daily backup the server takes, and the command run after each backup
 | `scripts.budgets.action` | `SILVERMERE_SCRIPTS__BUDGETS__ACTION` | `100000` | The same, for hooks that run on a player's action: commands, `can_use`, `cast`, `swing`, `counter`. | — |
 | `scripts.budgets.event` | `SILVERMERE_SCRIPTS__BUDGETS__EVENT` | `1000000` | The same, for hooks that run on world events: `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `lua` clauses. | — |
 | `scripts.budgets.load` | `SILVERMERE_SCRIPTS__BUDGETS__LOAD` | `10000000` | The same, for running a script file's top level at start. | — |
+| `scripts.store.value_kb` | `SILVERMERE_SCRIPTS__STORE__VALUE_KB` | `64` | The most one saved value (`sm.saved`, `sm.saved_world`) may be, in KiB. A bigger value is refused with an error and nothing changes. At least 1. See [scripting.md](scripting.md). | — |
+| `scripts.store.character_kb` | `SILVERMERE_SCRIPTS__STORE__CHARACTER_KB` | `256` | The most one pack may save for one character, keys and values together, in KiB. Loose scripts' keys count as one pack. A write past it is refused; a write that shrinks the total always goes through. At least 1. | — |
+| `scripts.store.world_kb` | `SILVERMERE_SCRIPTS__STORE__WORLD_KB` | `4096` | The same, for one pack's `sm.saved_world` values. | — |
 | `scripts.packs.default_host` | `SILVERMERE_SCRIPTS__PACKS__DEFAULT_HOST` | `"https://github.com"` | Where `silvermere scripts install owner/repo` fetches from when the source names no host. Other hosts are named in the source (`gitlab.com/owner/repo`), or set up by name under `[scripts.packs.hosts.NAME]` with `url`, and optionally `kind` (`github`, `gitea`, `gitlab`, `bitbucket`) and `token_env` (the environment variable holding a token). See [scripting.md](scripting.md#packs). | — |
 
 ## Original options with no key
