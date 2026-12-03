@@ -1067,3 +1067,23 @@ fn a_bonus_stays_on_top_of_a_reloaded_kind() {
     assert_eq!(hp(&w, pet), (60, 60));
     lua::stop();
 }
+
+#[test]
+fn a_script_reads_a_monsters_armour() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('armour', function(p, m) return { m.ac, m.dr } end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    {
+        let m = w.active_monsters.peek_mut(rat).unwrap();
+        (m.ac, m.dr) = (7, 3);
+    }
+    let Value::Table(t) = call(&mut w, "armour", Tier::Blow, k, rat) else {
+        panic!("armour")
+    };
+    assert_eq!((t.get::<i64>(1).unwrap(), t.get::<i64>(2).unwrap()), (7, 3));
+    lua::stop();
+}
