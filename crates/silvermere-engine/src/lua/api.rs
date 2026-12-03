@@ -272,6 +272,34 @@ function sm.loot.drop(m, name)
   return nil
 end
 function Monster.drop(m, item) return op('drop_item', rawget(m, 'id'), item) end
+
+-- owned monsters (design/pets.md): the engine's part of pets
+function Monster.owner(m)
+  local id = op('monster_owner', rawget(m, 'id'))
+  if id == nil then return nil end
+  return player(id)
+end
+function Monster.set_owner(m, p)
+  if p ~= nil and type(p) ~= 'table' then error('m:set_owner(player or nil)', 2) end
+  return op('set_owner', rawget(m, 'id'), p and rawget(p, 'id'))
+end
+function Monster.despawn(m, reason)
+  return op('despawn', rawget(m, 'id'), reason ~= nil and tostring(reason) or nil)
+end
+function Monster.level_value(m) return op('monster_get', rawget(m, 'id'), 'level_value') end
+function Player.pets(p)
+  local out = {}
+  for i, n in ipairs(op('player_pets', rawget(p, 'id'))) do out[i] = monster(n) end
+  return out
+end
+function sm.spawn(spec)
+  if type(spec) ~= 'table' or type(spec.monster) ~= 'number' or type(spec.owner) ~= 'table' then
+    error('sm.spawn{ monster = number, owner = player, map = n, room = n, hp = n }', 2)
+  end
+  local n = op('spawn', spec.monster, rawget(spec.owner, 'id'), spec.map, spec.room, spec.hp)
+  if n == nil then return nil end
+  return monster(n)
+end
 function Player.give(p, item) return op('give_item', rawget(p, 'id'), item) end
 
 local sessions = {}
@@ -333,12 +361,15 @@ fn tier_needed(op: &str) -> Tier {
         "player_get" | "players" | "tell" | "say_room" | "saved_get" | "saved_keys"
         | "saved_world_get" | "saved_world_keys" | "wearing" | "carried"
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
+        | "monster_owner" | "player_pets"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
         "spell_get" | "item_available" => Tier::Blow,
         "give_item" | "drop_item" => Tier::Action,
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
+        // owned monsters come and go
+        "set_owner" | "despawn" | "spawn" => Tier::Action,
         // a saved value is a database write: not on every blow
         "saved_set" | "saved_world_set" => Tier::Action,
         _ => Tier::Event,
@@ -592,6 +623,84 @@ impl Host for EngineHost<'_> {
                 let n: i64 = arg(lua, &args, 0, op)?;
                 let key: String = arg(lua, &args, 1, op)?;
                 monster_field(w, lua, n, &key)?.into_lua_multi(lua)
+            }
+            "monster_owner" => {
+                let mon = monster_arg(lua, &args, op)?;
+                crate::monsters::owned::owner_session(w, mon)
+                    .map(|s| i64::from(s.0))
+                    .into_lua_multi(lua)
+            }
+            "player_pets" => {
+                let id = session_arg(lua, &args, op)?;
+                let ids: Vec<i64> = crate::monsters::owned::owned_by(w, id)
+                    .into_iter()
+                    .map(|n| i64::from(n.0))
+                    .collect();
+                ids.into_lua_multi(lua)
+            }
+            "set_owner" => {
+                let mon = monster_arg(lua, &args, op)?;
+                let owner: Option<i64> = arg(lua, &args, 1, op)?;
+                let owner = match owner {
+                    None => None,
+                    Some(n) => match u16::try_from(n) {
+                        Ok(n) => Some(SessionId(n)),
+                        Err(_) => return false.into_lua_multi(lua),
+                    },
+                };
+                crate::monsters::owned::set_owner(w, mon, owner).into_lua_multi(lua)
+            }
+            "despawn" => {
+                let mon = monster_arg(lua, &args, op)?;
+                let reason: Option<String> = arg(lua, &args, 1, op)?;
+                let gone = crate::monsters::owned::despawn(w, mon);
+                if gone {
+                    tracing::debug!(
+                        target: "silvermere::script",
+                        monster = mon.0,
+                        reason = reason.as_deref().unwrap_or(""),
+                        "monster despawned"
+                    );
+                }
+                gone.into_lua_multi(lua)
+            }
+            "spawn" => {
+                let kind: i64 = arg(lua, &args, 0, op)?;
+                let owner = {
+                    let n: i64 = arg(lua, &args, 1, op)?;
+                    u16::try_from(n).map(SessionId).map_err(|_| {
+                        silvermere_script::mlua::Error::runtime(format!("{op}: no player {n}"))
+                    })?
+                };
+                let map: Option<i64> = arg(lua, &args, 2, op)?;
+                let room: Option<i64> = arg(lua, &args, 3, op)?;
+                let hp: Option<i64> = arg(lua, &args, 4, op)?;
+                // the owner's room unless told otherwise
+                let Some(here) = w.session(owner).and_then(|s| s.player()).map(|p| {
+                    silvermere_types::ids::RoomKey {
+                        map: p.map,
+                        room: p.room,
+                    }
+                }) else {
+                    return ().into_lua_multi(lua);
+                };
+                let key = match (
+                    map.map(u32::try_from).transpose(),
+                    room.map(u32::try_from).transpose(),
+                ) {
+                    (Ok(m), Ok(r)) => silvermere_types::ids::RoomKey {
+                        map: m.map_or(here.map, silvermere_types::ids::MapId),
+                        room: r.map_or(here.room, silvermere_types::ids::RoomId),
+                    },
+                    _ => return ().into_lua_multi(lua),
+                };
+                let Ok(kind) = i32::try_from(kind).map(silvermere_types::ids::MonsterNo) else {
+                    return ().into_lua_multi(lua);
+                };
+                let hp = hp.map(|h| h.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+                crate::monsters::owned::spawn_owned(w, kind, key, owner, hp)
+                    .map(|n| i64::from(n.0))
+                    .into_lua_multi(lua)
             }
             "get_mod" | "set_mod" => {
                 let id = session_arg(lua, &args, op)?;
@@ -1002,6 +1111,8 @@ fn monster_field(
         "maxhp" => int(i64::from(m.maxhp)),
         "map" => int(i64::from(m.map.0)),
         "room" => int(i64::from(m.room.0)),
+        // the kind's stock experience value, for packs that rank monsters
+        "level_value" => int(w.monsters.get(&m.knownnum).map_or(0, |k| i64::from(k.exp))),
         "down" => m
             .flags
             .contains(silvermere_types::flags::ActiveMonsterFlags::DOWN)

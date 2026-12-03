@@ -9,6 +9,7 @@
 //! | the known-monster quick reference | [`quickref`] |
 //! | moving a monster, `pick_valid_random_direction` | [`move_monster`] |
 //! | the medium and fast monster bodies, confusion | [`following`] |
+//! | owned monsters: owners, despawning, spawning for a script | [`owned`] |
 //! | the WCCACMSR numbers and free list, `remove_active_monster` | [`active`] |
 //! | the active-monster cache the background passes walk (T-086) | [`cache`] |
 //! | the start-up room pass: specific monsters, lair and shop fill, placed items, exits | [`preload_cycle`] |
@@ -28,6 +29,7 @@ pub mod combat_ai;
 pub mod following;
 pub mod generate;
 pub mod move_monster;
+pub mod owned;
 pub mod quickref;
 pub mod spawn_pass;
 pub mod spell_support;

@@ -617,6 +617,8 @@ pub fn delete_active_record(world: &mut World, n: ActiveMonsterId) {
         world.active_monsters.remove(slot);
     }
     world.active_monsters.saved.remove(&n);
+    // an owned monster's owner goes with it (`owned`)
+    world.owners.remove(&n);
     world.active_monsters.marked.get_mut().remove(&n);
     world.active_monsters.quiet.get_mut().remove(&n);
     // a write still to come would bring the record back

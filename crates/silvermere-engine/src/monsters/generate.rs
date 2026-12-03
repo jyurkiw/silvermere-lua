@@ -230,7 +230,7 @@ pub fn generate_monster(world: &mut World, room: RoomKey, req: Request) -> Optio
 }
 
 /// The record copied from the known monster.
-fn new_record(
+pub(crate) fn new_record(
     world: &mut World,
     kmon: &KnownMonster,
     number: ActiveMonsterId,

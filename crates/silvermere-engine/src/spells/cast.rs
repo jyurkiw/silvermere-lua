@@ -795,10 +795,15 @@ fn after_monster_damage(world: &mut World, id: SessionId, mon: ActiveMonsterId) 
     let Some(m) = combat::monster(world, mon) else {
         return false;
     };
-    let exp = world
-        .monsters
-        .get(&m.knownnum)
-        .map_or(1, |k| (k.exp.max(0) as u32).saturating_mul(k.level));
+    // an owned monster is worth nothing (`monsters::owned`)
+    let exp = if crate::monsters::owned::is_owned(world, mon) {
+        0
+    } else {
+        world
+            .monsters
+            .get(&m.knownnum)
+            .map_or(1, |k| (k.exp.max(0) as u32).saturating_mul(k.level))
+    };
     let key = RoomKey {
         map: m.map,
         room: m.room,

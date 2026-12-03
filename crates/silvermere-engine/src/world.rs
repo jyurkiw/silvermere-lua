@@ -279,6 +279,10 @@ pub struct World {
     /// the game works out the numbers they change. Lost at a restart: scripts set them
     /// again at login.
     pub script_mods: BTreeMap<String, ScriptMods>,
+    /// Owned monsters (`m:set_owner`, `sm.spawn`), by number: the owner's user-id. An
+    /// owned monster never reaches the store and goes when its owner leaves
+    /// ([`crate::monsters::owned`]). Lost at a restart.
+    pub owners: BTreeMap<ActiveMonsterId, String>,
     /// Monsters a script stunned, and the attacks each still loses.
     pub script_stuns: BTreeMap<ActiveMonsterId, i16>,
     /// Counters queued by scripts during a monster's attack, made when it ends.
@@ -419,6 +423,7 @@ impl World {
             script_world_state: BTreeMap::new(),
             script_store_limits: Default::default(),
             script_mods: BTreeMap::new(),
+            owners: BTreeMap::new(),
             script_stuns: BTreeMap::new(),
             script_counters: Vec::new(),
             script_round: false,

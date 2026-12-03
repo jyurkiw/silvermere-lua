@@ -103,6 +103,14 @@ fn dismiss_users_angels(world: &mut World, id: SessionId) {
 /// have gone out; the loop calls this at the end of the flush. Nothing is punished.
 pub fn on_logoff(world: &mut World, id: SessionId) {
     crate::lua::on_logout(world, id);
+    // monsters the player still owns leave with them (`monsters::owned`)
+    if let Some(userid) = world
+        .session(id)
+        .and_then(|s| s.player())
+        .map(|p| p.userid.clone())
+    {
+        crate::monsters::owned::despawn_all_of(world, &userid);
+    }
     if let Some(s) = world.session_mut(id) {
         s.ust.forgets.clear();
     }

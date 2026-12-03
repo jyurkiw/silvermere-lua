@@ -52,7 +52,8 @@ pub fn medium_update_monster(world: &mut World, n: ActiveMonsterId) {
         kill_autocombat_against_monster(world, n);
         return;
     }
-    if mon.following.is_empty() {
+    // an owned monster moves only with its owner (`owned`)
+    if mon.following.is_empty() && !super::owned::is_owned(world, n) {
         let here = RoomKey {
             map: mon.map,
             room: mon.room,
