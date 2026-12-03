@@ -49,7 +49,7 @@ fn counted_rat(w: &mut World) -> ActiveMonsterId {
 fn counts(w: &World) -> (u16, u16) {
     (
         w.room_state.get(&ROOM).unwrap().nummonsters as u16,
-        w.monsters.get(&RAT).unwrap().curalive as u16,
+        w.monsters.get(&RAT).unwrap().curalive,
     )
 }
 
