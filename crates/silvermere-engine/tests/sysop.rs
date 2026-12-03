@@ -571,6 +571,31 @@ mod sysop {
         assert!(!out.contains("purchase"), "{out:?}");
     }
 
+    // a tweaked level is a changed level for `level_changed` hooks; the same level isn't
+    #[test]
+    fn tweaking_the_level_tells_level_changed_hooks() {
+        use silvermere_engine::lua::{self, ScriptSetup};
+        let mut h = Harness::new();
+        h.engine.world.script_setup = Some(std::sync::Arc::new(ScriptSetup {
+            sources: vec![(
+                "level.lua".into(),
+                "sm.on('level_changed', function(p, old, new) p:tell('level ' .. old .. ' to ' .. new) end)"
+                    .into(),
+            )],
+            memory: 16 * 1024 * 1024,
+            budgets: Default::default(),
+            lock: Default::default(),
+        }));
+        lua::start(&mut h.engine.world).expect("scripts start");
+        let dev = h.with_keys("Dev", Role::Sysop, all_keys());
+        let was = h.engine.world.session(dev).unwrap().player().unwrap().level;
+        let changed = h.line(dev, "sysop tweak level 7");
+        let same = h.line(dev, "sysop tweak level 7");
+        lua::stop();
+        assert!(changed.contains(&format!("level {was} to 7")), "{changed}");
+        assert!(!same.contains("level 7 to 7"), "{same}");
+    }
+
     // the developer gate is off for a stock sysop (CODEC_OF_TWINKS unset)
     #[test]
     fn developer_commands_need_the_debug_grant() {

@@ -362,6 +362,14 @@ pub fn on_owner_died(
     });
 }
 
+/// A player's level changed, by training or a sysop's tweak: `level_changed(player, old,
+/// new)` hooks, where a pack can change what a player's pets get with the level.
+pub fn on_level_changed(world: &mut World, id: crate::SessionId, old: u16, new: u16) {
+    fire(world, "level_changed", Tier::Event, |h, lua| {
+        (h.player(id)?, i64::from(old), i64::from(new)).into_lua_multi(lua)
+    });
+}
+
 /// An owned monster couldn't follow its owner: `pet_left_behind(pet, owner)` hooks, the
 /// owner nil when they aren't in the game. True when a hook returned true: keep it.
 pub fn on_pet_left_behind(

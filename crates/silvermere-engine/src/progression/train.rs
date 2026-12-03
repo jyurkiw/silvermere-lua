@@ -132,6 +132,7 @@ pub fn train_level(world: &mut World, id: SessionId) -> bool {
         crate::spells::spellbook::update_kai_powers(world, id);
     }
     world.level_gained(id, new_level);
+    crate::lua::on_level_changed(world, id, new_level.wrapping_sub(1), new_level);
     true
 }
 
