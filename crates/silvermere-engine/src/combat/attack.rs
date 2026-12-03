@@ -818,6 +818,12 @@ fn monster_attacks_user(
     if monster_has(world, &mon, Ability::Flee) || check_monster_confusion(world, monnum) {
         return None;
     }
+    // the pack hears its player is attacked, and may set the pets on the attacker
+    if crate::lua::has_hooks("owner_attacked")
+        && !crate::monsters::owned::owned_by(world, id).is_empty()
+    {
+        crate::lua::on_owner_attacked(world, id, monnum);
+    }
     // the fight is on
     if let Some(p) = player_mut(world, id) {
         p.status2.insert(PlayerStatus2::ATTACKED);
@@ -1737,4 +1743,182 @@ pub fn attack_monster_monster(
         );
     }
     Some(res.outcome)
+}
+
+/// One monster's round of blows on another (design/pets.md): an owned monster on the wild
+/// one a script set it on, or a wild monster fighting back at a pet. Like a monster's
+/// round on a player: a full round of energy, up to [`MAX_BLOWS`] blows from its attack
+/// slots (normal attacks only: a spell or rob slot falls back to slot 0), the `fighter`
+/// and `blow` hooks with a monster at both ends, the target's damage shield, and one
+/// line to the room a blow, as a hunter's blow is told. A kill by an owned monster is its
+/// owner's: their experience and coins, and `monster_loot` sees them, with the pet.
+pub fn monster_round_on_monster(
+    world: &mut World,
+    attacker: ActiveMonsterId,
+    target: ActiveMonsterId,
+) -> Option<Outcome> {
+    if crate::lua::combat::take_stun(world, attacker) {
+        return None;
+    }
+    let atkm = monster(world, attacker)?.clone();
+    let tgt = monster(world, target)?.clone();
+    if (atkm.energy as i32) < i32::from(atkm.maxenergy) {
+        return None;
+    }
+    let key = RoomKey {
+        map: atkm.map,
+        room: atkm.room,
+    };
+    if tgt.map != atkm.map || tgt.room != atkm.room {
+        return None;
+    }
+    if world
+        .room(key)
+        .is_some_and(|r| r.flags.contains(RoomFlags::PROTECTED))
+    {
+        return None;
+    }
+    if monster_has(world, &atkm, Ability::Flee) || check_monster_confusion(world, attacker) {
+        return None;
+    }
+    let kmon = world.monsters.get(&atkm.knownnum)?.clone();
+    // the pack hears its pet is attacked, and may set it on the attacker
+    if crate::monsters::owned::is_owned(world, target) {
+        crate::lua::on_pet_attacked(world, target, attacker);
+    }
+    if let Some(m) = world.active_monsters.peek_mut(attacker) {
+        m.flags.insert(ActiveMonsterFlags::FOUGHT);
+        m.inactive = 0;
+    }
+    world.active_monsters.mark_dirty(attacker);
+    world.atkmove = Move::Attack;
+    let penalty = world.config.smash_penalty as i32;
+    let sides = (LuaSide::Monster(attacker), LuaSide::Monster(target));
+    let mut slot = 0usize;
+    let mut stop = false;
+    let mut rounds = 0;
+    let mut last = None;
+    while !stop && rounds < MAX_BLOWS {
+        rounds += 1;
+        let roll = world.rng.range(0, 100);
+        if let Some(i) = kmon.attacks.iter().position(|a| i32::from(a.pct) > roll) {
+            slot = i;
+        }
+        if kmon.attacks[slot].kind != MonsterAttackType::Normal {
+            slot = 0;
+            if kmon.attacks[0].kind != MonsterAttackType::Normal {
+                continue;
+            }
+        }
+        let (Some(mon), Some(tgt)) = (
+            world.active_monsters.peek(attacker).cloned(),
+            world.active_monsters.peek(target).cloned(),
+        ) else {
+            break;
+        };
+        let (mut a, _) = monster_side(world, &mon, slot, Move::Attack, monster_group(&kmon))?;
+        let (mut d, _) = monster_side(world, &tgt, 0, Move::Attack, AlignGroup::Neutral)?;
+        crate::lua::combat::shape(world, sides.0, sides.1, Move::Attack, &mut a, &mut d);
+        if mon.flags.contains(ActiveMonsterFlags::DOWN) {
+            down_penalty(&mut a, penalty);
+        }
+        let res = resolve(&mut a, &d, Move::Attack, &mut world.rng);
+        if u32::from(res.energy) > u32::from(world.active_monsters.peek(attacker)?.energy) {
+            last = Some(Outcome::Miss);
+            break;
+        }
+        if let Some(m) = world.active_monsters.peek_mut(attacker) {
+            m.energy -= res.energy;
+            if res.energy > m.energy {
+                stop = true;
+            }
+        }
+        let res = crate::lua::combat::after_blow(world, sides.0, sides.1, Move::Attack, res);
+        last = Some(res.outcome);
+        let mut damage = match res.outcome {
+            Outcome::Hit { damage, .. } => damage,
+            _ => 0,
+        };
+        world.active_monsters.mark_dirty(target);
+        if let Some(t) = world.active_monsters.peek_mut(target) {
+            damage = damage.min(i32::from(t.hp).max(0));
+            t.hp -= damage as i16;
+            if res.poison > i32::from(t.poison) {
+                t.poison = res.poison as i16;
+            }
+        }
+        if damage > 0 {
+            let shield = super::monster_ability(world, &tgt, Ability::DamageShield);
+            if shield != 0 {
+                let dmg = shield_roll(world, shield);
+                if let Some(m) = world.active_monsters.peek_mut(attacker) {
+                    m.hp = m.hp.wrapping_sub(dmg as i16).min(m.maxhp);
+                }
+            }
+        }
+        let dead = world
+            .active_monsters
+            .peek(target)
+            .is_some_and(|t| t.hp <= 0);
+        // an owned monster's kill is its owner's
+        let owner = crate::monsters::owned::owner_session(world, attacker);
+        if dead
+            && super::kill_monster::check_kill_monster_with(world, target, owner, Some(attacker))
+        {
+            let text =
+                super::messages::upper_first(&format!("{} just killed {}.", mon.name, tgt.name));
+            let colour = ansi(&[ansi::ANSI_BOLD, ansi::ANSI_FGGREY]);
+            room_say(
+                world,
+                key,
+                [None, None],
+                Noise::Always,
+                &Msg::CombatMonVsMon { colour, text },
+            );
+            super::kill_monster::distribute_experience(
+                world,
+                owner,
+                res.exp,
+                None,
+                Some(target),
+                key,
+            );
+            kill_autocombat_against_monster(world, target);
+            break;
+        }
+        let (colour, text) = if damage > 0 {
+            (
+                ansi::ANSI_LTRED,
+                format!("{} just attacked {}!", mon.name, tgt.name),
+            )
+        } else {
+            match res.outcome {
+                Outcome::NoDamage => (
+                    ansi::ANSI_RED,
+                    format!("{}'s just glanced off of {}'s armour.", mon.name, tgt.name),
+                ),
+                Outcome::Dodged => (
+                    ansi::ANSI_CYAN,
+                    format!("{} just dodged an attack from {}.", tgt.name, mon.name),
+                ),
+                _ => (
+                    ansi::ANSI_CYAN,
+                    format!("{} just missed an attack against {}.", mon.name, tgt.name),
+                ),
+            }
+        };
+        let colour = ansi(&[colour]);
+        room_say(
+            world,
+            key,
+            [None, None],
+            Noise::Always,
+            &Msg::CombatMonVsMon {
+                colour,
+                text: super::messages::upper_first(&text),
+            },
+        );
+    }
+    world.active_monsters.mark_dirty(attacker);
+    last
 }

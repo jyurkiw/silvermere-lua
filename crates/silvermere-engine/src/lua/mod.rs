@@ -277,13 +277,88 @@ pub fn on_monster_loot(
     world: &mut World,
     mon: silvermere_types::ids::ActiveMonsterId,
     killer: Option<crate::SessionId>,
+    pet: Option<silvermere_types::ids::ActiveMonsterId>,
 ) {
     fire(world, "monster_loot", Tier::Event, |h, lua| {
         let k = match killer {
             Some(id) => h.player(id)?,
             None => Value::Nil,
         };
-        (h.monster(mon)?, k).into_lua_multi(lua)
+        let p = match pet {
+            Some(n) => h.monster(n)?,
+            None => Value::Nil,
+        };
+        (h.monster(mon)?, k, p).into_lua_multi(lua)
+    });
+}
+
+/// An owned monster died: `pet_died(pet, killer)` hooks, the killer a monster (`by`), a
+/// player, or nil.
+pub fn on_pet_died(
+    world: &mut World,
+    pet: silvermere_types::ids::ActiveMonsterId,
+    killer: Option<crate::SessionId>,
+    by: Option<silvermere_types::ids::ActiveMonsterId>,
+) {
+    fire(world, "pet_died", Tier::Event, |h, lua| {
+        let k = match (by, killer) {
+            (Some(m), _) => h.monster(m)?,
+            (None, Some(id)) => h.player(id)?,
+            (None, None) => Value::Nil,
+        };
+        (h.monster(pet)?, k).into_lua_multi(lua)
+    });
+}
+
+/// A monster attacks an owned monster: `pet_attacked(pet, attacker)` hooks, at the action
+/// tier so they may set the pet on the attacker (`m:attack`).
+pub fn on_pet_attacked(
+    world: &mut World,
+    pet: silvermere_types::ids::ActiveMonsterId,
+    attacker: silvermere_types::ids::ActiveMonsterId,
+) {
+    fire(world, "pet_attacked", Tier::Action, |h, lua| {
+        (h.monster(pet)?, h.monster(attacker)?).into_lua_multi(lua)
+    });
+}
+
+/// A player who owns monsters starts attacking `target`, or attacks a new one:
+/// `owner_attacks(owner, target)` hooks, at the action tier.
+pub fn on_owner_attacks(
+    world: &mut World,
+    owner: crate::SessionId,
+    target: silvermere_types::ids::ActiveMonsterId,
+) {
+    fire(world, "owner_attacks", Tier::Action, |h, lua| {
+        (h.player(owner)?, h.monster(target)?).into_lua_multi(lua)
+    });
+}
+
+/// A monster attacks a player who owns monsters: `owner_attacked(owner, attacker)` hooks,
+/// each round it attacks, at the action tier.
+pub fn on_owner_attacked(
+    world: &mut World,
+    owner: crate::SessionId,
+    attacker: silvermere_types::ids::ActiveMonsterId,
+) {
+    fire(world, "owner_attacked", Tier::Action, |h, lua| {
+        (h.player(owner)?, h.monster(attacker)?).into_lua_multi(lua)
+    });
+}
+
+/// A player who owns monsters died: `owner_died(owner, pets)` hooks, `pets` a list of
+/// monster handles.
+pub fn on_owner_died(
+    world: &mut World,
+    owner: crate::SessionId,
+    pets: &[silvermere_types::ids::ActiveMonsterId],
+) {
+    fire(world, "owner_died", Tier::Event, |h, lua| {
+        let list = lua.create_table()?;
+        for (i, &n) in pets.iter().enumerate() {
+            list.raw_set(i + 1, h.monster(n)?)?;
+        }
+        (h.player(owner)?, list).into_lua_multi(lua)
     });
 }
 

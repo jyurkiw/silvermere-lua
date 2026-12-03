@@ -33,6 +33,19 @@ pub fn check_kill_monster(
     monnum: ActiveMonsterId,
     killer: Option<SessionId>,
 ) -> bool {
+    check_kill_monster_with(world, monnum, killer, None)
+}
+
+/// [`check_kill_monster`] with the monster that struck the blow, `by` (design/pets.md):
+/// an owned monster's kill names its owner as `killer`, and `monster_loot` hooks get the
+/// pet too. An owned monster that dies is heard by `pet_died` hooks, with `by` (else
+/// `killer`) as its killer.
+pub fn check_kill_monster_with(
+    world: &mut World,
+    monnum: ActiveMonsterId,
+    killer: Option<SessionId>,
+    by: Option<ActiveMonsterId>,
+) -> bool {
     // the game is handed the record: the cache is not touched
     let mon = world.active_monsters.peek(monnum).cloned();
     let Some(mon) = mon.or_else(|| monster(world, monnum).cloned()) else {
@@ -160,8 +173,11 @@ pub fn check_kill_monster(
             }
         }
         // scripts may leave more, while the monster is still there to read
-        if !owned {
-            crate::lua::on_monster_loot(world, monnum, killer);
+        if owned {
+            crate::lua::on_pet_died(world, monnum, killer, by);
+        } else {
+            let pet = by.filter(|&b| crate::monsters::owned::is_owned(world, b));
+            crate::lua::on_monster_loot(world, monnum, killer, pet);
         }
         // one fewer alive
         if !owned

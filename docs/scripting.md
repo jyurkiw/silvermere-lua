@@ -52,7 +52,7 @@ also stops the server's start, naming the file.
   |---|---|---|
   | Blow | 10,000 | `fighter`, `blow`, `monster_choice` |
   | Action | 100,000 | commands, `can_use`, `counter`, `cast`, `swing` |
-  | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `lua` clauses |
+  | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `lua` clauses |
   | Load | 10,000,000 | loading a file |
 
   Some operations need at least a given tier: reading and telling work everywhere, but dealing damage, giving items or saving a value can't happen inside a Blow hook (see [The game API](#the-game-api)).
@@ -155,7 +155,12 @@ silvermere scripts remove armsman
 | `counter` | player, monster, outcome, damage, killed | — (a counter queued with `p:counter{}` was made) |
 | `cast` | player, target or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
 | `swing` | player, monster, blow number (1, 2, ...) | `false` ends the auto-combat round before this blow, with its energy spent |
-| `monster_loot` | monster, killer or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`) |
+| `monster_loot` | monster, killer or nil, pet or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`). A pet's kill names its owner as the killer, and the pet third |
+| `pet_died` | owned monster, killer (a monster, a player) or nil | — |
+| `pet_attacked` | owned monster, attacking monster | — (Action tier: may set the pet on it) |
+| `owner_attacks` | player who owns monsters, the monster they started attacking | — (Action tier) |
+| `owner_attacked` | player who owns monsters, the monster attacking them (each round) | — (Action tier) |
+| `owner_died` | player who owns monsters, a list of their monsters | — (before they wake elsewhere) |
 | `pet_left_behind` | owned monster, owner or nil | `true` keeps it where it is; otherwise it's despawned ([owned monsters](#owned-monsters)) |
 
 - **The attacker and defender** are player or monster handles. `move` is the blow's kind in lower case (`"attack"`, `"backstab"`, `"kick"`, ...).
@@ -226,6 +231,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `m:drop(item)`: leaves an item in the monster's room.
   - `m:level_value()`: its kind's stock experience value, for packs that rank monsters.
   - `m:owner()`, `m:set_owner(p)` and `m:despawn(reason)`: [owned monsters](#owned-monsters).
+  - `m:attack(target)`, `m:stop()` and `m:target()`: set a monster on another, [below](#fighting).
   - `m:pin()` and `m:unpin()`: keep a monster in the active-monster cache, so it goes on acting with no player near, a trade caravan say. Returns whether the monster is there. [Below](#staying-active).
 - **Records:**
   - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.
@@ -249,8 +255,8 @@ A clause that returns `false` stops the line, as a failed check does.
 |---|---|
 | reading fields, `tell`, `say_room`, `carries`, `wearing`, `monsters_here`, `mod`, `knock_down`, `stun`, `counter` | Blow |
 | `give`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
-| `owner`, `pets`, `level_value` | Blow |
-| `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin` | Action |
+| `owner`, `pets`, `level_value`, `target` | Blow |
+| `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop` | Action |
 
 ### Owned monsters
 
@@ -269,12 +275,21 @@ What owning changes:
 | Items, coins, experience | its own | none: a monster that becomes owned loses them, its limited items going back to the world |
 | Killed | drops, experience to the killer, `monster_loot` | nothing: no drops, no experience, no `monster_loot` |
 | Moving | wanders, hunts, follows a group leader, through the exits monsters may take | only with its owner: through the exit they took, whatever its kind, or after any other move (a teleport, a room spell, a map change, a summons) at the end of the event |
-| Fighting | picks fights | picks no fights by the stock rules |
+| Fighting | picks fights | attacks only the wild monster a script set it on ([below](#fighting)) |
 | Active-monster cache | comes and goes | pinned ([below](#staying-active)) |
 | Stored | its row in `active_monsters` | never: its row is deleted, and rooms are written without it. A restart doesn't bring it back |
 | Owner leaves the game | — | despawned, after the `logout` hooks. A pack keeps what it needs in its store and brings the pet back with `sm.spawn` at `login` |
 
 A pet that follows through an exit leaves and arrives with the stock monster lines. One that catches up after another kind of move is announced with "giant rat hurries after Devin." in the room it leaves and "giant rat follows Devin into the room." where it arrives.
+
+#### Fighting
+
+A pet is on its owner's side. The engine never picks a pet's target: the pack does, from the hooks (`owner_attacks`, `owner_attacked`, `pet_attacked`).
+
+- `m:attack(target)` sets a monster on another in its room, and `m:stop()` clears it. Exactly one of the two must be owned: a pet attacks wild monsters, and a script may set a wild monster on a pet. Two wild monsters, two pets of one owner, and two owners' pets can't fight. Returns whether it was set. `m:target()` is the monster it's set on, while that's in its room.
+- Each combat round, a monster set on another makes a full round of blows on it, as a monster does on a player: its attack slots (normal attacks only), its energy, the `fighter` and `blow` hooks with a monster handle at both ends, damage shields, and a line to the room for each blow.
+- **Fighting back.** A wild monster's stock choice of target is made among the players it sees and the pets attacking it, so a pet gets hurt.
+- **Kills.** A monster a pet kills is its owner's kill: their experience (shared as usual with players fighting it), the coins shown to them, and `monster_loot(monster, owner, pet)`. A pet that dies leaves nothing: no drops, no experience, no `monster_loot`; `pet_died(pet, killer)` runs instead. Either way, nothing stays set on the dead monster.
 
 #### Staying active
 
@@ -288,7 +303,7 @@ An owned monster that can't follow (its owner's room has no free monster place, 
 
 These are gaps in the first version, which was built for the War Mage and the Armsman:
 
-- Blows between players, and between monsters, don't run the `fighter` and `blow` hooks.
+- Blows between players, and a stock hunter's blow on the monster it hunts, don't run the `fighter` and `blow` hooks. A pet's blows, and blows at a pet, do.
 - `monster_loot` can add drops but not take away the stock ones.
 - An admin world reload re-applies the definitions but not script help topics. TOPICS doesn't list script topics.
-- Pets are partly built: owned monsters, following and pinning are in; fighting beside their owner and the rest of [design/pets.md](../design/pets.md) come next.
+- Pets are partly built: owned monsters, following, pinning and fighting are in; refusing players' attacks and gifts, display names and the rest of [design/pets.md](../design/pets.md) come next.

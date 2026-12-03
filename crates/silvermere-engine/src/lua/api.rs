@@ -286,6 +286,16 @@ end
 function Monster.despawn(m, reason)
   return op('despawn', rawget(m, 'id'), reason ~= nil and tostring(reason) or nil)
 end
+function Monster.attack(m, target)
+  if type(target) ~= 'table' then error('m:attack(monster)', 2) end
+  return op('monster_attack', rawget(m, 'id'), rawget(target, 'id'))
+end
+function Monster.stop(m) op('monster_attack', rawget(m, 'id'), nil) end
+function Monster.target(m)
+  local n = op('monster_target', rawget(m, 'id'))
+  if n == nil then return nil end
+  return monster(n)
+end
 function Monster.pin(m) return op('pin', rawget(m, 'id'), true) end
 function Monster.unpin(m) return op('pin', rawget(m, 'id'), false) end
 function Monster.level_value(m) return op('monster_get', rawget(m, 'id'), 'level_value') end
@@ -363,7 +373,7 @@ fn tier_needed(op: &str) -> Tier {
         "player_get" | "players" | "tell" | "say_room" | "saved_get" | "saved_keys"
         | "saved_world_get" | "saved_world_keys" | "wearing" | "carried"
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
-        | "monster_owner" | "player_pets"
+        | "monster_owner" | "player_pets" | "monster_target"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
         "spell_get" | "item_available" => Tier::Blow,
@@ -371,7 +381,7 @@ fn tier_needed(op: &str) -> Tier {
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
-        "set_owner" | "despawn" | "spawn" | "pin" => Tier::Action,
+        "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" => Tier::Action,
         // a saved value is a database write: not on every blow
         "saved_set" | "saved_world_set" => Tier::Action,
         _ => Tier::Event,
@@ -651,6 +661,31 @@ impl Host for EngineHost<'_> {
                     },
                 };
                 crate::monsters::owned::set_owner(w, mon, owner).into_lua_multi(lua)
+            }
+            "monster_attack" => {
+                let mon = monster_arg(lua, &args, op)?;
+                let target: Option<i64> = arg(lua, &args, 1, op)?;
+                match target {
+                    None => {
+                        crate::monsters::owned::stop(w, mon);
+                        true.into_lua_multi(lua)
+                    }
+                    Some(t) => match i32::try_from(t) {
+                        Ok(t) => crate::monsters::owned::set_target(
+                            w,
+                            mon,
+                            silvermere_types::ids::ActiveMonsterId(t),
+                        )
+                        .into_lua_multi(lua),
+                        Err(_) => false.into_lua_multi(lua),
+                    },
+                }
+            }
+            "monster_target" => {
+                let mon = monster_arg(lua, &args, op)?;
+                crate::monsters::owned::target_of(w, mon)
+                    .map(|n| i64::from(n.0))
+                    .into_lua_multi(lua)
             }
             "pin" => {
                 let mon = monster_arg(lua, &args, op)?;

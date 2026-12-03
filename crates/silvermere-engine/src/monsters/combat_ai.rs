@@ -14,7 +14,12 @@
 //!   follower attacks the master if it sees him;
 //! - a hunter of a monster walks one step along the hunted monster's trail, or attacks
 //!   it when the trail has no step from here;
-//! - anything else picks its target by [`silvermere_rules::monster_ai::choose`].
+//! - anything else picks its target by [`silvermere_rules::monster_ai::choose`], among the
+//!   players it sees and the owned monsters attacking it (silvermere's own: it fights back
+//!   at a pet, design/pets.md).
+//!
+//! First of all (silvermere's own): a monster a script set on another monster
+//! (`m:attack`) attacks it, and an owned monster does nothing else.
 //!
 //! (sic) A monster is visited once per player standing in its room: with two players
 //! in a room each monster gets two turns a round. A monster that attacked on its first
@@ -85,7 +90,12 @@ fn monster_turn(world: &mut World, order: &[SessionId], room: RoomKey, n: Active
     let Some(mon) = monster(world, n).cloned() else {
         return;
     };
-    // an owned monster picks no fights by the stock rules (`owned`)
+    // a monster a script set on another attacks it; an owned monster attacks nothing
+    // else (`owned`)
+    if let Some(t) = super::owned::target_of(world, n) {
+        crate::combat::attack::monster_round_on_monster(world, n, t);
+        return;
+    }
     if super::owned::is_owned(world, n) {
         return;
     }
@@ -174,8 +184,27 @@ fn monster_turn(world: &mut World, order: &[SessionId], room: RoomKey, n: Active
                 c.draw = crate::lua::combat::monster_draw(world, n, v);
             }
         }
+        // the monsters set on it are candidates too: it may fight back (design/pets.md),
+        // each with its owner's standing
+        let pets = super::owned::attackers_of(world, n);
+        for &p in &pets {
+            let evil = super::owned::owner_session(world, p)
+                .and_then(|o| player(world, o))
+                .map_or(0, |o| o.evil);
+            cands.push(Candidate {
+                evil,
+                attackers: 0,
+                fighting_me: true,
+                draw: 0,
+            });
+        }
         if let Some(i) = choose(mon.montype, mon.alignment, &cands, &mut world.rng) {
-            strike(world, n, seen[i]);
+            match seen.get(i) {
+                Some(&v) => strike(world, n, v),
+                None => {
+                    crate::combat::attack::monster_round_on_monster(world, n, pets[i - seen.len()]);
+                }
+            }
         }
     }
 }

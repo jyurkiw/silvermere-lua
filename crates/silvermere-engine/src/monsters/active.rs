@@ -637,6 +637,9 @@ pub fn delete_active_record(world: &mut World, n: ActiveMonsterId) {
     // an owned monster's owner goes with it (`owned`)
     world.owners.remove(&n);
     world.owned_left_behind.remove(&n);
+    // nobody goes on attacking it, and it attacks nothing
+    world.monster_targets.remove(&n);
+    world.monster_targets.retain(|_, t| *t != n);
     world.active_monsters.marked.get_mut().remove(&n);
     world.active_monsters.quiet.get_mut().remove(&n);
     // a write still to come would bring the record back
