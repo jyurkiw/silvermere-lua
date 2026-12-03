@@ -21,6 +21,7 @@ The two classes' scripts and design notes have since moved to their own repo,
 - [Decisions for you](#decisions-for-you)
 - [Lua-point-one: pets](#lua-point-one-pets)
 - [Later: script libraries](#later-script-libraries)
+- [The script data store](script-store.md): lists and tables in `sm.saved`, per pack, and world-wide values
 
 ## Goals and limits
 
@@ -676,8 +677,9 @@ between monsters whenever a script starts one, whether or not players are in the
 logged on. A pack decides whether its monsters fight only with players around, all the
 time, or never on their own.
 
-**Not decided yet:** how a pet is kept across logoffs (see `sm.saved`, which keeps
-strings, numbers and booleans per character), and what a pet's death costs. These are
+**Not decided yet:** how a pet is kept across logoffs, and what a pet's death costs.
+[The script data store](script-store.md) is designed so a pack can keep a pet's details
+(a table) with its owner, and world-wide state beside it. These are
 choices for the pets pack, but the engine may need to offer a way to store and respawn a
 monster for a character.
 
