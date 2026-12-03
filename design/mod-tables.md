@@ -1,6 +1,6 @@
 # Mod tables: a database space of its own for each pack
 
-Status: **proposed** (2026-12-02). Gives each script pack (mod) its own tables, beside
+Status: **ready for review** (2026-12-02), every question answered. Gives each script pack (mod) its own tables, beside
 silvermere's, which it reads but never writes. Builds on
 [the script data store](script-store.md), which keeps small values in silvermere's own
 tables; this adds real tables for mods that need them.
@@ -22,7 +22,6 @@ tables; this adds real tables for mods that need them.
 - [Installing, removing and backups](#installing-removing-and-backups)
 - [Order of work](#order-of-work)
 - [Decisions](#decisions)
-- [Open questions](#open-questions)
 
 ## Summary
 
@@ -36,8 +35,10 @@ tables; this adds real tables for mods that need them.
 - **Mods can't clobber each other.** One mod's space is closed to the others. That's the
   point of the whole design: many mods installed side by side, not one or two.
 - **Tables are defined in SQL**, shipped in the pack as migrations.
-- **Data lives in memory** and is written back in batches by the same background writer
-  that saves characters, so scripts never wait on the database.
+- **Data lives in memory**, in stores, and is written back in batches by the same
+  background writer that saves characters, so scripts never wait on the database.
+- **No database calls from scripts.** A mod works only with the data in its stores. Queries
+  from scripts are designed, and shelved, in [mod-queries.md](mod-queries.md).
 - **Rope, not guardrails.** Beyond the read-only rule and anything that would break
   silvermere itself, nothing is forbidden. The docs say what's risky, why, and what you're
   getting into.
@@ -115,8 +116,8 @@ needs the admin URL only when a new migration or a new dependency needs a new gr
 
 SQLite has no users, so the line is held by how silvermere opens the files:
 
-- **Each mod has a file**, `mods/<pack>.db` beside silvermere's database, opened for
-  writing.
+- **Each mod has a file**, `mods/<pack>.db` in a folder beside silvermere's database,
+  opened for writing.
 - **Silvermere's database is attached read-only** to that connection
   (`file:silvermere.db?mode=ro`). A write to it fails.
 - **Unqualified names work as on PostgreSQL.** SQLite looks a table up in the mod's file
@@ -218,12 +219,12 @@ Scripts run inside the game loop and can't wait on the database, so a mod's data
 the way silvermere's does: read into memory at start, changed there, and written back
 behind.
 
-**A registered store.** A mod registers each table it keeps in memory. Silvermere loads
+**A registered store.** A mod declares each table it keeps in memory in `pack.toml` ([Load levels](#load-levels)). Silvermere loads
 it at start, tracks which rows change, and hands the changes to the background writer,
 which writes them in batches on the mod's role. A sketch:
 
 ```lua
-local cargo = sm.store('cargo', { key = 'id' })   -- loaded whole at start
+local cargo = sm.store('cargo')                    -- declared in pack.toml; loaded at start
 local row = cargo:get(17)                         -- a copy, as sm.saved gives
 row.qty = row.qty - 1
 cargo:put(row)                                    -- marked changed; written behind
@@ -234,8 +235,10 @@ for id, row in cargo:rows() do ... end
 - Rows are copies, as with `sm.saved`, so a save is always explicit.
 - The writer is silvermere's existing write-behind, already used for characters and
   `sm.saved`. A crash loses the same few seconds of writes it would lose of a character.
-- How much a pack keeps in memory, and whether its scripts may run SQL, is its load
-  level ([below](#load-levels)).
+- When a store's rows are loaded is its load level ([below](#load-levels)).
+- **Scripts make no database calls.** A mod works only with the data in its stores. Script
+  queries, with an in-memory SQLite per mod and queries checked at install, are designed
+  in [mod-queries.md](mod-queries.md) and shelved for now.
 
 **Reading silvermere's data:** at run time, ask the engine (`sm.*`). It's the truth. A
 read from silvermere's tables can be a save cycle (up to 60 seconds) behind: fine for
@@ -245,49 +248,35 @@ loading at start, wrong for "how much gold does this player have now".
 
 Mods differ hugely in what they need. A new class like the War Mage keeps a few values
 per character. A war between Silvermere and Rhudaur, with roving groups of
-level-appropriate soldiers patrolling the Dragonteeth Hills and the Darkwood, fighting
-each other and cutting down unwary characters, keeps a lot of state, most of it for
-places no player is standing. So each pack declares its **load level** in `pack.toml`,
-the most it needs:
+level-appropriate soldiers patrolling the Dragonteeth Hills and the Darkwood, keeps a lot
+of state, much of it for places no player is standing. So each store declares its **load
+level** in `pack.toml`:
 
 ```toml
-[tables]
-load = "database"   # "memory" (the default), "character" or "database"
+[tables.stores]
+cargo = { key = "id" }                                # "memory", the default
+journals = { key = "id", load = "character" }         # keyed by account
 ```
 
-| Level | Stores | SQL from scripts | For |
-|---|---|---|---|
-| `memory` | loaded whole at start, kept in memory | none | small mods: a class, a quest line |
-| `character` | also stores keyed by account: rows load when the character enters the game, and are written back and dropped when they leave, as characters are | none | per-character data too big to hold for everyone at once |
-| `database` | also rows loaded on demand, in the background | yes, through callbacks | big world simulations |
+| Level | When rows are in memory | For |
+|---|---|---|
+| `memory` | all of them, loaded at start | data the mod needs at any moment: a class's settings, a quest line, a war's patrols |
+| `character` | a character's rows, loaded when they enter the game, written back and dropped when they leave, as characters are | per-character data too big to hold for everyone at once |
 
-**SQL at the `database` level.** Scripts can't wait in the game loop, so a query is
-queued and its rows come back to a callback a moment later:
+- **The level is per store**, so one pack can keep its settings whole and its journals per
+  character. The pack's level is the highest of its stores.
+- **The sysop sees each pack's level and the stores** at install, and can cap the level:
 
-```lua
-sm.sql('SELECT id, x, y FROM patrols WHERE region = $1', { 'darkwood' }, function(rows, err)
-  for _, r in ipairs(rows) do ... end
-end)
-```
+  ```toml
+  [scripts.tables]
+  enabled = true
+  max_load = "memory"   # refuse packs with character-level stores
+  ```
 
-- **Reads** may name the pack's own tables, silvermere's, and those of dependencies it
-  may read.
-- **Writes** may name only the pack's own tables, and those it was granted. They go
-  through the same background writer as `sm.store`, in the order the script made them,
-  so a store write and an SQL write never pass each other.
-- **A table is either a store or SQL's**, never both: a store holds its rows in memory,
-  and an SQL write behind its back would leave it out of date. `pack.toml` names the
-  stores, and an SQL write to a store's table is refused.
-- **The callback is a hook of its own** with the event budget. By the time it runs the
-  world has moved on: the player may have left, the monster died. Check before acting.
-
-**The sysop sees the level** at install, and can cap it:
-
-```toml
-[scripts.tables]
-enabled = true
-max_load = "character"   # refuse packs that need more
-```
+- **A `memory` store counts against a size limit**, like `sm.saved`'s, set in
+  `[scripts.tables]` with a per-store cap. A write past it fails and changes nothing.
+- **A level that loads rows on demand** would need the waiting that scripts can't do. It's
+  part of the shelved [mod-queries.md](mod-queries.md).
 
 ## Other mods' tables
 
@@ -297,29 +286,32 @@ needs:
 ```toml
 depends = [
   { name = "stdlib" },                               # scripts only, no tables
-  { name = "caravans", tables = "read" },            # SELECT on its tables
-  { name = "war-core", tables = "write" },           # SELECT, INSERT, UPDATE and DELETE
+  { name = "caravans", tables = "read" },            # read its stores
+  { name = "war-core", tables = "write" },           # read and change its stores
 ]
 ```
 
-- **The install sets it up**, on the admin connection: grants to this pack's role on the
-  other pack's schema (PostgreSQL), or the other pack's file attached read-only or for
-  writing (SQLite). Default privileges are set too, so tables the other pack adds in later
-  migrations are covered.
+- **Stores are where the access applies.** `read` lets the pack get rows from the other
+  pack's stores; `write` lets it put and delete them too.
+- **The database grants follow.** A dependency's tables are readable by this pack's role,
+  so its migrations can point foreign keys at them or build views over them. The install
+  makes those grants on the admin connection (on SQLite, the other pack's file is attached
+  read-only to the migrations), with default privileges, so tables the other pack adds
+  later are covered.
 - **The sysop sees every grant** the install is about to make, and can limit what packs may
   ask for:
 
   ```toml
   [scripts.tables]
-  between_packs = "declared"   # "declared" (the default), "read" (no write grants) or "none"
+  between_packs = "declared"   # "declared" (the default), "read" (no write access) or "none"
   ```
 
 - **Stores are shared, not copied.** Every script runs in the same engine, so
   `sm.store('caravans.cargo')` from a pack that may write to `caravans` gets the owner's
   own store, the same rows in memory. Two copies of one table, each written back on its
   own, would clobber each other.
-- **On SQLite**, a connection can attach only about ten files, so a pack with many table
-  dependencies needs PostgreSQL.
+- **On SQLite**, a connection can attach only about ten files, so a pack whose migrations
+  need many dependencies' tables needs PostgreSQL.
 - Granting write access is the dependent pack's author asking and the sysop agreeing. It
   doesn't change the rule that silvermere's own tables are read-only.
 
@@ -422,9 +414,9 @@ Each step is a small PR with its own tests.
 2. **`[scripts.tables]` and the spaces:** the setting, creating a mod's schema and role or
    file, running its migrations, the migrations table, and backups that include them.
 3. **The install checks** and their docs sections, with the error format above.
-4. **`sm.store`:** registered tables in memory, written behind on the mod's role, at the
-   `memory` load level.
-5. **The `character` and `database` load levels**, `sm.sql`, and grants between packs.
+4. **`sm.store`:** stores at the `memory` level, written behind on the mod's role, with
+   their size limits.
+5. **The `character` load level**, and access to other packs' stores and tables.
 6. **Hooks:** `character_deleted`, then `character_saving` and `character_saved`, then
    room events.
 7. **The docs** for mod authors: the rules, the list of rewritten tables, dead IDs on
@@ -453,18 +445,12 @@ Made in discussion (2026-12-02):
 10. **Every action gets hooks**, destructive ones first; `character_deleted` is the
     first.
 11. **Overlays come over from the old fork** for content that changes only with the mod.
-
 12. **The install creates schemas and roles** on an admin URL given for that install only,
     never stored, or prints the SQL with `--print-sql`.
-13. **Load levels** (`memory`, `character`, `database`) in `pack.toml`, capped by the
-    sysop. SQL from scripts comes with the `database` level, through callbacks.
-14. **Packs may use each other's tables** by declaring the dependency and the access it
-    needs (`read` or `write`). The install grants it, and the sysop can limit it.
-
-## Open questions
-
-1. **Where SQLite mod files live:** `mods/` beside silvermere's database, or a setting.
-   `mods/` unless someone needs otherwise.
-2. **Load level per pack or per table.** As written it's per pack, with `pack.toml` naming
-   which tables are stores. Per table would let one pack keep its config whole in memory
-   and its patrols on demand without the sysop seeing it as one "database" pack.
+13. **No database calls from scripts.** Mods use only the data in their stores. Script
+    queries are designed and shelved in [mod-queries.md](mod-queries.md).
+14. **Load levels per store** (`memory`, `character`) in `pack.toml`; the pack's level is
+    its highest, and the sysop can cap it.
+15. **Packs may use each other's stores and tables** by declaring the dependency and the
+    access it needs (`read` or `write`). The install grants it, and the sysop can limit it.
+16. **SQLite mod files live in `mods/`** beside silvermere's database.
