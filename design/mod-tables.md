@@ -385,9 +385,8 @@ it's made again.
 Data that a mod changes only when the mod itself is updated (new classes, items, rooms,
 help text) belongs in an **overlay**: files in the pack that silvermere installs at start,
 not tables a script writes. The old Rust fork built one for the War Mage
-(`content/*.toml` and `design/content-overlay.md` there). That fork is leaving GitHub, but
-a local copy is kept until all five classes are rebuilt as mods, and its overlay design
-comes over with the port. Its checks would come
+(`content/*.toml` and `design/content-overlay.md` in jyurkiw/silvermere), and its overlay
+design comes over with the port. Its checks would come
 along: a change must name a record that exists, a new record's number can't belong to
 someone else, and a failure stops the start, naming the record.
 
