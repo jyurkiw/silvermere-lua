@@ -234,6 +234,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `m:owner()`, `m:set_owner(p)` and `m:despawn(reason)`: [owned monsters](#owned-monsters).
   - `m:attack(target)`, `m:stop()` and `m:target()`: set a monster on another, [below](#fighting).
   - `m:set_display_name(name)`: the name a monster is shown by, in the room line, arrivals and departures and combat lines, and matched by `attack`, `cast` and the other targeting commands: `m:set_display_name('Fang')`. `nil` gives back its kind's name. Control characters are dropped, and the name is cut to 29 characters. Returns false for an empty name. The kind's record is unchanged, and any monster can be named, owned or not. An owned monster's name isn't saved: a pack that brings a pet back names it again.
+  - `m:set_bonus{ ... }` and `m:bonus()`: a monster's [stat bonus](#stat-bonuses).
   - `m:pin()` and `m:unpin()`: keep a monster in the active-monster cache, so it goes on acting with no player near, a trade caravan say. Returns whether the monster is there. [Below](#staying-active).
 - **Records:**
   - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.
@@ -257,8 +258,8 @@ A clause that returns `false` stops the line, as a failed check does.
 |---|---|
 | reading fields, `tell`, `say_room`, `carries`, `wearing`, `monsters_here`, `mod`, `knock_down`, `stun`, `counter` | Blow |
 | `give`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
-| `owner`, `pets`, `level_value`, `target` | Blow |
-| `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop`, `set_display_name` | Action |
+| `owner`, `pets`, `level_value`, `target`, `bonus` | Blow |
+| `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop`, `set_display_name`, `set_bonus` | Action |
 
 ### Owned monsters
 
@@ -311,6 +312,18 @@ Only the monsters in the active-monster cache act: `game.buffers.monsbuf` slots 
 Pinned monsters take slots like any other, so a realm with many pets in play may want a bigger `monsbuf`. When every slot a monster could go in holds a pinned monster, the cache is too small, and a pinned monster is pushed out after all.
 
 An owned monster that can't follow (its owner's room has no free monster place, or its owner isn't in the game) is **left behind**: `pet_left_behind(pet, owner)` hooks run. If one returns `true` and the owner is in the game, the pet stays where it is and tries again once its owner moves somewhere else; otherwise it's despawned.
+
+### Stat bonuses
+
+`m:set_bonus{ hp_pct = 20, damage_pct = 20, accuracy = 4, ac = 2 }` gives one monster a bonus to its stats without changing its kind's record. Each stat has a percentage and a flat amount: `hp_pct` and `hp`, `damage_pct` and `damage`, `accuracy_pct` and `accuracy`, `ac_pct` and `ac`. The percentage applies first, `base * (100 + pct) / 100 + flat`. Missing keys are 0, and the values must be whole numbers.
+
+- **Hit points** change when the bonus is set. The maximum moves, and the current hit points keep their proportion: a rat at 10 of 20 with `hp_pct = 50` is at 15 of 30.
+- **Damage, accuracy and armour** apply to every blow the monster strikes or takes. Damage moves both ends of its range, accuracy its attack value, and armour its defence value. Its spells are unchanged.
+- **Setting a bonus replaces the last one,** counted from the monster's hit points without a bonus. `m:set_bonus(nil)` (or `{}`) takes it away.
+- **A content reload** that changes the kind's maximum hit points keeps the bonus on top of the new maximum.
+- `m:bonus()` returns the eight values, all 0 for a monster with no bonus.
+
+Any monster can have a bonus, owned or not. A wild monster's raised hit points are written with it like any change to its hit points, so after a restart it keeps them without the rest of the bonus. Bonuses are lost when the monster leaves the world and at a restart, so a pack keeps a pet's bonus in its own store and sets it again when it brings the pet back.
 
 ## Not covered yet
 

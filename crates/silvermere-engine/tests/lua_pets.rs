@@ -968,3 +968,102 @@ fn a_display_name_is_cleaned() {
     assert_eq!(names(&mut w, k, pet).0, "Grim");
     lua::stop();
 }
+
+const BONUS: &str = "
+    sm.on('tame', function(p, m) return m:set_owner(p) end)
+    sm.on('strong', function(p, m) return m:set_bonus{ hp_pct = 50, damage_pct = 100, damage = 1, accuracy = 4, ac_pct = 10, ac = 2 } end)
+    sm.on('tough', function(p, m) return m:set_bonus{ hp = 10 } end)
+    sm.on('plain', function(p, m) return m:set_bonus(nil) end)
+    sm.on('bad', function(p, m) return m:set_bonus{ hp = 1.5 } end)
+    sm.on('bonus', function(p, m) local b = m:bonus(); return { b.hp_pct, b.hp, b.accuracy, b.ac } end)
+";
+
+fn hp(w: &World, m: ActiveMonsterId) -> (i16, i16) {
+    let m = w.active_monsters.peek(m).unwrap();
+    (m.hp, m.maxhp)
+}
+
+#[test]
+fn a_bonus_changes_hit_points_in_proportion() {
+    let mut w = world();
+    let (k, _b, pet) = pet_and_stranger(&mut w, BONUS);
+    {
+        let m = w.active_monsters.peek_mut(pet).unwrap();
+        (m.hp, m.maxhp) = (10, 20);
+    }
+    assert_eq!(
+        call(&mut w, "strong", Tier::Action, k, pet),
+        Value::Boolean(true)
+    );
+    assert_eq!(hp(&w, pet), (15, 30));
+    let Value::Table(t) = call(&mut w, "bonus", Tier::Blow, k, pet) else {
+        panic!("bonus")
+    };
+    let read: Vec<i64> = (1..=4).map(|i| t.get(i).unwrap()).collect();
+    assert_eq!(read, [50, 0, 4, 2]);
+    // a new bonus replaces the last, from the hit points it had without one
+    call(&mut w, "tough", Tier::Action, k, pet);
+    assert_eq!(hp(&w, pet), (15, 30), "15/30 is 15/30 of 20 + 10");
+    // nil takes it away
+    call(&mut w, "plain", Tier::Action, k, pet);
+    assert_eq!(hp(&w, pet), (10, 20));
+    assert!(w.monster_bonuses.is_empty());
+    lua::stop();
+}
+
+#[test]
+fn a_bonus_changes_the_monsters_blows() {
+    use silvermere_engine::combat::monster_side;
+    use silvermere_rules::combat::{AlignGroup, Move};
+    let mut w = world();
+    let (k, _b, pet) = pet_and_stranger(&mut w, BONUS);
+    let side = |w: &World| {
+        let m = w.active_monsters.peek(pet).unwrap().clone();
+        monster_side(w, &m, 0, Move::Attack, AlignGroup::Neutral)
+            .unwrap()
+            .0
+    };
+    let before = side(&w);
+    call(&mut w, "strong", Tier::Action, k, pet);
+    let after = side(&w);
+    assert_eq!(after.av, before.av + 4);
+    assert_eq!(after.dv, before.dv * 110 / 100 + 2);
+    assert_eq!(after.mindmg, before.mindmg * 2 + 1);
+    assert_eq!(after.maxdmg, before.maxdmg * 2 + 1);
+    lua::stop();
+}
+
+#[test]
+fn a_bonus_goes_with_its_monster_and_needs_whole_numbers() {
+    let mut w = world();
+    let (k, _b, pet) = pet_and_stranger(&mut w, BONUS);
+    // a fraction is an error, and a blow hook may not set one
+    assert_eq!(call(&mut w, "bad", Tier::Action, k, pet), Value::Nil);
+    assert_eq!(call(&mut w, "strong", Tier::Blow, k, pet), Value::Nil);
+    assert!(w.monster_bonuses.is_empty());
+    call(&mut w, "strong", Tier::Action, k, pet);
+    assert_eq!(w.monster_bonuses.len(), 1);
+    owned::despawn(&mut w, pet);
+    assert!(w.monster_bonuses.is_empty());
+    lua::stop();
+}
+
+#[test]
+fn a_bonus_stays_on_top_of_a_reloaded_kind() {
+    let mut w = world();
+    let (k, _b, pet) = pet_and_stranger(&mut w, BONUS);
+    {
+        let m = w.active_monsters.peek_mut(pet).unwrap();
+        (m.hp, m.maxhp) = (20, 20);
+    }
+    w.monsters.get_mut(&RAT).unwrap().maxhp = 20;
+    call(&mut w, "strong", Tier::Action, k, pet);
+    assert_eq!(hp(&w, pet), (30, 30));
+    // the kind's maximum goes to 40: the pet, at its maximum, goes to 60
+    let old = w.monsters.clone();
+    w.monsters.get_mut(&RAT).unwrap().maxhp = 40;
+    silvermere_engine::monsters::active::refresh_from_known(&mut w, &old);
+    silvermere_engine::monsters::bonus::after_reload(&mut w, &old);
+    assert_eq!(hp(&w, pet), (60, 60));
+    lua::stop();
+}

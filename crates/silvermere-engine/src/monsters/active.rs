@@ -640,6 +640,7 @@ pub fn delete_active_record(world: &mut World, n: ActiveMonsterId) {
     // nobody goes on attacking it, and it attacks nothing
     world.monster_targets.remove(&n);
     world.monster_targets.retain(|_, t| *t != n);
+    world.monster_bonuses.remove(&n);
     world.active_monsters.marked.get_mut().remove(&n);
     world.active_monsters.quiet.get_mut().remove(&n);
     // a write still to come would bring the record back

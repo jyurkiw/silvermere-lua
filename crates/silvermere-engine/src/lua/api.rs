@@ -300,6 +300,24 @@ function Monster.set_display_name(m, name)
   if name ~= nil and type(name) ~= 'string' then error('m:set_display_name(string or nil)', 2) end
   return op('set_display_name', rawget(m, 'id'), name)
 end
+local bonus_keys = { 'hp_pct', 'hp', 'damage_pct', 'damage', 'accuracy_pct', 'accuracy', 'ac_pct', 'ac' }
+function Monster.set_bonus(m, b)
+  if b ~= nil and type(b) ~= 'table' then error('m:set_bonus{ hp_pct, hp, damage_pct, damage, accuracy_pct, accuracy, ac_pct, ac }', 2) end
+  local v = {}
+  for i, k in ipairs(bonus_keys) do
+    local n = b and b[k] or 0
+    if math.type(n) ~= 'integer' then error('m:set_bonus: ' .. k .. ' must be a whole number', 2) end
+    v[i] = n
+  end
+  return op('set_bonus', rawget(m, 'id'), table.unpack(v))
+end
+function Monster.bonus(m)
+  local v = op('monster_bonus', rawget(m, 'id'))
+  if v == nil then return nil end
+  local out = {}
+  for i, k in ipairs(bonus_keys) do out[k] = v[i] end
+  return out
+end
 function Monster.pin(m) return op('pin', rawget(m, 'id'), true) end
 function Monster.unpin(m) return op('pin', rawget(m, 'id'), false) end
 function Monster.level_value(m) return op('monster_get', rawget(m, 'id'), 'level_value') end
@@ -377,7 +395,7 @@ fn tier_needed(op: &str) -> Tier {
         "player_get" | "players" | "tell" | "say_room" | "saved_get" | "saved_keys"
         | "saved_world_get" | "saved_world_keys" | "wearing" | "carried"
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
-        | "monster_owner" | "player_pets" | "monster_target"
+        | "monster_owner" | "player_pets" | "monster_target" | "monster_bonus"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
         "spell_get" | "item_available" => Tier::Blow,
@@ -385,7 +403,8 @@ fn tier_needed(op: &str) -> Tier {
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
-        "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "set_display_name" => {
+        "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "set_display_name"
+        | "set_bonus" => {
             Tier::Action
         }
         // a saved value is a database write: not on every blow
@@ -692,6 +711,53 @@ impl Host for EngineHost<'_> {
                 crate::monsters::owned::target_of(w, mon)
                     .map(|n| i64::from(n.0))
                     .into_lua_multi(lua)
+            }
+            "set_bonus" => {
+                let mon = monster_arg(lua, &args, op)?;
+                let mut v = [0i32; 8];
+                for (i, slot) in v.iter_mut().enumerate() {
+                    let n: i64 = arg(lua, &args, i + 1, op)?;
+                    *slot = n.clamp(-1_000_000, 1_000_000) as i32;
+                }
+                let [
+                    hp_pct,
+                    hp,
+                    damage_pct,
+                    damage,
+                    accuracy_pct,
+                    accuracy,
+                    ac_pct,
+                    ac,
+                ] = v;
+                let bonus = crate::monsters::bonus::MonsterBonus {
+                    hp_pct,
+                    hp,
+                    damage_pct,
+                    damage,
+                    accuracy_pct,
+                    accuracy,
+                    ac_pct,
+                    ac,
+                };
+                crate::monsters::bonus::set_bonus(w, mon, bonus).into_lua_multi(lua)
+            }
+            "monster_bonus" => {
+                let mon = monster_arg(lua, &args, op)?;
+                if w.active_monsters.peek(mon).is_none() {
+                    return Value::Nil.into_lua_multi(lua);
+                }
+                let b = crate::monsters::bonus::bonus_of(w, mon);
+                vec![
+                    b.hp_pct,
+                    b.hp,
+                    b.damage_pct,
+                    b.damage,
+                    b.accuracy_pct,
+                    b.accuracy,
+                    b.ac_pct,
+                    b.ac,
+                ]
+                .into_lua_multi(lua)
             }
             "set_display_name" => {
                 let mon = monster_arg(lua, &args, op)?;
