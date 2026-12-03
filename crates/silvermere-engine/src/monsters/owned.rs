@@ -611,3 +611,36 @@ pub fn spell_harms(spl: &silvermere_types::records::Spell) -> bool {
                 ))
     })
 }
+
+/// Gives the active monster `n` the name `name`, shown wherever its name is (the room line,
+/// arrivals and departures, combat lines) and matched by targeting commands; `None` gives
+/// it back its kind's name. Control characters are dropped and the name is cut to a random
+/// name's length ([`super::generate::RNDNAMSIZ`]). False for a monster not in the world or
+/// a name left empty. Any monster may be named, owned or not; its kind's record is unchanged.
+pub fn set_display_name(world: &mut World, n: ActiveMonsterId, name: Option<&str>) -> bool {
+    let Some(m) = world.active_monsters.peek(n) else {
+        return false;
+    };
+    let name: String = match name {
+        Some(s) => s
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(super::generate::RNDNAMSIZ - 1)
+            .collect(),
+        None => match world.monsters.get(&m.knownnum) {
+            Some(k) => k.name.clone(),
+            None => return false,
+        },
+    };
+    if name.is_empty() {
+        return false;
+    }
+    if let Some(m) = world.active_monsters.peek_mut(n) {
+        m.name = name;
+    }
+    world.active_monsters.mark_dirty(n);
+    true
+}

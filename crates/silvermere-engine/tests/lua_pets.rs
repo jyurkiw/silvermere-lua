@@ -911,3 +911,60 @@ fn only_harmful_spells_pass_over_pets() {
     assert!(!harms(c::MEND), "mend heals");
     assert!(!harms(c::BLESS), "bless helps");
 }
+
+const NAMING: &str = "
+    sm.on('tame', function(p, m) return m:set_owner(p) end)
+    sm.on('name', function(p, m) return m:set_display_name('Fang') end)
+    sm.on('odd_name', function(p, m) return m:set_display_name('  Gr' .. string.char(27) .. 'im' .. string.char(10) .. '  ') end)
+    sm.on('unname', function(p, m) return m:set_display_name(nil) end)
+    sm.on('blank', function(p, m) return m:set_display_name('   ') end)
+    sm.on('names', function(p, m) return { m.name, m.kind_name } end)
+";
+
+fn names(w: &mut World, k: SessionId, m: ActiveMonsterId) -> (String, String) {
+    let Value::Table(t) = call(w, "names", Tier::Blow, k, m) else {
+        panic!("names")
+    };
+    (t.get(1).unwrap(), t.get(2).unwrap())
+}
+
+#[test]
+fn a_script_names_a_monster() {
+    let mut w = world();
+    let (k, b, pet) = pet_and_stranger(&mut w, NAMING);
+    assert_eq!(
+        call(&mut w, "name", Tier::Action, k, pet),
+        Value::Boolean(true)
+    );
+    assert_eq!(names(&mut w, k, pet), ("Fang".into(), "giant rat".into()));
+    // shown in the room, and named by targeting commands
+    let out = said(&mut w, b, "look");
+    assert!(out.contains("Fang"), "{out}");
+    let out = said(&mut w, b, "attack fang");
+    assert!(out.contains("Fang is Kasimir's pet."), "{out}");
+    // the kind's record is unchanged
+    assert_eq!(w.monsters.get(&RAT).unwrap().name, "giant rat");
+    // nil gives back the kind's name
+    assert_eq!(
+        call(&mut w, "unname", Tier::Action, k, pet),
+        Value::Boolean(true)
+    );
+    assert_eq!(names(&mut w, k, pet).0, "giant rat");
+    lua::stop();
+}
+
+#[test]
+fn a_display_name_is_cleaned() {
+    let mut w = world();
+    let (k, _b, pet) = pet_and_stranger(&mut w, NAMING);
+    call(&mut w, "odd_name", Tier::Action, k, pet);
+    assert_eq!(names(&mut w, k, pet).0, "Grim");
+    // an empty name is refused, and a blow hook may not name
+    assert_eq!(
+        call(&mut w, "blank", Tier::Action, k, pet),
+        Value::Boolean(false)
+    );
+    assert_eq!(call(&mut w, "name", Tier::Blow, k, pet), Value::Nil);
+    assert_eq!(names(&mut w, k, pet).0, "Grim");
+    lua::stop();
+}
