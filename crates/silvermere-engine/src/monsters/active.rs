@@ -672,6 +672,10 @@ pub fn refresh_from_known(
         };
         let before = m.clone();
         refresh_one(m, was, now);
+        // an owned monster stays worth nothing (`owned`)
+        if world.owners.contains_key(&m.number) {
+            m.exp = 0;
+        }
         if *m != before {
             changed.push(m.number);
         }

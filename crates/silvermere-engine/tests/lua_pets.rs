@@ -302,3 +302,17 @@ fn owned_monsters_leave_with_their_owner() {
     assert!(alive(&w, theirs) && owned::is_owned(&w, theirs));
     lua::stop();
 }
+
+#[test]
+fn a_content_reload_leaves_an_owned_monster_worth_nothing() {
+    let mut w = world();
+    scripted(&mut w, SCRIPT);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    call(&mut w, "tame", Tier::Action, k, rat);
+    let old = w.monsters.clone();
+    w.monsters.get_mut(&RAT).unwrap().exp += 10;
+    silvermere_engine::monsters::active::refresh_from_known(&mut w, &old);
+    assert_eq!(w.active_monsters.peek(rat).unwrap().exp, 0);
+    lua::stop();
+}
