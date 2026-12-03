@@ -2808,10 +2808,16 @@ pub fn cast_monster_target(
         tell_user(world, id, Msg::CastPowerFails);
         return res;
     }
-    if !matches!(
-        spl.target,
-        SpellTarget::Monster | SpellTarget::MonsterOrSingle | SpellTarget::Any
-    ) {
+    // a helpful Single or Self-or-single spell (a heal) may be cast on a pet (design/pets.md)
+    let on_pet = matches!(spl.target, SpellTarget::Single | SpellTarget::SelfOrSingle)
+        && crate::monsters::owned::is_owned(world, mon)
+        && !crate::monsters::owned::spell_harms(&spl);
+    if !on_pet
+        && !matches!(
+            spl.target,
+            SpellTarget::Monster | SpellTarget::MonsterOrSingle | SpellTarget::Any
+        )
+    {
         tell_user(world, id, Msg::CastNotOnMonster);
         return res;
     }

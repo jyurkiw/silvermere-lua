@@ -25,9 +25,10 @@
 //!   on ([`set_target`]), a full round of blows each combat round
 //!   ([`crate::combat::attack::monster_round_on_monster`]); a wild monster it attacks may
 //!   fight back. Its kills are its owner's.
-//! - **Players leave it alone.** Attacks, spells, ROB and USE pass over it, and refuse
-//!   when it's the only match; GIVE to it is refused; area spells don't reach it
-//!   ([`refuse`]).
+//! - **Players leave it alone.** Attacks, harmful spells, ROB and USE pass over it, and
+//!   refuse when it's the only match; GIVE to it is refused; area spells don't reach it
+//!   ([`refuse`]). A helpful spell (a heal, a blessing) may be cast on it
+//!   ([`spell_harms`]).
 //! - **It leaves with its owner.** When the owner leaves the game, after the `logout`
 //!   hooks, any monster they still own is despawned.
 //!
@@ -569,4 +570,44 @@ pub fn refuse(world: &mut World, id: SessionId, pet: ActiveMonsterId, action: &s
         }
     };
     crate::tell::tell_user(world, id, msg);
+}
+
+/// Whether the spell `spl` means its target harm, so it passes over owned monsters: an
+/// attack spell type (Auto-Combat, Poison), an attack area, an ability that hurts or
+/// hinders (damage, stolen hp, poison, enslaving, confusion, slowness, blinding, holding,
+/// paralysis, curses, dispelling, removing spells, a killblow), or any ability lowered by a
+/// negative value. Everything else (a heal, a blessing) is helpful and may be cast on a pet.
+pub fn spell_harms(spl: &silvermere_types::records::Spell) -> bool {
+    use silvermere_types::enums::{Ability as A, SpellTarget as T};
+    if silvermere_rules::spells::is_attack_type(spl.spell_type)
+        || matches!(spl.target, T::DivAttack | T::FullAttack)
+    {
+        return true;
+    }
+    spl.abilities.iter().any(|&(a, v)| {
+        a != A::None
+            && (v < 0
+                || matches!(
+                    a,
+                    A::DamageNoArmour
+                        | A::DamageArmour
+                        | A::StealHp
+                        | A::Poison
+                        | A::Enslave
+                        | A::Confusion
+                        | A::Slowness
+                        | A::BlindingLight
+                        | A::EvilInCombat
+                        | A::KillDead
+                        | A::Killblow
+                        | A::DispelMagic
+                        | A::HoldPerson
+                        | A::Paralyze
+                        | A::Cursed
+                        | A::MajorCurse
+                        | A::AvCurse
+                        | A::BlindUser
+                        | A::RemoveSpell
+                ))
+    })
 }

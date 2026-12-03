@@ -296,9 +296,10 @@ A pet is on its owner's side. The engine never picks a pet's target: the pack do
 
 Players can't harm pets, for now.
 
-- **Attacks, spells, ROB and USE pass over a pet,** as if it weren't there: `attack rat` with a pet rat and a wild one in the room attacks the wild one. When only a pet matches, the player is told "Giant rat is Devin's pet." ("Giant rat is your pet." to its owner).
+- **Attacks, harmful spells, ROB and USE pass over a pet,** as if it weren't there: `attack rat` with a pet rat and a wild one in the room attacks the wild one. When only a pet matches, the player is told "Giant rat is Devin's pet." ("Giant rat is your pet." to its owner).
 - **GIVE to a pet** is refused: "Giant rat has no use for that."
 - **Area spells** don't reach pets.
+- **Helpful spells reach pets.** A spell that doesn't harm (no attack type or attack area, no damaging, draining, poisoning, hindering or cursing ability, no lowered value) may be cast on a pet like on a player: `cast mend rat` heals a pet rat. A Single or Self-or-single heal, which in stock may not be cast on a monster, may be cast on a pet.
 - **A monster that becomes owned** ends every player's fight against it.
 - A `pet_refuses(player, pet, action)` hook that returns a string replaces any of those lines.
 

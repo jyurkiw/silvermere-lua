@@ -99,6 +99,22 @@ pub fn find_target_not_pet(
     }
 }
 
+/// The target of a spell: [`find_target_not_pet`] for one that `harms`, else
+/// [`find_action_target`], pets included.
+fn find_spell_target(
+    world: &mut World,
+    id: SessionId,
+    name: &str,
+    flags: MatchKinds,
+    harms: bool,
+) -> Result<Found, ActiveMonsterId> {
+    if harms {
+        find_target_not_pet(world, id, name, flags)
+    } else {
+        Ok(find_action_target(world, id, name, flags))
+    }
+}
+
 /// [`find_action_target`], passing over owned monsters with `skip_pets`.
 fn search_targets(
     world: &mut World,
@@ -419,8 +435,9 @@ pub fn cast_command(
     }
     // the target, by the spell's kinds, then by anything
     let tname = line.rest_from(argbase + words).to_owned();
-    // a pet is no spell's target (design/pets.md)
-    let mut found = match find_target_not_pet(world, id, &tname, match_kinds(&spl)) {
+    // a pet is no harmful spell's target; a helpful one may be cast on it (design/pets.md)
+    let harms = crate::monsters::owned::spell_harms(&spl);
+    let mut found = match find_spell_target(world, id, &tname, match_kinds(&spl), harms) {
         Ok(f) => f,
         Err(pet) => {
             crate::monsters::owned::refuse(world, id, pet, "cast");
@@ -432,7 +449,7 @@ pub fn cast_command(
         return Handled::Done;
     }
     if found == Found::None {
-        let second = match find_target_not_pet(world, id, &tname, ANYTHING) {
+        let second = match find_spell_target(world, id, &tname, ANYTHING, harms) {
             Ok(f) => f,
             Err(pet) => {
                 crate::monsters::owned::refuse(world, id, pet, "cast");

@@ -872,3 +872,42 @@ fn spells_pass_over_a_pet() {
     let _ = wild;
     lua::stop();
 }
+
+#[test]
+fn a_heal_reaches_a_pet() {
+    use crate::fixtures::casting as c;
+    let mut w = c::world();
+    scripted(&mut w, SCRIPT);
+    let dana = c::druid(&mut w, "Dana", 5);
+    let rat = c::spawn(&mut w, c::RAT, 1);
+    call(&mut w, "tame", Tier::Action, dana, rat);
+    w.active_monsters.by_number_mut(rat).unwrap().hp = 1;
+    // a sure caster
+    w.session_mut(dana)
+        .unwrap()
+        .character
+        .as_mut()
+        .unwrap()
+        .spellcast = 200;
+    crate::combat_flow::lines(&mut w, dana);
+    let out = said(&mut w, dana, "cast mend rat");
+    assert!(!out.contains("is your pet"), "{out}");
+    let m = w.active_monsters.by_number(rat).unwrap();
+    assert!(
+        m.hp > 1 && m.hp <= m.maxhp,
+        "the pet was healed: {} {out}",
+        m.hp
+    );
+    lua::stop();
+}
+
+#[test]
+fn only_harmful_spells_pass_over_pets() {
+    use crate::fixtures::casting as c;
+    let spells = c::spells();
+    let harms = |n| owned::spell_harms(spells.iter().find(|s| s.number == n).unwrap());
+    assert!(harms(c::VINE), "vine strike harms");
+    assert!(harms(c::FBAL), "fireball harms");
+    assert!(!harms(c::MEND), "mend heals");
+    assert!(!harms(c::BLESS), "bless helps");
+}
