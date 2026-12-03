@@ -49,6 +49,8 @@ pub struct ScriptsCfg {
     pub budgets: BudgetsCfg,
     /// `[scripts.packs]`: where `silvermere scripts install` fetches packs from.
     pub packs: PacksCfg,
+    /// `[scripts.store]`: how much the scripts may save (`sm.saved`, `sm.saved_world`).
+    pub store: StoreCfg,
 }
 
 /// `[scripts.budgets]`: how many Lua instructions one call into the scripts may run, by
@@ -76,6 +78,29 @@ impl Default for BudgetsCfg {
             action: b.action,
             event: b.event,
             load: b.load,
+        }
+    }
+}
+
+/// `[scripts.store]`: how much the scripts may save, in KiB (design/script-store.md). A
+/// total counts keys and values together; a loose script's bare keys count as one pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoreCfg {
+    /// One saved value.
+    pub value_kb: u32,
+    /// One pack's values for one character.
+    pub character_kb: u32,
+    /// One pack's values for the whole world.
+    pub world_kb: u32,
+}
+
+impl Default for StoreCfg {
+    fn default() -> Self {
+        Self {
+            value_kb: 64,
+            character_kb: 256,
+            world_kb: 4096,
         }
     }
 }
@@ -113,6 +138,16 @@ impl ScriptsCfg {
             },
         }
     }
+
+    /// How much the scripts may save, in bytes.
+    pub fn store_limits(&self) -> silvermere_script::saved::Limits {
+        let kib = |k: u32| usize::try_from(u64::from(k) << 10).unwrap_or(usize::MAX);
+        silvermere_script::saved::Limits {
+            value: kib(self.store.value_kb),
+            per_character: kib(self.store.character_kb),
+            per_world: kib(self.store.world_kb),
+        }
+    }
 }
 
 /// `[scripts.packs.hosts.NAME]`: a git host by name.
@@ -137,6 +172,7 @@ impl Default for ScriptsCfg {
             memory_mb: 64,
             budgets: BudgetsCfg::default(),
             packs: PacksCfg::default(),
+            store: StoreCfg::default(),
         }
     }
 }
@@ -706,6 +742,16 @@ impl Config {
                 ));
             }
         }
+        let s = self.scripts.store;
+        for (key, v) in [
+            ("value_kb", s.value_kb),
+            ("character_kb", s.character_kb),
+            ("world_kb", s.world_kb),
+        ] {
+            if v == 0 {
+                return Err(format!("scripts.store.{key} = 0 is too small; at least 1"));
+            }
+        }
         for (i, t) in self.admin.tokens.iter().enumerate() {
             if t.name.trim().is_empty() || t.scopes.is_empty() {
                 return Err(format!(
@@ -790,6 +836,30 @@ event = 5000000
             Config::default().scripts.limits(),
             silvermere_script::Limits::default()
         );
+    }
+
+    /// `[scripts.store]` reaches the saved-value limits in bytes; 0 is refused.
+    #[test]
+    fn store_limits_come_from_the_file() {
+        let cfg = Config::check_file_text(
+            "[scripts.store]
+value_kb = 8
+world_kb = 10240
+",
+        )
+        .unwrap();
+        let l = cfg.scripts.store_limits();
+        assert_eq!(l.value, 8 * 1024);
+        assert_eq!(l.per_character, 256 * 1024);
+        assert_eq!(l.per_world, 10 * 1024 * 1024);
+        assert_eq!(
+            Config::default().scripts.store_limits(),
+            silvermere_script::saved::Limits::default()
+        );
+        let e = Config::check_file_text("[scripts.store]\ncharacter_kb = 0\n")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("scripts.store.character_kb"), "{e}");
     }
 
     /// Memory has no upper bound, but must be at least 1 MiB; a budget is at least one step.

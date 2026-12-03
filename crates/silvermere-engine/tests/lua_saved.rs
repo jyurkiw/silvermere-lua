@@ -458,3 +458,69 @@ fn world_values_load_from_the_snapshot_and_blow_hooks_cant_write_them() {
     assert_eq!(w.script_world_state["harvest:day"], "i9");
     lua::stop();
 }
+
+const BAGS: &str = r#"
+local function try(fn)
+  local ok, e = pcall(fn)
+  if ok then return 'ok' end
+  return tostring(e)
+end
+sm.on('l_big', function(p) return try(function() sm.saved(p).a = string.rep('x', 50) end) end)
+sm.on('l_a', function(p) return try(function() sm.saved(p).a = string.rep('x', 30) end) end)
+sm.on('l_b', function(p) return try(function() sm.saved(p).b = string.rep('x', 30) end) end)
+sm.on('l_short', function(p) return try(function() sm.saved(p).a = 'short' end) end)
+sm.on('l_wa', function(p) return try(function() sm.saved_world().a = string.rep('x', 30) end) end)
+sm.on('l_wb', function(p) return try(function() sm.saved_world().b = string.rep('x', 30) end) end)
+"#;
+
+const LOOSE_BAG: &str = r#"
+sm.on('l_loose', function(p)
+  local ok, e = pcall(function() sm.saved(p).b = string.rep('x', 30) end)
+  return ok and 'ok' or tostring(e)
+end)
+"#;
+
+#[test]
+fn the_store_limits_hold_per_value_and_per_pack() {
+    let mut w = tiny_world(4);
+    w.script_store_limits = silvermere_script::saved::Limits {
+        value: 40,
+        per_character: 60,
+        per_world: 50,
+    };
+    scripted_files(
+        &mut w,
+        &[("packs/bags/main.lua", BAGS), ("loose.lua", LOOSE_BAG)],
+    );
+    let id = player_with_account(&mut w, "Aldric", 7);
+    let said = |w: &mut World, event: &str| string_of(&fire(w, event, Tier::Action, id)).unwrap();
+
+    let e = said(&mut w, "l_big");
+    assert!(e.contains("51 bytes") && e.contains("value_kb"), "{e}");
+    assert!(saved_writes(&mut w).is_empty());
+
+    // `bags:a` and 31 bytes of value: 37 of the pack's 60
+    assert_eq!(said(&mut w, "l_a"), "ok");
+    let e = said(&mut w, "l_b");
+    assert!(
+        e.contains("pack `bags`'s values for this character would be 74 bytes")
+            && e.contains("character_kb"),
+        "{e}"
+    );
+    assert_eq!(saved_writes(&mut w).len(), 1, "only `a` was saved");
+    // a loose script's keys are a total of their own
+    assert_eq!(said(&mut w, "l_loose"), "ok");
+    // a value saved under a higher limit can still shrink
+    w.script_store_limits.per_character = 10;
+    assert_eq!(said(&mut w, "l_short"), "ok");
+    saved_writes(&mut w);
+
+    assert_eq!(said(&mut w, "l_wa"), "ok");
+    let e = said(&mut w, "l_wb");
+    assert!(
+        e.contains("for the world would be 74 bytes") && e.contains("world_kb"),
+        "{e}"
+    );
+    assert_eq!(world_writes(&mut w).len(), 1);
+    lua::stop();
+}
