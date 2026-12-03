@@ -161,6 +161,7 @@ silvermere scripts remove armsman
 | `owner_attacks` | player who owns monsters, the monster they started attacking | — (Action tier) |
 | `owner_attacked` | player who owns monsters, the monster attacking them (each round) | — (Action tier) |
 | `owner_died` | player who owns monsters, a list of their monsters | — (before they wake elsewhere) |
+| `pet_refuses` | player, owned monster, `"attack"`, `"cast"`, `"rob"`, `"use"` or `"give"` | a string: the line the player is told instead of the engine's ([players and pets](#players-and-pets)) |
 | `pet_left_behind` | owned monster, owner or nil | `true` keeps it where it is; otherwise it's despawned ([owned monsters](#owned-monsters)) |
 
 - **The attacker and defender** are player or monster handles. `move` is the blow's kind in lower case (`"attack"`, `"backstab"`, `"kick"`, ...).
@@ -291,6 +292,16 @@ A pet is on its owner's side. The engine never picks a pet's target: the pack do
 - **Fighting back.** A wild monster's stock choice of target is made among the players it sees and the pets attacking it, so a pet gets hurt.
 - **Kills.** A monster a pet kills is its owner's kill: their experience (shared as usual with players fighting it), the coins shown to them, and `monster_loot(monster, owner, pet)`. A pet that dies leaves nothing: no drops, no experience, no `monster_loot`; `pet_died(pet, killer)` runs instead. Either way, nothing stays set on the dead monster.
 
+#### Players and pets
+
+Players can't harm pets, for now.
+
+- **Attacks, spells, ROB and USE pass over a pet,** as if it weren't there: `attack rat` with a pet rat and a wild one in the room attacks the wild one. When only a pet matches, the player is told "Giant rat is Devin's pet." ("Giant rat is your pet." to its owner).
+- **GIVE to a pet** is refused: "Giant rat has no use for that."
+- **Area spells** don't reach pets.
+- **A monster that becomes owned** ends every player's fight against it.
+- A `pet_refuses(player, pet, action)` hook that returns a string replaces any of those lines.
+
 #### Staying active
 
 Only the monsters in the active-monster cache act: `game.buffers.monsbuf` slots ([config.md](config.md)), which monsters come into when something looks them up (a room display, a fight, a spell) and are pushed out of to make room. A **pinned** monster is never pushed out. Owned monsters are pinned from the moment they're owned until they're wild again or gone (`m:set_owner(nil)` unpins, even a monster a script also pinned). `m:pin()` pins any monster. Pins are lost at a restart.
@@ -306,4 +317,4 @@ These are gaps in the first version, which was built for the War Mage and the Ar
 - Blows between players, and a stock hunter's blow on the monster it hunts, don't run the `fighter` and `blow` hooks. A pet's blows, and blows at a pet, do.
 - `monster_loot` can add drops but not take away the stock ones.
 - An admin world reload re-applies the definitions but not script help topics. TOPICS doesn't list script topics.
-- Pets are partly built: owned monsters, following, pinning and fighting are in; refusing players' attacks and gifts, display names and the rest of [design/pets.md](../design/pets.md) come next.
+- Pets are partly built: owned monsters, following, pinning, fighting and the refusals are in; display names, stat bonuses and the rest of [design/pets.md](../design/pets.md) come next.

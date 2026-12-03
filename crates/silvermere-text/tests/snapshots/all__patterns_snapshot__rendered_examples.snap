@@ -3422,6 +3422,21 @@ pet_hurries_after
   palette 1: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m hurries after Devin.\r\n
   palette 2: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m hurries after Devin.\r\n
   palette 3: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m hurries after Devin.\r\n
+pet_no_use
+  palette 0: \x1b[0;37;40mGiant rat has no use for that.\r\n
+  palette 1: \x1b[0;37;40mGiant rat has no use for that.\r\n
+  palette 2: \x1b[0;37;40mGiant rat has no use for that.\r\n
+  palette 3: \x1b[0;37;40mGiant rat has no use for that.\r\n
+pet_of_player
+  palette 0: \x1b[0;37;40mGiant rat is Devin\'s pet.\r\n
+  palette 1: \x1b[0;37;40mGiant rat is Devin\'s pet.\r\n
+  palette 2: \x1b[0;37;40mGiant rat is Devin\'s pet.\r\n
+  palette 3: \x1b[0;37;40mGiant rat is Devin\'s pet.\r\n
+pet_of_yours
+  palette 0: \x1b[0;37;40mGiant rat is your pet.\r\n
+  palette 1: \x1b[0;37;40mGiant rat is your pet.\r\n
+  palette 2: \x1b[0;37;40mGiant rat is your pet.\r\n
+  palette 3: \x1b[0;37;40mGiant rat is your pet.\r\n
 picked_up_coins
   palette 0: \x1b[79D\x1b[K\x1b[0;37;40mYou picked up 9 copper farthings\r\n
   palette 1: \x1b[79D\x1b[K\x1b[0;37;40mYou picked up 9 copper farthings\r\n

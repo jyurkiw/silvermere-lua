@@ -686,7 +686,7 @@ enum Target {
     NotAPlayer,
     /// One player.
     User(SessionId),
-    /// Several candidates: the list was shown.
+    /// Several candidates: the list was shown (or a pet refused: nothing more to say).
     Multiple,
 }
 
@@ -701,6 +701,11 @@ fn find_receiver(world: &mut World, id: SessionId, line: &CommandLine, i: usize)
         Searched::User(t) => Target::User(t),
         Searched::Multiple(options) => {
             show_options(world, id, &options);
+            Target::Multiple
+        }
+        // a pet takes nothing, with a line of its own (design/pets.md)
+        Searched::Monster(m) if crate::monsters::owned::is_owned(world, m) => {
+            crate::monsters::owned::refuse(world, id, m, "give");
             Target::Multiple
         }
         Searched::Monster(_) | Searched::None => Target::NotAPlayer,

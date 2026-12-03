@@ -13,7 +13,7 @@ use super::{
     EvilKind, add_evil_points, debug_on, item_has, monster, object_pronoun, player, player_mut,
     room_of, subject_pronoun,
 };
-use crate::commands::combat::{Found, find_action_target};
+use crate::commands::combat::Found;
 use crate::commands::dispatch::Handled;
 use crate::commands::pending::add_delay;
 use crate::commands::{Cmd, CommandLine};
@@ -37,7 +37,14 @@ pub fn cmd_rob(world: &mut World, id: SessionId, _cmd: Cmd, line: &CommandLine) 
         tell_user(world, id, Msg::RobSyntax);
         return Handled::Done;
     }
-    let found = find_action_target(world, id, line.rest_from(1), false);
+    let found =
+        match crate::commands::combat::find_hostile_target(world, id, line.rest_from(1), false) {
+            Ok(f) => f,
+            Err(pet) => {
+                crate::monsters::owned::refuse(world, id, pet, "rob");
+                return Handled::Done;
+            }
+        };
     match found {
         Found::Multiple(options) => show_options(world, id, &options),
         Found::User(target) => {

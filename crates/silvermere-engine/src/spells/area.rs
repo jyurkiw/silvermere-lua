@@ -151,6 +151,10 @@ pub fn valid_monster(
     mon: ActiveMonsterId,
     spl: &Spell,
 ) -> Option<ValidTarget> {
+    // a player's spells never reach a pet (design/pets.md)
+    if crate::monsters::owned::is_owned(world, mon) {
+        return None;
+    }
     let c = plr(world, caster)?;
     let m = combat::monster(world, mon)?;
     is_valid_monster_target(spl, &monster_candidate(world, c, spl, m))

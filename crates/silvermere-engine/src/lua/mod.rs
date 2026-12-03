@@ -380,6 +380,24 @@ pub fn on_pet_left_behind(
     .any(|v| v == Value::Boolean(true))
 }
 
+/// The line a player is told when they can't do `action` to an owned monster: the first
+/// string a `pet_refuses(player, pet, action)` hook returns, or `None` for the engine's.
+pub fn pet_refusal(
+    world: &mut World,
+    id: crate::SessionId,
+    pet: silvermere_types::ids::ActiveMonsterId,
+    action: &str,
+) -> Option<String> {
+    fire(world, "pet_refuses", Tier::Action, |h, lua| {
+        (h.player(id)?, h.monster(pet)?, action).into_lua_multi(lua)
+    })
+    .into_iter()
+    .find_map(|v| match v {
+        Value::String(s) => Some(s.to_string_lossy()),
+        _ => None,
+    })
+}
+
 /// A player entered the game: `login` hooks, with the player.
 pub fn on_login(world: &mut World, id: crate::SessionId) {
     fire(world, "login", Tier::Event, |h, lua| {
