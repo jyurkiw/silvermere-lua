@@ -75,6 +75,15 @@ function Player.add_mana(p, amount)
   return op('add_mana', rawget(p, 'id'), amount)
 end
 
+function Monster.add_spell(m, spell, rounds, value)
+  if math.type(spell) ~= 'integer' or math.type(rounds) ~= 'integer' or rounds < 1
+    or (value ~= nil and math.type(value) ~= 'integer') then
+    error('m:add_spell(spell number, rounds 1 or more, value or nil)', 2)
+  end
+  return op('monster_add_spell', rawget(m, 'id'), spell, rounds, value)
+end
+function Monster.resist(m, element) return op('monster_resist', rawget(m, 'id'), element) end
+
 function Monster.heal(m, amount)
   if math.type(amount) ~= 'integer' or amount < 0 then error('m:heal(whole number, 0 or more)', 2) end
   return op('monster_heal', rawget(m, 'id'), amount)
@@ -434,9 +443,9 @@ fn tier_needed(op: &str) -> Tier {
         | "monster_owner" | "player_pets" | "monster_target" | "monster_bonus"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
-        "spell_get" | "item_available" | "spell_rounds" => Tier::Blow,
+        "spell_get" | "item_available" | "spell_rounds" | "monster_resist" => Tier::Blow,
         "give_item" | "drop_item" => Tier::Action,
-        "monster_heal" | "add_mana" => Tier::Action,
+        "monster_heal" | "add_mana" | "monster_add_spell" => Tier::Action,
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
@@ -604,6 +613,44 @@ impl Host for EngineHost<'_> {
                     p.mana = p.mana.saturating_add(amount).min(max);
                 }
                 i64::from(p.mana - before).into_lua_multi(lua)
+            }
+            "monster_add_spell" => {
+                let n = monster_arg(lua, &args, op)?;
+                let spell: i64 = arg(lua, &args, 1, op)?;
+                let rounds: i64 = arg(lua, &args, 2, op)?;
+                let value: Option<i64> = arg(lua, &args, 3, op)?;
+                let Some(spl) = i16::try_from(spell)
+                    .ok()
+                    .and_then(|s| w.spells.get(&silvermere_types::ids::SpellNo(s)))
+                else {
+                    return Err(silvermere_script::mlua::Error::runtime(format!(
+                        "add_spell: no spell {spell}"
+                    )));
+                };
+                let (number, maxval) = (spl.number, spl.maxval);
+                let value = value.map_or(i32::from(maxval), |v| {
+                    v.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i32
+                });
+                let rounds = rounds.clamp(1, i64::from(i16::MAX)) as i32;
+                w.active_monsters.touch(n);
+                let Some(m) = w.active_monsters.peek_mut(n) else {
+                    return false.into_lua_multi(lua);
+                };
+                let out = silvermere_rules::spells::add_spell_to_monster(
+                    &mut m.spells,
+                    number,
+                    rounds,
+                    value,
+                );
+                w.active_monsters.mark_dirty(n);
+                out.is_success().into_lua_multi(lua)
+            }
+            "monster_resist" => {
+                let n = monster_arg(lua, &args, op)?;
+                let element: String = arg(lua, &args, 1, op)?;
+                super::combat::monster_resist(w, n, &element)
+                    .map_err(silvermere_script::mlua::Error::runtime)?
+                    .into_lua_multi(lua)
             }
             "monster_heal" => {
                 let n = monster_arg(lua, &args, op)?;

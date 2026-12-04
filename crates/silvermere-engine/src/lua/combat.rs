@@ -292,6 +292,20 @@ fn element_ability(element: &str) -> Option<silvermere_types::enums::Ability> {
     })
 }
 
+/// `mon`'s resistance to `element` in percent, as damage of it is cut (100 and above: none
+/// gets through); nil for a monster that's gone.
+pub fn monster_resist(
+    world: &World,
+    mon: ActiveMonsterId,
+    element: &str,
+) -> Result<Option<i32>, String> {
+    let ability = element_ability(element).ok_or_else(|| format!("no element `{element}`"))?;
+    Ok(world
+        .active_monsters
+        .peek(mon)
+        .map(|m| crate::combat::monster_ability(world, m, ability)))
+}
+
 /// Deals `amount` damage to `mon`, cut by its resistance to `element` when one is given; a
 /// kill by `by` gives the experience and ends the fights against it as a blow's kill would.
 /// Returns the damage dealt and whether it died.
