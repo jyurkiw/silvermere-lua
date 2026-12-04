@@ -21,6 +21,10 @@
 //! - **It stays active.** It's pinned in the active-monster cache
 //!   ([`super::cache::MonsterCache`]) from the moment it's owned until it's wild again or
 //!   gone, so it keeps acting with nobody else near.
+//! - **It fights on its owner's side.** It attacks only the wild monster a script set it
+//!   on ([`set_target`]), a full round of blows each combat round
+//!   ([`crate::combat::attack::monster_round_on_monster`]); a wild monster it attacks may
+//!   fight back. Its kills are its owner's.
 //! - **It leaves with its owner.** When the owner leaves the game, after the `logout`
 //!   hooks, any monster they still own is despawned.
 //!
@@ -118,6 +122,11 @@ pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>
             world.owners.remove(&n);
             world.owned_left_behind.remove(&n);
             world.active_monsters.unpin(n);
+            // wild, it's on nobody's side: no fight with other wild monsters goes on
+            world.monster_targets.remove(&n);
+            world
+                .monster_targets
+                .retain(|a, t| !(*t == n && !is_owned_ref(&world.owners, *a)));
             count_here(world, n);
             save_active_monster(world, n);
             if let Some(room) = room_of(world, n) {
@@ -476,4 +485,51 @@ fn left_behind(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>) 
             despawn(world, n);
         }
     }
+}
+
+fn is_owned_ref(
+    owners: &std::collections::BTreeMap<ActiveMonsterId, String>,
+    n: ActiveMonsterId,
+) -> bool {
+    owners.contains_key(&n)
+}
+
+/// Sets monster `n` on monster `target`: it attacks `target` each combat round while
+/// they share a room. Exactly one of the two must be owned: a pet attacks wild monsters,
+/// and a wild monster may be set on a pet; no fights within a side, or between two
+/// owners' pets, for now. False when either isn't there, they aren't in the same room, or
+/// the sides don't allow it.
+pub fn set_target(world: &mut World, n: ActiveMonsterId, target: ActiveMonsterId) -> bool {
+    if n == target {
+        return false;
+    }
+    let (Some(a), Some(t)) = (room_of(world, n), room_of(world, target)) else {
+        return false;
+    };
+    if a != t || is_owned(world, n) == is_owned(world, target) {
+        return false;
+    }
+    world.monster_targets.insert(n, target);
+    true
+}
+
+/// Monster `n` stops attacking the monster a script set it on.
+pub fn stop(world: &mut World, n: ActiveMonsterId) {
+    world.monster_targets.remove(&n);
+}
+
+/// The monster `n` was set on, while it's still there and in `n`'s room.
+pub fn target_of(world: &World, n: ActiveMonsterId) -> Option<ActiveMonsterId> {
+    let t = *world.monster_targets.get(&n)?;
+    (room_of(world, t).is_some() && room_of(world, t) == room_of(world, n)).then_some(t)
+}
+
+/// The monsters set on `target` that are in its room, lowest number first.
+pub fn attackers_of(world: &World, target: ActiveMonsterId) -> Vec<ActiveMonsterId> {
+    world
+        .monster_targets
+        .iter()
+        .filter(|(a, t)| **t == target && target_of(world, **a) == Some(target))
+        .map(|(a, _)| *a)
+        .collect()
 }

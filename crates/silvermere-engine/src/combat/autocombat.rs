@@ -205,6 +205,7 @@ pub fn engage(
     spell: Option<SpellNo>,
 ) {
     let ac = &mut world.autocombat;
+    let was = ac.entry(id).target;
     *ac.entry_mut(id) = Entry {
         target,
         mv,
@@ -212,6 +213,14 @@ pub fn engage(
         spell: spell.unwrap_or(SpellNo(0)),
     };
     ac.ring.push_back(RingItem::Session(id));
+    // a new target for a player who owns monsters: the pack hears it (design/pets.md)
+    if let Some(AutoTarget::Monster(m)) = target
+        && was != target
+        && crate::lua::has_hooks("owner_attacks")
+        && !crate::monsters::owned::owned_by(world, id).is_empty()
+    {
+        crate::lua::on_owner_attacks(world, id, m);
+    }
 }
 
 /// The player keeps only the first of their places in the ring (a cast and the blows a

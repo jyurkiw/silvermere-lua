@@ -286,6 +286,9 @@ pub struct World {
     /// Owned monsters that couldn't follow their owner and a `pet_left_behind` hook kept,
     /// with the room their owner was in then: they try again once the owner moves on.
     pub owned_left_behind: BTreeMap<ActiveMonsterId, RoomKey>,
+    /// The monster each monster a script set on another is attacking (`m:attack`): an
+    /// owned monster on a wild one, or a wild one on an owned one ([`crate::monsters::owned`]).
+    pub monster_targets: BTreeMap<ActiveMonsterId, ActiveMonsterId>,
     /// Monsters a script stunned, and the attacks each still loses.
     pub script_stuns: BTreeMap<ActiveMonsterId, i16>,
     /// Counters queued by scripts during a monster's attack, made when it ends.
@@ -428,6 +431,7 @@ impl World {
             script_mods: BTreeMap::new(),
             owners: BTreeMap::new(),
             owned_left_behind: BTreeMap::new(),
+            monster_targets: BTreeMap::new(),
             script_stuns: BTreeMap::new(),
             script_counters: Vec::new(),
             script_round: false,

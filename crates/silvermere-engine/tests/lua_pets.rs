@@ -528,3 +528,201 @@ fn a_script_pins_and_unpins_a_monster() {
     assert!(!w.active_monsters.is_pinned(rat));
     lua::stop();
 }
+
+// ---- fighting (step 4) ----
+
+use crate::combat_flow::KOBOLD;
+use silvermere_engine::combat::attack::monster_round_on_monster;
+
+const FIGHT: &str = "
+    sm.on('tame', function(p, m) return m:set_owner(p) end)
+    sm.on('sic', function(p, m)
+      local pet = p:pets()[1]
+      local ok = pet:attack(m)
+      return { ok, pet:target() == m }
+    end)
+    sm.on('stop', function(p, m) local pet = p:pets()[1] pet:stop() return pet:target() == nil end)
+    sm.on('set', function(p, m) return m:attack(p:pets()[1]) end)
+    loot = {}
+    sm.on('monster_loot', function(m, killer, pet)
+      loot = { killer and killer.name or 'none', pet and pet.name or 'none' }
+    end)
+    died = {}
+    sm.on('pet_died', function(pet, killer)
+      died = { pet.name, killer and killer.name or 'none' }
+    end)
+    heard = {}
+    local function note(what) heard[#heard + 1] = what end
+    sm.on('pet_attacked', function(pet, attacker) note('pet_attacked:' .. attacker.name) end)
+    sm.on('owner_attacks', function(owner, target) note('owner_attacks:' .. target.name) end)
+    sm.on('owner_attacked', function(owner, attacker) note('owner_attacked:' .. attacker.name) end)
+    sm.on('owner_died', function(owner, pets) note('owner_died:' .. #pets) end)
+";
+
+fn heard(w: &World) -> Vec<String> {
+    let _ = w;
+    lua::host().unwrap().global("heard").unwrap()
+}
+
+/// Kasimir with a pet rat, and a wild kobold in the room.
+fn pet_and_kobold(w: &mut World) -> (SessionId, ActiveMonsterId, ActiveMonsterId) {
+    scripted(w, FIGHT);
+    let k = kang(w, "Kasimir", MessageLevel::High);
+    let pet = counted_rat(w);
+    call(w, "tame", Tier::Action, k, pet);
+    let kobold = spawn(w, KOBOLD, ARENA, 2);
+    (k, pet, kobold)
+}
+
+fn refill(w: &mut World, m: ActiveMonsterId) {
+    if let Some(m) = w.active_monsters.peek_mut(m) {
+        m.energy = m.maxenergy as _;
+    }
+}
+
+/// Rounds of `a` on `t` until `t` is gone or 200 rounds pass.
+fn fight_to_the_end(w: &mut World, a: ActiveMonsterId, t: ActiveMonsterId) {
+    for _ in 0..200 {
+        if !alive(w, t) {
+            return;
+        }
+        refill(w, a);
+        monster_round_on_monster(w, a, t);
+    }
+}
+
+#[test]
+fn a_pet_attacks_what_its_script_sets_it_on() {
+    let mut w = world();
+    let (k, pet, kobold) = pet_and_kobold(&mut w);
+    let Value::Table(t) = call(&mut w, "sic", Tier::Action, k, kobold) else {
+        panic!()
+    };
+    assert!(t.get::<bool>(1).unwrap() && t.get::<bool>(2).unwrap());
+    let before = w.active_monsters.peek(kobold).unwrap().hp;
+    for _ in 0..30 {
+        refill(&mut w, pet);
+        silvermere_engine::monsters::combat_ai::do_monster_combat(&mut w);
+        if w.active_monsters.peek(kobold).is_none_or(|m| m.hp < before) {
+            break;
+        }
+    }
+    assert!(
+        w.active_monsters.peek(kobold).is_none_or(|m| m.hp < before),
+        "the pet's blows land in the combat round"
+    );
+    assert_eq!(
+        call(&mut w, "stop", Tier::Action, k, kobold),
+        Value::Boolean(true)
+    );
+    lua::stop();
+}
+
+#[test]
+fn a_pets_kill_is_its_owners() {
+    let mut w = world();
+    let (k, pet, kobold) = pet_and_kobold(&mut w);
+    call(&mut w, "sic", Tier::Action, k, kobold);
+    let exp_before = w.session(k).unwrap().player().unwrap().exp;
+    fight_to_the_end(&mut w, pet, kobold);
+    assert!(!alive(&w, kobold));
+    let loot: Vec<String> = lua::host().unwrap().global("loot").unwrap();
+    assert_eq!(loot, vec!["Kasimir", "giant rat"]);
+    assert!(w.session(k).unwrap().player().unwrap().exp > exp_before);
+    // nothing is left set on the dead kobold
+    assert!(w.monster_targets.is_empty());
+    lua::stop();
+}
+
+#[test]
+fn sides_decide_who_may_attack_whom() {
+    let mut w = world();
+    let (k, pet, kobold) = pet_and_kobold(&mut w);
+    let other = spawn(&mut w, KOBOLD, ARENA, 3);
+    let try_attack = owned::set_target;
+    // two wild monsters are on one side
+    assert!(!try_attack(&mut w, kobold, other));
+    // a monster never attacks itself
+    assert!(!try_attack(&mut w, pet, pet));
+    // a wild monster may be set on a pet
+    assert_eq!(
+        call(&mut w, "set", Tier::Action, k, kobold),
+        Value::Boolean(true)
+    );
+    // a second pet of the same owner is on the pet's side
+    let pet2 = spawn(&mut w, RAT, ARENA, 4);
+    call(&mut w, "tame", Tier::Action, k, pet2);
+    assert!(!try_attack(&mut w, pet, pet2));
+    // a blow hook may not set targets
+    assert_eq!(call(&mut w, "sic", Tier::Blow, k, kobold), Value::Nil);
+    lua::stop();
+}
+
+#[test]
+fn a_pet_attacked_and_killed_is_heard_and_leaves_nothing() {
+    let mut w = world();
+    let (k, pet, kobold) = pet_and_kobold(&mut w);
+    call(&mut w, "set", Tier::Action, k, kobold);
+    let exp_before = w.session(k).unwrap().player().unwrap().exp;
+    fight_to_the_end(&mut w, kobold, pet);
+    assert!(!alive(&w, pet));
+    assert!(heard(&w).iter().any(|h| h == "pet_attacked:kobold thief"));
+    let died: Vec<String> = lua::host().unwrap().global("died").unwrap();
+    assert_eq!(died, vec!["giant rat", "kobold thief"]);
+    // no loot hook, no experience for anyone
+    let loot: Vec<String> = lua::host().unwrap().global("loot").unwrap();
+    assert!(loot.is_empty());
+    assert_eq!(w.session(k).unwrap().player().unwrap().exp, exp_before);
+    lua::stop();
+}
+
+#[test]
+fn a_wild_monster_fights_back_at_a_pet() {
+    let mut w = world();
+    let (k, pet, kobold) = pet_and_kobold(&mut w);
+    call(&mut w, "sic", Tier::Action, k, kobold);
+    // the kobold can't see Kasimir: the pet is all it can choose
+    w.session_mut(k).unwrap().character.as_mut().unwrap().hidden = 1;
+    let before = w.active_monsters.peek(pet).unwrap().hp;
+    for _ in 0..60 {
+        refill(&mut w, kobold);
+        // the pet stays out of it, so only the kobold's blows count
+        w.active_monsters.peek_mut(pet).unwrap().energy = 0;
+        silvermere_engine::monsters::combat_ai::do_monster_combat(&mut w);
+        if w.active_monsters.peek(pet).is_none_or(|m| m.hp < before) {
+            break;
+        }
+    }
+    assert!(w.active_monsters.peek(pet).is_none_or(|m| m.hp < before));
+    lua::stop();
+}
+
+#[test]
+fn owners_hear_their_fights() {
+    use silvermere_engine::combat::{AutoTarget, engage_autocombat};
+    use silvermere_rules::combat::Move;
+    let mut w = world();
+    let (k, _pet, kobold) = pet_and_kobold(&mut w);
+    engage_autocombat(&mut w, k, AutoTarget::Monster(kobold), Move::Attack);
+    // the same target again is no news
+    engage_autocombat(&mut w, k, AutoTarget::Monster(kobold), Move::Attack);
+    refill(&mut w, kobold);
+    silvermere_engine::combat::attack_monster_user(&mut w, kobold, k);
+    let h = heard(&w);
+    assert_eq!(
+        h.iter()
+            .filter(|x| *x == "owner_attacks:kobold thief")
+            .count(),
+        1,
+        "{h:?}"
+    );
+    assert!(
+        h.iter().any(|x| x == "owner_attacked:kobold thief"),
+        "{h:?}"
+    );
+    // death
+    w.session_mut(k).unwrap().character.as_mut().unwrap().hp = -500;
+    silvermere_engine::combat::check_kill_user(&mut w, k);
+    assert!(heard(&w).iter().any(|x| x == "owner_died:1"));
+    lua::stop();
+}

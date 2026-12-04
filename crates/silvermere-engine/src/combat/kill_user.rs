@@ -103,6 +103,11 @@ pub fn check_kill_user(world: &mut World, id: SessionId) -> KillOutcome {
         tracing::info!(target: "audit", ?id, name = %plr.firstname, "User {} has been killed.", plr.firstname);
     }
     crate::metrics::death();
+    // the pack hears its player died, with the pets, before anything moves
+    let pets = crate::monsters::owned::owned_by(world, id);
+    if !pets.is_empty() {
+        crate::lua::on_owner_died(world, id, &pets);
+    }
     world.outbox.push(crate::event_loop::EngineOutput::Event(
         crate::event_loop::GameEvent::Death {
             id,
