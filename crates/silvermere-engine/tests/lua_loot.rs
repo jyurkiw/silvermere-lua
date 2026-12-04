@@ -178,7 +178,8 @@ fn a_dying_monster_leaves_what_a_script_adds() {
     let room = RoomKey::new(1, ARENA);
     // a kill by Kasimir through the script API, so the death is certain
     let (_, killed) =
-        silvermere_engine::lua::combat::damage_monster(&mut w, rat, 30000, None, Some(k)).unwrap();
+        silvermere_engine::lua::combat::damage_monster(&mut w, rat, 30000, None, Some(k), false)
+            .unwrap();
     assert!(killed && !alive(&w, rat));
     let seen: String = lua::host().unwrap().global("seen").unwrap();
     assert_eq!(seen, "giant rat by Kasimir");

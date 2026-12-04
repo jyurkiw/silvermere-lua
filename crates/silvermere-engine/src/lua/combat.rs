@@ -306,8 +306,8 @@ pub fn monster_resist(
         .map(|m| crate::combat::monster_ability(world, m, ability)))
 }
 
-/// Deals `amount` damage to `mon`, cut by its resistance to `element` when one is given; a
-/// kill by `by` gives the experience and ends the fights against it as a blow's kill would.
+/// Deals `amount` damage to `mon`, cut by a tenth of its damage resistance as a weapon blow
+/// is when `armour`, then by its resistance to `element` when one is given; a kill by `by` gives the experience and ends the fights against it as a blow's kill would.
 /// Returns the damage dealt and whether it died.
 pub fn damage_monster(
     world: &mut World,
@@ -315,11 +315,15 @@ pub fn damage_monster(
     amount: i32,
     element: Option<&str>,
     by: Option<SessionId>,
+    armour: bool,
 ) -> Result<(i32, bool), String> {
     let Some(m) = world.active_monsters.peek(mon).cloned() else {
         return Ok((0, false));
     };
     let mut dealt = amount.max(0);
+    if armour {
+        dealt = (dealt - monster_dr(world, &m) / 10).max(0);
+    }
     if let Some(e) = element {
         let ability = element_ability(e).ok_or_else(|| format!("no element `{e}`"))?;
         let resist = crate::combat::monster_ability(world, &m, ability);
@@ -332,6 +336,18 @@ pub fn damage_monster(
     world.active_monsters.mark_dirty(mon);
     let killed = finish_kill(world, mon, &m, by);
     Ok((dealt, killed))
+}
+
+/// The monster's damage resistance in tenths, as its side of a blow has it (its kind's, its
+/// abilities' and its bonus).
+fn monster_dr(world: &World, m: &ActiveMonster) -> i32 {
+    world
+        .monsters
+        .get(&m.knownnum)
+        .and_then(|k| {
+            crate::combat::monster_side(world, m, 0, Move::Attack, crate::combat::monster_group(k))
+        })
+        .map_or(0, |(f, _)| f.dr)
 }
 
 /// The game's end of a monster brought to 0 hit points: experience to the killer and the

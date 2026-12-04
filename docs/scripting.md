@@ -249,6 +249,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `m:damage{ amount, element, by }`:
     - `element` is one of `cold`, `fire`, `stone`, `poison`, `water` or `lightning`, cut by the monster's resistance.
     - `by` is the player who gets the kill.
+    - `armour = true` cuts it first by the monster's damage resistance, as a weapon blow is (a tenth of it, never below 0).
     - Returns the damage dealt and whether it died.
   - `m:drop(item)`: leaves an item in the monster's room.
   - `m:level_value()`: its kind's stock experience value, for packs that rank monsters.
