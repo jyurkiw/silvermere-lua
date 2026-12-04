@@ -156,6 +156,11 @@ pub fn run(cfg: &Config, action: &ScriptsCmd) -> anyhow::Result<ExitCode> {
 
 /// The stock names of the world in `database.url`, if it has one.
 fn read_stock_names(cfg: &Config) -> Option<StockNames> {
+    read_stock_names_at(&cfg.database.url)
+}
+
+/// The stock names of the world in the database at `url`, if it has one.
+fn read_stock_names_at(url: &str) -> Option<StockNames> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -163,11 +168,12 @@ fn read_stock_names(cfg: &Config) -> Option<StockNames> {
     rt.block_on(async {
         // only the tables names come from: a database a newer build hasn't migrated yet
         // still reads, and nothing is written to it
-        let db = Db::connect(&cfg.database.url).await.ok()?;
+        let db = Db::connect(url).await.ok()?;
         let snapshot = silvermere_engine::WorldSnapshot {
             classes: db.classes().all().await.ok()?,
             items: db.items().all().await.ok()?,
             shops: db.shops().all().await.ok()?,
+            spells: db.spells().all().await.ok()?,
             text_blocks: db.text_blocks().all().await.ok()?,
             messages: db.messages().all().await.ok()?,
             ..Default::default()
@@ -452,6 +458,121 @@ requires = \"{requires}\"
         assert_eq!(in_use.characters[0].character.class.0, 21);
         assert!(in_use.bank_books.is_empty());
         rt.block_on(test_db.close());
+    }
+
+    fn blank_item(n: i32) -> silvermere_types::records::Item {
+        use silvermere_types::enums::{ArmourType, Currency, ItemType, WeaponType, WornLocation};
+        use silvermere_types::ids::{ClassNo, ItemNo, MessageNo, RaceNo, SpellNo, TextBlockNo};
+        silvermere_types::records::Item {
+            number: ItemNo(n),
+            level: 0,
+            limit: 0,
+            name: "dagger".into(),
+            desc: Default::default(),
+            hiddesc: Default::default(),
+            active: 0,
+            weight: 0,
+            item_type: ItemType::ALL[0],
+            abilities: [(silvermere_types::enums::Ability::ALL[0], 0); _],
+            charges: 0,
+            energy: 0,
+            cost: 0,
+            classes: [ClassNo(0); _],
+            mindmg: 0,
+            maxdmg: 0,
+            ac: 0,
+            races: [RaceNo(0); _],
+            negates: [SpellNo(0); _],
+            wpntype: WeaponType::ALL[0],
+            armtype: ArmourType::ALL[0],
+            worn: WornLocation::ALL[0],
+            accuracy: 0,
+            dr: 0,
+            gettable: 0,
+            strreq: 0,
+            cash: Default::default(),
+            speed: 0,
+            hitmsg: MessageNo(0),
+            missmsg: MessageNo(0),
+            textnum: TextBlockNo(0),
+            destroymsg: MessageNo(0),
+            nodrop: 0,
+            currency: Currency::ALL[0],
+            retain: 0,
+            robable: 0,
+            destroy: 0,
+        }
+    }
+
+    fn blank_spell(n: i16) -> silvermere_types::records::Spell {
+        use silvermere_types::enums::{
+            Element, Magery, ResistMode, ResistStat, SpellTarget, SpellType,
+        };
+        use silvermere_types::flags::SpellFlags;
+        use silvermere_types::ids::{MessageNo, SpellNo};
+        silvermere_types::records::Spell {
+            number: SpellNo(n),
+            name: "blur".into(),
+            descs: Default::default(),
+            resist: 0,
+            levelcap: 0,
+            flags: SpellFlags::empty(),
+            abilities: [(silvermere_types::enums::Ability::ALL[0], 0); _],
+            energy: 0,
+            level: 0,
+            minval: 0,
+            maxval: 0,
+            spell_type: SpellType::ALL[0],
+            resmode: ResistMode::ALL[0],
+            diff: 0,
+            durlvl: 0,
+            target: SpellTarget::ALL[0],
+            duration: 0,
+            element: Element::ALL[0],
+            resstat: ResistStat::ALL[0],
+            magery: Magery::ALL[0],
+            msgnum: MessageNo(0),
+            mana: 0,
+            maxinc: 0,
+            maxlvls: 0,
+            magelvl: 0,
+            mininc: 0,
+            minlvls: 0,
+            durinc: 0,
+            durlvls: 0,
+            shortnm: "blur".into(),
+        }
+    }
+
+    // `scripts install`, `check`, `update` and `remove` check scripts against these: a pack
+    // whose new spell copies a stock one (`like = 129`) needs the world's spells in them
+    #[test]
+    fn the_stock_names_read_from_the_database_include_spells() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (test_db, url) = rt.block_on(async {
+            let t = silvermere_db::TestDb::sqlite_temp().await.unwrap();
+            t.items().insert(&blank_item(68)).await.unwrap();
+            t.spells().insert(&blank_spell(129)).await.unwrap();
+            let url = t.url().to_string();
+            (t, url)
+        });
+        let stock = read_stock_names_at(&url).expect("a world");
+        assert!(stock.has(Kind::Item, 68));
+        assert!(stock.has(Kind::Spell, 129));
+        assert_eq!(stock.lookup(Kind::Spell, "blur"), Ok(129));
+        rt.block_on(test_db.close());
+
+        let d = TempDir::new("stock-spell");
+        std::fs::write(
+            d.0.join("a.lua"),
+            "sm.define.spell{ id = 'enchant', like = 129, name = 'enchant', short = 'ench' }",
+        )
+        .unwrap();
+        let (code, out) = run_check(&d.0, stock);
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
     }
 
     #[test]
