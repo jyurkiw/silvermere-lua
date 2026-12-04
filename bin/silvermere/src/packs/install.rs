@@ -174,11 +174,15 @@ pub fn install(
         let _ = writeln!(out, "installed {}", describe(l));
     }
     lock.write(dir)?;
-    let _ = writeln!(
-        out,
-        "restart the server to load {}",
-        if installed.len() == 1 { "it" } else { "them" }
-    );
+    let them = if installed.len() == 1 { "it" } else { "them" };
+    let _ = writeln!(out, "restart the server to load {them}");
+    if !scripts.enabled {
+        let _ = writeln!(
+            out,
+            "scripts are off: set `enabled = true` under [scripts] in silvermere.toml, \
+             or the server won't load {them}"
+        );
+    }
     Ok(installed)
 }
 
@@ -460,6 +464,40 @@ pub(crate) mod tests {
             &mut out,
         );
         (r, String::from_utf8(out).unwrap())
+    }
+
+    // packs installed with scripts off would never load: the sysop is told how to turn them on
+    #[test]
+    fn install_warns_when_scripts_are_off() {
+        let h = classes_host("x = 1");
+        let host = h.base.trim_start_matches("http://");
+        let source = format!("http://{host}/jeff/classes:armsman");
+
+        let off = Scripts::new("off");
+        let (r, out) = run_install(&off, &source);
+        r.unwrap_or_else(|e| panic!("{e:#}\n{out}"));
+        assert!(
+            out.contains("scripts are off: set `enabled = true` under [scripts]")
+                && out.contains("won't load them"),
+            "{out}"
+        );
+
+        let on = Scripts::new("on");
+        let mut out = Vec::new();
+        install(
+            &ScriptsCfg {
+                enabled: true,
+                ..on.cfg()
+            },
+            &source,
+            StockNames::default(),
+            &Fetcher::default(),
+            &mut out,
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("restart the server to load them"), "{out}");
+        assert!(!out.contains("scripts are off"), "{out}");
     }
 
     #[test]
