@@ -39,12 +39,15 @@ fn room_type(world: &World, key: RoomKey) -> Option<RoomType> {
     world.room(key).map(|r| r.room_type)
 }
 
+/// The wild monsters in a room, as the spawn pass weighs them against its players. A pet
+/// (an owned monster) is its owner's, not the room's: counted, a player alone with one
+/// would look matched and nothing would spawn for them (an arena never would).
 fn monsters_in(world: &World, key: RoomKey) -> u32 {
     world.room_state.get(&key).map_or(0, |s| {
         s.monsters
             .iter()
             .take(NROOMMONS)
-            .filter(|m| m.0 != 0)
+            .filter(|m| m.0 != 0 && !super::owned::is_owned(world, **m))
             .count() as u32
     })
 }

@@ -240,6 +240,31 @@ fn arena_spawns_its_pool_never_more_than_players() {
     assert!((80..=97).contains(&spawned), "{spawned}");
 }
 
+// a pet is its owner's, not the room's: a player alone in the arena with one still gets
+// the arena's monsters, at the rate of a player alone, and never more than one at a time
+#[test]
+fn a_pet_does_not_stop_the_arena_spawning() {
+    use silvermere_engine::monsters::owned;
+    let mut w = world();
+    let p = player(&mut w, "Aldric", ARENA);
+    let pet = place(&mut w, POOL[0].0, ARENA);
+    assert!(owned::set_owner(&mut w, pet, Some(p)));
+    let mut spawned = 0;
+    for _ in 0..100 {
+        w.spawn_cycle();
+        let wild: Vec<ActiveMonsterId> =
+            here(&w, ARENA).into_iter().filter(|m| *m != pet).collect();
+        assert!(wild.len() <= 1, "{wild:?}");
+        spawned += wild.len();
+        for m in wild {
+            remove_active_monster(&mut w, m, false);
+        }
+        assert_eq!(here(&w, ARENA), vec![pet]);
+    }
+    // as the arena alone: 89 of 99 rolls; 100 trials
+    assert!((80..=97).contains(&spawned), "{spawned}");
+}
+
 // the arena with one player spawns while empty on 89 rolls of 99
 // (90 above a roll of 1 to 99, survey 2.5 "90%")
 #[test]
