@@ -3932,6 +3932,31 @@ script_text
   palette 1: You strike with steel and spell!\r\n
   palette 2: You strike with steel and spell!\r\n
   palette 3: You strike with steel and spell!\r\n
+script_text_cyan
+  palette 0: \x1b[0;36mYou take up Aggressive Tactics.\x1b[0;37;40m\r\n
+  palette 1: \x1b[0;36mYou take up Aggressive Tactics.\x1b[0;37;40m\r\n
+  palette 2: \x1b[0;36mYou take up Aggressive Tactics.\x1b[0;37;40m\r\n
+  palette 3: \x1b[0;36mYou take up Aggressive Tactics.\x1b[0;37;40m\r\n
+script_text_green
+  palette 0: \x1b[0;32mThe giant rat accepts your friendship.\x1b[0;37;40m\r\n
+  palette 1: \x1b[0;32mThe giant rat accepts your friendship.\x1b[0;37;40m\r\n
+  palette 2: \x1b[0;32mThe giant rat accepts your friendship.\x1b[0;37;40m\r\n
+  palette 3: \x1b[0;32mThe giant rat accepts your friendship.\x1b[0;37;40m\r\n
+script_text_red
+  palette 0: \x1b[1;31mThe dire wolf ignores your offer of friendship.\x1b[0;37;40m\r\n
+  palette 1: \x1b[1;31mThe dire wolf ignores your offer of friendship.\x1b[0;37;40m\r\n
+  palette 2: \x1b[1;31mThe dire wolf ignores your offer of friendship.\x1b[0;37;40m\r\n
+  palette 3: \x1b[1;31mThe dire wolf ignores your offer of friendship.\x1b[0;37;40m\r\n
+script_text_white
+  palette 0: \x1b[1;37mYour pet Fang has died.\x1b[0;37;40m\r\n
+  palette 1: \x1b[1;37mYour pet Fang has died.\x1b[0;37;40m\r\n
+  palette 2: \x1b[1;37mYour pet Fang has died.\x1b[0;37;40m\r\n
+  palette 3: \x1b[1;37mYour pet Fang has died.\x1b[0;37;40m\r\n
+script_text_yellow
+  palette 0: \x1b[1;33mYou set your feet for a crushing strike.\x1b[0;37;40m\r\n
+  palette 1: \x1b[1;33mYou set your feet for a crushing strike.\x1b[0;37;40m\r\n
+  palette 2: \x1b[1;33mYou set your feet for a crushing strike.\x1b[0;37;40m\r\n
+  palette 3: \x1b[1;33mYou set your feet for a crushing strike.\x1b[0;37;40m\r\n
 search_found_dir
   palette 0: \x1b[79D\x1b[KYou found an exit to the west!\r\n
   palette 1: \x1b[79D\x1b[KYou found an exit to the west!\r\n
