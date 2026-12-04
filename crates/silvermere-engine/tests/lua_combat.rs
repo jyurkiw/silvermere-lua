@@ -519,3 +519,107 @@ fn a_struck_hook_that_changes_nothing_leaves_the_fight_roll_for_roll() {
     assert!(n > 0);
     lua::stop();
 }
+
+/// `m:add_spell(n, rounds, value)` puts a lasting spell on a monster as a cast would (a
+/// stock confusion here), renewing one already there; it works through the monster's
+/// abilities and runs out with its rounds.
+#[test]
+fn a_spell_put_on_a_monster_confuses_it_and_runs_out() {
+    use silvermere_types::enums::{Ability, Magery, SpellTarget, SpellType};
+    use silvermere_types::ids::SpellNo;
+    let mut w = world();
+    let conf = crate::fixtures::casting::spell(
+        63,
+        "confusion",
+        "conf",
+        SpellType::General,
+        SpellTarget::MonsterOrSingle,
+        Magery::Mage,
+        14,
+        0,
+        12,
+        (25, 25),
+        (0, 0, 0, 0),
+        -30,
+        10,
+        0,
+        &[(Ability::Confusion, 0)],
+    );
+    w.spells.insert(conf.number, conf);
+    scripted(
+        &mut w,
+        "sm.on('confuse', function(p, m) return m:add_spell(63, 3) end)
+         sm.on('daze', function(p, m) return m:add_spell(63, 2, 100) end)
+         sm.on('nothing', function(p, m) return pcall(m.add_spell, m, 9999, 1) end)
+         sm.on('bad', function(p, m) return pcall(m.add_spell, m, 63, 0) end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let slot = |w: &World| {
+        w.active_monsters
+            .peek(rat)
+            .unwrap()
+            .spells
+            .iter()
+            .find(|s| s.spell == SpellNo(63))
+            .map(|s| (s.value, s.rounds))
+    };
+    assert!(fire_with(&mut w, "confuse", Tier::Blow, k, rat).is_empty());
+    assert_eq!(slot(&w), None);
+    assert_eq!(
+        fire_with(&mut w, "confuse", Tier::Action, k, rat),
+        vec![Value::Boolean(true)]
+    );
+    // the spell's own strength
+    assert_eq!(slot(&w), Some((25, 3)));
+    fire_with(&mut w, "daze", Tier::Action, k, rat);
+    assert_eq!(slot(&w), Some((100, 2)), "renewed");
+    assert!(silvermere_engine::spells::active::check_monster_confusion(
+        &mut w, rat
+    ));
+    for _ in 0..2 {
+        silvermere_engine::spells::active::tick_monster_spells(&mut w, rat);
+    }
+    assert_eq!(slot(&w), None, "run out");
+    assert!(!silvermere_engine::spells::active::check_monster_confusion(
+        &mut w, rat
+    ));
+    assert_eq!(
+        fire_with(&mut w, "nothing", Tier::Action, k, rat)[0],
+        Value::Boolean(false)
+    );
+    assert_eq!(
+        fire_with(&mut w, "bad", Tier::Action, k, rat)[0],
+        Value::Boolean(false)
+    );
+    lua::stop();
+}
+
+/// `m:resist(element)`: the monster's resistance to an element in percent, as `m:damage`
+/// cuts it.
+#[test]
+fn a_monsters_resistance_can_be_read() {
+    use silvermere_types::enums::Ability;
+    let mut w = world();
+    w.monsters.get_mut(&RAT).unwrap().abilities[0] = (Ability::HotDefence, 50);
+    scripted(
+        &mut w,
+        "sm.on('resist', function(p, m) return { m:resist('fire'), m:resist('cold') } end)
+         sm.on('bad', function(p, m) return pcall(m.resist, m, 'plasma') end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let out = fire_with(&mut w, "resist", Tier::Blow, k, rat);
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        (t.get::<i64>(1).unwrap(), t.get::<i64>(2).unwrap()),
+        (50, 0)
+    );
+    assert_eq!(
+        fire_with(&mut w, "bad", Tier::Blow, k, rat)[0],
+        Value::Boolean(false)
+    );
+    lua::stop();
+}
