@@ -94,7 +94,67 @@ fn stock_names(world: &World) -> StockNames {
     for sh in world.shops.values() {
         s.add(Kind::Shop, i64::from(sh.number.0), &sh.name);
     }
+    for sp in world.spells.values() {
+        s.add(Kind::Spell, i64::from(sp.number.0), &sp.name);
+    }
+    for (_, t) in world.text_blocks.keys() {
+        s.add(Kind::Text, i64::from(t.0), "");
+    }
+    for m in world.messages.keys() {
+        s.add(Kind::Message, i64::from(m.0), "");
+    }
     s
+}
+
+/// Runs the scripts of `world.script_setup` for their definitions and puts the defined
+/// records into the world, as the start puts them into the snapshot the world is built
+/// from. For worlds built by hand (tests); a world read at start has them already.
+pub fn define_into_world(world: &mut World) -> Result<(), String> {
+    let Some(setup) = world.script_setup.clone() else {
+        return Ok(());
+    };
+    let vm = Vm::new(Limits {
+        memory: setup.memory,
+        budgets: setup.budgets,
+    })
+    .map_err(|e| e.to_string())?;
+    let collector =
+        silvermere_script::define::install(vm.lua(), setup.lock.clone(), stock_names(world))
+            .map_err(|e| e.to_string())?;
+    let mut rng = SeededRng::new(0);
+    load_sources(&vm, &setup.sources, &mut rng).map_err(|e| e.to_string())?;
+    let (defs, lock) = collector.finish().map_err(|e| e.join("; "))?;
+    // the numbers given now are the ones the scripts see when they run again, as the
+    // start's saved lock gives them
+    world.script_setup = Some(std::sync::Arc::new(ScriptSetup {
+        lock,
+        ..(*setup).clone()
+    }));
+    let mut classes: Vec<_> = world.classes.values().cloned().collect();
+    let mut items: Vec<_> = world.items.values().cloned().collect();
+    let mut shops: Vec<_> = world.shops.values().cloned().collect();
+    let mut spells: Vec<_> = world.spells.values().cloned().collect();
+    let mut text_blocks: Vec<_> = world.text_blocks.values().cloned().collect();
+    let mut messages: Vec<_> = world.messages.values().cloned().collect();
+    defs.apply(silvermere_script::WorldRecords {
+        classes: &mut classes,
+        items: &mut items,
+        shops: &mut shops,
+        spells: &mut spells,
+        text_blocks: &mut text_blocks,
+        messages: &mut messages,
+    })
+    .map_err(|e| e.join("; "))?;
+    world.classes = classes.into_iter().map(|r| (r.number, r)).collect();
+    world.items = items.into_iter().map(|r| (r.number, r)).collect();
+    world.shops = shops.into_iter().map(|r| (r.number, r)).collect();
+    world.spells = spells.into_iter().map(|r| (r.number, r)).collect();
+    world.text_blocks = text_blocks
+        .into_iter()
+        .map(|r| ((r.part, r.number), r))
+        .collect();
+    world.messages = messages.into_iter().map(|r| (r.number, r)).collect();
+    Ok(())
 }
 
 /// Builds the VM from `world.script_setup` on this thread and runs the scripts. With no

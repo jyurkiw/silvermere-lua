@@ -3,11 +3,12 @@
 use silvermere_script::define::{Definitions, StockNames, Target, WorldRecords, install};
 use silvermere_script::{IdLock, Kind, load_sources};
 use silvermere_types::enums::{
-    Ability, ArmourType, Currency, ItemType, Magery, ShopType, WeaponClass, WeaponType,
-    WornLocation,
+    Ability, ArmourType, Currency, Element, ItemType, Magery, ResistMode, ResistStat, ShopType,
+    SpellTarget, SpellType, WeaponClass, WeaponType, WornLocation,
 };
+use silvermere_types::flags::SpellFlags;
 use silvermere_types::ids::{ClassNo, ItemNo, MessageNo, RaceNo, ShopNo, SpellNo, TextBlockNo};
-use silvermere_types::records::{Class, Coins, Item, Message, Shop, ShopSlot, TextBlock};
+use silvermere_types::records::{Class, Coins, Item, Message, Shop, ShopSlot, Spell, TextBlock};
 
 use crate::support::{rng, vm};
 
@@ -101,10 +102,50 @@ fn warrior() -> Class {
     }
 }
 
+/// A self buff like the stock blur (129).
+fn blur() -> Spell {
+    let mut abilities = [(Ability::None, 0); 10];
+    abilities[0] = (Ability::Dodge, 0);
+    abilities[1] = (Ability::DescMsg, 68);
+    Spell {
+        number: SpellNo(129),
+        name: "blur".into(),
+        descs: ["This spell blurs the target.".into(), String::new()],
+        resist: 1,
+        levelcap: 0,
+        flags: SpellFlags::empty(),
+        abilities,
+        energy: 0,
+        level: 1,
+        minval: 5,
+        maxval: 5,
+        spell_type: SpellType::from_code(3),
+        resmode: ResistMode::from_code(1),
+        diff: 10,
+        durlvl: 0,
+        target: SpellTarget::from_code(2),
+        duration: 70,
+        element: Element::from_code(4),
+        resstat: ResistStat::from_code(0),
+        magery: Magery::Mage,
+        msgnum: MessageNo(7),
+        mana: 4,
+        maxinc: 0,
+        maxlvls: 0,
+        magelvl: 1,
+        mininc: 0,
+        minlvls: 0,
+        durinc: 0,
+        durlvls: 0,
+        shortnm: "blur".into(),
+    }
+}
+
 struct World {
     classes: Vec<Class>,
     items: Vec<Item>,
     shops: Vec<Shop>,
+    spells: Vec<Spell>,
     texts: Vec<TextBlock>,
     messages: Vec<Message>,
 }
@@ -119,6 +160,7 @@ fn world() -> World {
             item(91, "club"),
         ],
         shops: vec![shop(5, "Sword Shop", &[68])],
+        spells: vec![blur()],
         texts: vec![TextBlock {
             part: 0,
             number: TextBlockNo(9467),
@@ -140,6 +182,9 @@ fn stock_of(w: &World) -> StockNames {
     for sh in &w.shops {
         s.add(Kind::Shop, i64::from(sh.number.0), &sh.name);
     }
+    for sp in &w.spells {
+        s.add(Kind::Spell, i64::from(sp.number.0), &sp.name);
+    }
     for t in &w.texts {
         s.add(Kind::Text, i64::from(t.number.0), "");
     }
@@ -159,6 +204,7 @@ fn apply(w: &mut World, d: &Definitions) -> Result<(), Vec<String>> {
         classes: &mut w.classes,
         items: &mut w.items,
         shops: &mut w.shops,
+        spells: &mut w.spells,
         text_blocks: &mut w.texts,
         messages: &mut w.messages,
     })
@@ -516,4 +562,103 @@ fn run_time_registrations_are_no_ops_while_defining() {
     )
     .expect("the file loads for definitions");
     assert_eq!(defs.help.len(), 1);
+}
+
+const FLAMETONGUE: &str = r#"
+sm.define.message{ id = "ftng_end", texts = { "The flames on your weapon die away.", "", "Your weapon bursts into flame!" } }
+sm.define.spell{
+  id = "flametongue", like = sm.stock.spell("blur"), name = "flametongue", short = "ftng",
+  desc = { "Wreathes your weapon in flame." },
+  level = 3, mana = 6, duration = 60, magelvl = 2,
+  abilities = { { name = "DescMsg", value = sm.id.message("ftng_end") } },
+}
+"#;
+
+#[test]
+fn a_new_spell_copies_its_template_and_overrides() {
+    let mut w = world();
+    let (d, lock) = define(&w, IdLock::default(), FLAMETONGUE).unwrap();
+    let n = lock.get(Kind::Spell, "flametongue").unwrap();
+    assert!((Kind::Spell.range().0..=Kind::Spell.range().1).contains(&n));
+    let end = lock.get(Kind::Message, "ftng_end").unwrap();
+    apply(&mut w, &d).unwrap();
+    let s = w
+        .spells
+        .iter()
+        .find(|s| i64::from(s.number.0) == n)
+        .unwrap();
+    assert_eq!(
+        (s.name.as_str(), s.shortnm.as_str()),
+        ("flametongue", "ftng")
+    );
+    assert_eq!((s.level, s.mana, s.duration, s.magelvl), (3, 6, 60, 2));
+    assert_eq!(
+        s.descs,
+        ["Wreathes your weapon in flame.".to_string(), String::new()]
+    );
+    // the rest is blur's
+    assert_eq!(s.spell_type, SpellType::from_code(3));
+    assert_eq!(s.target, SpellTarget::from_code(2));
+    assert_eq!(s.msgnum, MessageNo(7));
+    // the list replaced blur's: the Dodge is gone
+    assert_eq!(s.abilities[0], (Ability::DescMsg, end as i16));
+    assert!(s.abilities[1..].iter().all(|a| a.0 == Ability::None));
+    // blur itself is untouched
+    assert_eq!(
+        w.spells.iter().find(|s| s.number == SpellNo(129)).unwrap(),
+        &blur()
+    );
+}
+
+#[test]
+fn a_stock_spell_can_be_changed_and_keeps_unlisted_abilities() {
+    let mut w = world();
+    let (d, _) = define(
+        &w,
+        IdLock::default(),
+        "sm.define.spell{ change = 129, mana = 9 }",
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    let s = w.spells.iter().find(|s| s.number == SpellNo(129)).unwrap();
+    assert_eq!(s.mana, 9);
+    assert_eq!(s.abilities, blur().abilities);
+    // an empty list clears them
+    let (d, _) = define(
+        &w,
+        IdLock::default(),
+        "sm.define.spell{ change = 129, abilities = {} }",
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    let s = w.spells.iter().find(|s| s.number == SpellNo(129)).unwrap();
+    assert!(s.abilities.iter().all(|a| a.0 == Ability::None));
+}
+
+#[test]
+fn bad_spells_are_refused() {
+    let w = world();
+    for (script, why) in [
+        ("sm.define.spell{ id = 'x', name = 'x' }", "needs `like`"),
+        (
+            "sm.define.spell{ id = 'x', like = 5 }",
+            "like = 5: no such spell",
+        ),
+        ("sm.define.spell{ change = 5 }", "the world has no spell 5"),
+        (
+            "sm.define.spell{ id = 'x', like = 129, short = 'toolong' }",
+            "1-5 characters",
+        ),
+        (
+            "sm.define.spell{ id = 'x', like = 129, mana = -1 }",
+            "mana is 0 or more",
+        ),
+        (
+            "sm.define.spell{ id = 'x', like = 129, magery = 'Wizard' }",
+            "unknown magery",
+        ),
+    ] {
+        let e = define(&w, IdLock::default(), script).unwrap_err();
+        assert!(e.contains(why), "{script}: {e}");
+    }
 }
