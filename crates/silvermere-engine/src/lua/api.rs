@@ -471,9 +471,16 @@ if sm.define and sm.define.room then
   local define_room = sm.define.room
   sm.define.room = function(t)
     define_room(t)
-    if type(t) == 'table' and type(t.on) == 'table' and type(t.change) == 'table' then
+    if type(t) == 'table' and type(t.on) == 'table' then
+      -- the room changed, or the new room's number on its map
+      local map, room
+      if type(t.change) == 'table' then
+        map, room = t.change.map, t.change.room
+      elseif t.id ~= nil then
+        map, room = t.map, sm.id.room(t.id, t.map)
+      end
       for event, fn in pairs(t.on) do
-        sm.room.on(event, { map = t.change.map, rooms = { t.change.room } }, fn)
+        sm.room.on(event, { map = map, rooms = { room } }, fn)
       end
     end
   end

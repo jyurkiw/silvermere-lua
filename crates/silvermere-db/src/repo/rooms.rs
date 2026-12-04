@@ -359,8 +359,9 @@ pub(crate) async fn put_state_by_id(
 
 /// Writes `state` for the room it names; an error when the room does not exist.
 pub(crate) async fn put_state(conn: &mut Conn, state: &RoomState) -> Result<()> {
+    // a room a script pack defines isn't in the database: its live state isn't kept
     let Some(id) = room_id(conn, state.key).await? else {
-        return Err(DbError::Sqlx(sqlx::Error::RowNotFound));
+        return Ok(());
     };
     put_state_by_id(conn, id, state).await
 }
@@ -558,8 +559,8 @@ async fn write_states<'s>(
 }
 
 /// [`put_state`] for many rooms (the persistence worker's batch, T-113): the room ids in
-/// one read, then [`write_states`]. `RowNotFound` when a room does not exist, and nothing
-/// is written. The keys must not repeat.
+/// one read, then [`write_states`]. A room the database doesn't have (a script pack's) is
+/// left out. The keys must not repeat.
 pub(crate) async fn put_states(conn: &mut Conn, states: &[&RoomState]) -> Result<()> {
     let mut ids: HashMap<RoomKey, i64> = HashMap::with_capacity(states.len());
     for chunk in states.chunks(1000) {
@@ -578,14 +579,11 @@ pub(crate) async fn put_states(conn: &mut Conn, states: &[&RoomState]) -> Result
             ids.insert(RoomKey::new(g.int("map")?, g.int("room")?), g.i64("id")?);
         }
     }
+    // a room a script pack defines isn't in the database: its live state isn't kept
     let with_ids: Vec<(i64, &RoomState)> = states
         .iter()
-        .map(|s| {
-            ids.get(&s.key)
-                .map(|&id| (id, *s))
-                .ok_or(DbError::Sqlx(sqlx::Error::RowNotFound))
-        })
-        .collect::<Result<_>>()?;
+        .filter_map(|s| ids.get(&s.key).map(|&id| (id, *s)))
+        .collect();
     write_states(conn, with_ids.into_iter()).await
 }
 
@@ -916,7 +914,8 @@ impl<'a> RoomStates<'a> {
         Ok(states.pop().map(|(_, s)| s))
     }
 
-    /// Writes `state` (the room's write-back). The room must exist.
+    /// Writes `state` (the room's write-back). A room the database doesn't have (a script
+    /// pack's) writes nothing.
     pub async fn put(&self, state: &RoomState) -> Result<()> {
         let mut tx = self.db.pool().begin().await?;
         put_state(&mut tx, state).await?;

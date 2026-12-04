@@ -7,6 +7,7 @@ mod define;
 mod host;
 mod load;
 mod memory;
+mod new_rooms;
 mod packs;
 mod random;
 mod rooms;

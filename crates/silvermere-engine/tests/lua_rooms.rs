@@ -45,6 +45,38 @@ fn a_room_the_world_lacks_stops_the_definitions() {
     lua::stop();
 }
 
+#[test]
+fn a_new_room_on_a_new_map_is_walked_into_and_out_of() {
+    use silvermere_engine::movement::move_user::move_user;
+    use silvermere_types::enums::ExitType;
+
+    let hall = RoomKey::new(1, ROOM);
+    let mut w = scripted(&format!(
+        "local MAP = sm.id.map('road')
+         sm.define.room{{ id = 'road_1', map = MAP, name = 'The Old Trade Road',
+           desc = 'A rutted road runs west.', exits = {{ east = {{ map = 1, room = {ROOM} }} }} }}
+         sm.define.room{{ change = {{ map = 1, room = {ROOM} }}, room_type = 'Normal',
+           exits = {{ west = 'road_1' }} }}"
+    ));
+    lua::define_into_world(&mut w).expect("the definitions apply");
+    // the scripts run again with their rooms in the world, as at every start
+    lua::start(&mut w).expect("the scripts start with their rooms in the world");
+    let road = RoomKey::new(18, 1);
+    assert_eq!(w.room(road).unwrap().name, "The Old Trade Road");
+    assert_eq!(w.room(hall).unwrap().exits[3].kind, ExitType::MapChange);
+    assert!(
+        w.room_state.contains_key(&road),
+        "a new room has live state"
+    );
+    let id = crate::casting::druid(&mut w, "Ayla", 5);
+    w.room_state.get_mut(&hall).unwrap().monsters = Default::default();
+    assert!(move_user(&mut w, id, 3, 0), "west onto the new map");
+    assert_eq!(w.session(id).unwrap().room_key(), Some(road));
+    assert!(move_user(&mut w, id, 2, 0), "and east back");
+    assert_eq!(w.session(id).unwrap().room_key(), Some(hall));
+    lua::stop();
+}
+
 // --- sm.room: players, wild monsters, spawns and casts -------------------------------------
 
 mod api {
