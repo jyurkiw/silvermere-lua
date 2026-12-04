@@ -6,7 +6,7 @@ Status: **proposed** (2026-12-04). Nothing here is built yet.
 - [Why](#why)
 - [How the arena works today](#how-the-arena-works-today)
 - [Part 1: room definitions](#part-1-room-definitions)
-- [Part 2: room hooks, room reads and wild spawns](#part-2-room-hooks-room-reads-and-wild-spawns)
+- [Part 2: room hooks, room reads, wild spawns and room casts](#part-2-room-hooks-room-reads-wild-spawns-and-room-casts)
 - [Part 3: the Newhaven arena from a module](#part-3-the-newhaven-arena-from-a-module)
 - [Part 4: monster definitions](#part-4-monster-definitions)
 - [Removing a pack](#removing-a-pack)
@@ -26,7 +26,7 @@ Status: **proposed** (2026-12-04). Nothing here is built yet.
 - **Room hooks**: Lua functions run before and after anyone or anything enters or leaves a
   room, and on a room tick, set on one room or on a filtered set of rooms (a whole map, say).
   They're the MUD's collision volumes. Lua also gets the players and the wild monsters in a
-  room, and can spawn a wild monster.
+  room, can spawn a wild monster, and can have a room cast a spell.
 - **The Newhaven arena** is rebuilt by a module with those pieces, so pets stop blocking
   its spawns and its rules live in Lua where a module can change them.
 - **`sm.define.monster`** adds new monsters, or changes stock ones, the way items are
@@ -114,7 +114,7 @@ Definable, by their record names:
 - `deathroom`, `huproom`
 - `placed` (placed items)
 - `exits`
-- `on`: the room's own hooks ([Part 2](#part-2-room-hooks-room-reads-and-wild-spawns))
+- `on`: the room's own hooks ([Part 2](#part-2-room-hooks-room-reads-wild-spawns-and-room-casts))
 
 Not definable: the live state (monsters, floor items and coins, last kill, hidden slots
 found, area count). It's kept apart from the room record already, saved by room key, so a
@@ -143,7 +143,7 @@ At definition time, as the other kinds are checked:
 A failure stops the scripts loading with the pack and the room named, as other definition
 errors do.
 
-## Part 2: room hooks, room reads and wild spawns
+## Part 2: room hooks, room reads, wild spawns and room casts
 
 ### The hooks
 
@@ -224,6 +224,15 @@ spawns a wild monster through the same generator the spawn pass uses, so the roo
 delay, as an Arena room does; nothing else is skipped. Today Lua can spawn only owned
 monsters (pets). The spawn runs the room's enter hooks with `how = 'spawn'`.
 
+### Room casts
+
+`sm.room.cast(map, room, spell, target)` has the room cast a spell on a player or a monster
+(`target = { kind = 'player' | 'monster', id = n }`). It goes through the engine's room
+casting path, the one stock room spells, spell traps and trapped locks use, so resistance,
+items that negate the spell, the messages and the effects are the same as a stock room
+spell's. With hooks this covers what a scripted room spell would: the hook chooses when to
+cast and at whom.
+
 ## Part 3: the Newhaven arena from a module
 
 A module (in silvermere-modules) redefines rooms 2150 and 2155:
@@ -278,6 +287,15 @@ The monsters are added to the world's records before the world is built, so the 
 lookup includes them with no change to it. Their live counts (alive now, killed at) are
 saved apart from the record, as stock monsters' are.
 
+### Monster casts
+
+Players' casts already have Lua hooks: `cast` before (change the chance and energy, follow
+with a blow, cancel) and `cast_done` after (the outcome, damage, a kill). A player spell
+with a Lua effect is a defined spell plus a `cast_done` hook. Monsters' casts have none, so
+a defined monster casting a pack's spell wouldn't run its Lua. This part adds
+`monster_cast` and `monster_cast_done`, with the caster, the target, the spell and the
+outcome, as the player hooks have.
+
 ## Removing a pack
 
 Uninstalling a pack that defines rooms or monsters is **at the admin's risk**: the docs
@@ -306,19 +324,21 @@ Small stacked PRs, each tested with mutation checks:
    Level, map change), checks, applying them at start.
 2. New zones: `sm.id.map`, room ids per map, new rooms getting their live state.
 3. Removing a pack: the start-up clean-up above.
-4. Room reads and wild spawns: `sm.room.players` / `.monsters` / `.spawn`.
+4. Room reads, wild spawns and room casts: `sm.room.players` / `.monsters` / `.spawn` /
+   `.cast`.
 5. Room hooks: enter and exit for players, then for monsters (moves, spawns, despawns),
    then `tick`, then the filtered `sm.room.on`.
 6. The Newhaven arena module, in silvermere-modules, with a tutorial page.
 7. Monster definitions: the record; then attacks, abilities, items and spells; then the
-   start-up clean-up for monsters.
+   monster cast hooks; then the start-up clean-up for monsters.
 8. Docs: the mdBook reference pages and tutorials for each piece as it lands.
 
 ## Later
 
-- **Scripted spells**: `sm.define.spell{ ..., cast = function(ctx) end }`, a spell whose
-  effect is a Lua function, for players, monsters and rooms. The arena doesn't need it
-  any more (hooks do the job), so it waits for a spell that does.
+- **A spell filter on the cast hooks**: `cast`, `cast_done` and the monster cast hooks
+  run every hook on every cast today. Casts are rare next to moves, so that's cheap, but
+  a filter by spell (as room hooks filter by map) keeps a pack's hooks to its own spells
+  as packs pile up.
 - **Item hooks**: an item dropped into or taken from a room.
 
 ## Open questions
