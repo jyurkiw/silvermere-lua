@@ -13,7 +13,6 @@ Status: **proposed** (2026-12-04). Nothing here is built yet.
 - [Pets and PvP](#pets-and-pvp)
 - [Order of work](#order-of-work)
 - [Later](#later)
-- [Open questions](#open-questions)
 - [Decisions](#decisions)
 
 ## Summary
@@ -122,15 +121,10 @@ definition never touches it.
 
 ### Exits
 
-There are about 30 exit types. The first version takes:
-
-- plain exits;
-- doors and locked doors, with keys;
-- level gates (`Level`: a minimum and maximum player level);
-- map changes.
-
-The others come as zones need them. Each exit type's parameters are named, as
-`ExitParams` already names them, not given as raw `par1`-`par4`.
+Every exit type, all at once: plain exits, doors and locked doors with keys, level and
+alignment gates, map changes, timed exits, cast and spell-trap exits, ability gates and
+the rest. Each exit type's parameters are named, as `ExitParams` already names them, not
+given as raw `par1`-`par4`.
 
 ### Checks
 
@@ -264,7 +258,10 @@ The rules are then the module's to change: a different chance, a pet counting as
 player, a custom monster once Part 4 is in.
 
 **Differences from stock**, to check in testing: the tick runs on the combat round, not
-the 5-second spawn pass. Room 2313 stays a stock Arena unless the module redefines it too.
+the 5-second spawn pass.
+
+Room 2313 stays a stock Arena. It's part of the Silvermere PvP arena, not a training room
+like Newhaven's, so the module leaves it alone.
 
 ## Part 4: monster definitions
 
@@ -320,18 +317,19 @@ pet's owner. Noted in [pets.md](pets.md#later) and in the Warden's design.
 
 Small stacked PRs, each tested with mutation checks:
 
-1. Room changes: `sm.define.room{ change = ... }`, the fields, `exits` (plain, doors, keys,
-   Level, map change), checks, applying them at start.
-2. New zones: `sm.id.map`, room ids per map, new rooms getting their live state.
-3. Removing a pack: the start-up clean-up above.
-4. Room reads, wild spawns and room casts: `sm.room.players` / `.monsters` / `.spawn` /
+1. Room changes: `sm.define.room{ change = ... }`, the fields, checks, applying them at
+   start.
+2. Exits: every exit type, with its named parameters.
+3. New zones: `sm.id.map`, room ids per map, new rooms getting their live state.
+4. Removing a pack: the start-up clean-up above.
+5. Room reads, wild spawns and room casts: `sm.room.players` / `.monsters` / `.spawn` /
    `.cast`.
-5. Room hooks: enter and exit for players, then for monsters (moves, spawns, despawns),
+6. Room hooks: enter and exit for players, then for monsters (moves, spawns, despawns),
    then `tick`, then the filtered `sm.room.on`.
-6. The Newhaven arena module, in silvermere-modules, with a tutorial page.
-7. Monster definitions: the record; then attacks, abilities, items and spells; then the
+7. The Newhaven arena module, in silvermere-modules, with a tutorial page.
+8. Monster definitions: the record; then attacks, abilities, items and spells; then the
    monster cast hooks; then the start-up clean-up for monsters.
-8. Docs: the mdBook reference pages and tutorials for each piece as it lands.
+9. Docs: the mdBook reference pages and tutorials for each piece as it lands.
 
 ## Later
 
@@ -340,11 +338,6 @@ Small stacked PRs, each tested with mutation checks:
   a filter by spell (as room hooks filter by map) keeps a pack's hooks to its own spells
   as packs pile up.
 - **Item hooks**: an item dropped into or taken from a room.
-
-## Open questions
-
-1. **The rest of the exit types**: added as zones need them, or all at once?
-2. **Room 2313**: rebuild it with the Newhaven rooms, or leave it a stock Arena?
 
 ## Decisions
 
@@ -359,3 +352,6 @@ Small stacked PRs, each tested with mutation checks:
 6. The room tick runs on the combat round, as the server sets it.
 7. Hooks on many rooms go through `sm.room.on` with a filter the engine applies, at least a
    map; there's no unfiltered hook on every room.
+8. Every exit type is definable from the first exit PR, not added as zones need them.
+9. Room 2313 (the Silvermere PvP arena) stays a stock Arena; only the Newhaven arena rooms
+   are rebuilt.
