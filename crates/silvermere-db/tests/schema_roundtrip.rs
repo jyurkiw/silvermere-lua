@@ -73,8 +73,15 @@ async fn rooms_round_trip() {
     let mut changed = RoomState::of(&a);
     changed.key = c.key;
     db.room_state().put(&changed).await.unwrap();
-    assert_eq!(db.room_state().get(c.key).await.unwrap(), Some(changed));
+    assert_eq!(
+        db.room_state().get(c.key).await.unwrap(),
+        Some(changed.clone())
+    );
     assert!(db.rooms().delete(c.key).await.unwrap());
+    assert_eq!(db.room_state().get(c.key).await.unwrap(), None);
+    // a room the database doesn't have (a script pack's) keeps no state, and its write
+    // fails nothing
+    db.room_state().put(&changed).await.unwrap();
     assert_eq!(db.room_state().get(c.key).await.unwrap(), None);
     db.close().await;
 }

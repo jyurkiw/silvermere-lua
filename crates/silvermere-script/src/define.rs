@@ -13,13 +13,15 @@ use std::rc::Rc;
 
 use mlua::{Lua, Table, Value};
 use silvermere_types::enums::{
-    Ability, ArmourType, Currency, GangHouse, Magery, RoomType, WeaponClass, WeaponType,
+    Ability, ArmourType, Currency, ExitType, GangHouse, Magery, RoomType, WeaponClass, WeaponType,
 };
 use silvermere_types::flags::RoomFlags;
 use silvermere_types::ids::{
     ClassNo, ItemNo, MessageNo, MonsterNo, RoomId, RoomKey, ShopNo, SpellNo, TextBlockNo,
 };
-use silvermere_types::records::{Class, Item, Message, Room, Shop, ShopSlot, Spell, TextBlock};
+use silvermere_types::records::{
+    Class, Exit, Item, Message, Room, Shop, ShopSlot, Spell, TextBlock,
+};
 
 use crate::ids::{IdError, IdLock, Kind, scoped};
 
@@ -35,8 +37,13 @@ pub struct StockNames {
     numbers: HashMap<Kind, HashSet<i64>>,
     /// The world's rooms, by map and room number.
     rooms: HashSet<(u32, u32)>,
+    /// Each map of the world's highest room number.
+    highest: HashMap<u32, u32>,
     /// The world's monster numbers.
     monsters: HashSet<i64>,
+    /// The world already has the scripts' records: the scripts run again after their
+    /// definitions went in (the engine's start), so a new room is found in the world.
+    pub applied: bool,
 }
 
 impl StockNames {
@@ -56,6 +63,18 @@ impl StockNames {
     /// Records a room of the world.
     pub fn add_room(&mut self, map: u32, room: u32) {
         self.rooms.insert((map, room));
+        let h = self.highest.entry(map).or_default();
+        *h = (*h).max(room);
+    }
+
+    /// Whether the world has a room on map `map`.
+    pub fn has_map(&self, map: u32) -> bool {
+        self.highest.contains_key(&map)
+    }
+
+    /// The first room number after the world's rooms on map `map` (1 on a new map).
+    pub fn first_free_room(&self, map: u32) -> u32 {
+        self.highest.get(&map).map_or(1, |h| h + 1)
     }
 
     /// Whether the world has room `room` on map `map`.
@@ -75,7 +94,10 @@ impl StockNames {
 
     /// Whether the world has a record of `kind` numbered `n`.
     pub fn has(&self, kind: Kind, n: i64) -> bool {
-        self.numbers.get(&kind).is_some_and(|s| s.contains(&n))
+        match kind {
+            Kind::Map => u32::try_from(n).is_ok_and(|m| self.has_map(m)),
+            _ => self.numbers.get(&kind).is_some_and(|s| s.contains(&n)),
+        }
     }
 
     /// The one stock record of `kind` called `name` (any case).
@@ -221,6 +243,10 @@ pub struct HelpDef {
 pub struct RoomDef {
     pub map: u32,
     pub room: u32,
+    /// A new room (`id`), not a change to one in the world.
+    pub new: bool,
+    /// The exits given, by direction index: where each leads, or cleared.
+    pub exits: Vec<(usize, ExitTo)>,
     pub name: Option<String>,
     pub desc: Option<Vec<String>>,
     pub mapfile: Option<String>,
@@ -246,6 +272,67 @@ pub struct RoomDef {
     pub deathroom: Option<u32>,
     pub huproom: Option<u32>,
     pub placed: Option<Vec<i32>>,
+}
+
+/// Where a room definition's exit leads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExitTo {
+    /// A room by map and number.
+    Room { map: u32, room: u32 },
+    /// A room a definition names (`'trade_road_2'`, scoped to the pack); the collector puts
+    /// its map and number in when the scripts have loaded.
+    Named(String),
+    /// No exit (`west = false`).
+    Clear,
+}
+
+/// The exit directions by name, each with its index in a room's exits.
+pub const EXIT_DIRECTIONS: [(&str, &str, usize); 10] = [
+    ("north", "n", 0),
+    ("south", "s", 1),
+    ("east", "e", 2),
+    ("west", "w", 3),
+    ("northeast", "ne", 4),
+    ("northwest", "nw", 5),
+    ("southeast", "se", 6),
+    ("southwest", "sw", 7),
+    ("up", "u", 8),
+    ("down", "d", 9),
+];
+
+/// A room description's longest line, and its most lines.
+pub const DESC_WIDTH: usize = 70;
+pub const DESC_LINES: usize = 7;
+
+/// `text` as a room description: the words in lines of at most [`DESC_WIDTH`] characters,
+/// at most [`DESC_LINES`] of them.
+pub fn wrap_desc(text: &str) -> Result<Vec<String>, String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if word.len() > DESC_WIDTH {
+            return Err(format!(
+                "the word `{word}` is longer than a line ({DESC_WIDTH} characters)"
+            ));
+        }
+        if !line.is_empty() && line.len() + 1 + word.len() > DESC_WIDTH {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    if lines.len() > DESC_LINES {
+        return Err(format!(
+            "the description takes {} lines of {DESC_WIDTH} characters; a room has {DESC_LINES}",
+            lines.len()
+        ));
+    }
+    Ok(lines)
 }
 
 /// The room events a script can hook (`sm.room.on`, or `on` in `sm.define.room`).
@@ -317,6 +404,17 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
     let stock_t = lua.create_table()?;
     for kind in Kind::ALL {
         let c = col.clone();
+        if kind == Kind::Room {
+            // a room is named on its map
+            id.raw_set(
+                kind.word(),
+                lua.create_function(move |lua, (name, map): (String, u32)| {
+                    c.0.borrow_mut().pack = script_pack(lua);
+                    c.name_room(&name, map)
+                })?,
+            )?;
+            continue;
+        }
         id.raw_set(
             kind.word(),
             lua.create_function(move |lua, name: String| {
@@ -324,6 +422,10 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
                 c.name_number(kind, &name, None)
             })?,
         )?;
+        if kind == Kind::Map {
+            // maps have no names in the world to look up
+            continue;
+        }
         let c = col.clone();
         stock_t.raw_set(
             kind.word(),
@@ -400,6 +502,30 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
             c.room(&t)
         })?,
     )?;
+    // the next free numbers, for reading: a definition's `id` (or `sm.id`) is what keeps one
+    let map_t = lua.create_table()?;
+    let c = col.clone();
+    map_t.raw_set(
+        "next",
+        lua.create_function(move |_, ()| {
+            let st = c.0.borrow();
+            Ok(st.lock.next_map(&|n| st.stock.has(Kind::Map, n)))
+        })?,
+    )?;
+    let c = col.clone();
+    map_t.raw_set(
+        "next_room",
+        lua.create_function(move |_, map: u32| {
+            let st = c.0.borrow();
+            Ok(st.lock.next_room(map, st.stock.first_free_room(map)))
+        })?,
+    )?;
+    let c = col.clone();
+    map_t.raw_set(
+        "exists",
+        lua.create_function(move |_, map: u32| Ok(c.0.borrow().stock.has_map(map)))?,
+    )?;
+    sm.raw_set("map", map_t)?;
     sm.raw_set("define", define)?;
     sm.raw_set("id", id)?;
     sm.raw_set("stock", stock_t)?;
@@ -539,6 +665,24 @@ impl Collector {
             .map_err(|e: IdError| mlua::Error::runtime(e.to_string()))?;
         st.named.insert((kind, name.to_string()));
         Ok(n)
+    }
+
+    /// The number of the room named `name` on map `map`, kept in the lock.
+    fn name_room(&self, name: &str, map: u32) -> mlua::Result<u32> {
+        if map == 0 {
+            return Err(mlua::Error::runtime(format!(
+                "room name `{name}`: map 0 isn't a map"
+            )));
+        }
+        let mut st = self.0.borrow_mut();
+        let name = scoped(st.pack.as_deref(), name);
+        let first_free = st.stock.first_free_room(map);
+        let r = st
+            .lock
+            .assign_room(&name, map, first_free)
+            .map_err(|e: IdError| mlua::Error::runtime(e.to_string()))?;
+        st.named.insert((Kind::Room, name));
+        Ok(r)
     }
 
     /// The record a definition is for: `id` (a new record, `number` pins its number) or
@@ -890,31 +1034,53 @@ impl Collector {
 
     fn room(&self, t: &Table) -> mlua::Result<()> {
         let w = "room";
-        if opt::<Value>(t, w, "id")?.is_some() {
-            return Err(err(
-                w,
-                "new rooms come with zones, not yet: give `change = { map = m, room = r }`",
-            ));
-        }
-        let Some(change) = opt::<Table>(t, w, "change")? else {
-            return Err(err(
-                w,
-                "give `change = { map = m, room = r }`, the room to change",
-            ));
-        };
-        let (Some(map), Some(room)) = (
-            opt::<u32>(&change, w, "map")?,
-            opt::<u32>(&change, w, "room")?,
-        ) else {
-            return Err(err(w, "`change` is { map = m, room = r }"));
+        let id: Option<String> = opt(t, w, "id")?;
+        let change: Option<Table> = opt(t, w, "change")?;
+        let (map, room, new) = match (id, change) {
+            (Some(id), None) => {
+                let Some(map) = opt::<u32>(t, w, "map")? else {
+                    return Err(err(w, format!("`{id}`: a new room needs its `map`")));
+                };
+                let room = self.name_room(&id, map)?;
+                let mut st = self.0.borrow_mut();
+                let key = scoped(st.pack.as_deref(), &id);
+                if !st.defined.insert((Kind::Room, key)) {
+                    return Err(err(w, format!("`{id}` is defined twice")));
+                }
+                if st.stock.has_room(map, room) && !st.stock.applied {
+                    return Err(err(
+                        w,
+                        format!("`{id}`: ids.lock gives it room {map}/{room}, which the world has"),
+                    ));
+                }
+                (map, room, true)
+            }
+            (None, Some(change)) => {
+                let (Some(map), Some(room)) = (
+                    opt::<u32>(&change, w, "map")?,
+                    opt::<u32>(&change, w, "room")?,
+                ) else {
+                    return Err(err(w, "`change` is { map = m, room = r }"));
+                };
+                if !self.0.borrow().stock.has_room(map, room) {
+                    return Err(err(
+                        w,
+                        format!(
+                            "change = {{ map = {map}, room = {room} }}: the world has no such room"
+                        ),
+                    ));
+                }
+                (map, room, false)
+            }
+            _ => {
+                return Err(err(
+                    w,
+                    "give `id` and `map` for a new room, or `change = { map = m, room = r }`",
+                ));
+            }
         };
         let has_room = |n: u32| self.0.borrow().stock.has_room(map, n);
-        if !has_room(room) {
-            return Err(err(
-                w,
-                format!("change = {{ map = {map}, room = {room} }}: the world has no such room"),
-            ));
-        }
+        let exits = self.exits(t, w)?;
         // `on`: the room's hooks, which the prelude registers when the world runs
         if let Some(on) = opt::<Table>(t, w, "on")? {
             for pair in on.pairs::<Value, Value>() {
@@ -935,10 +1101,14 @@ impl Collector {
         if name.as_ref().is_some_and(|n| n.is_empty() || n.len() > 52) {
             return Err(err(w, "a room name is 1-52 characters"));
         }
-        let desc = text_lines(t, w, "desc", 7)?;
+        // one paragraph, wrapped; or the lines as they are
+        let desc = match opt::<Value>(t, w, "desc")? {
+            Some(Value::String(s)) => Some(wrap_desc(&s.to_str()?).map_err(|e| err(w, e))?),
+            _ => text_lines(t, w, "desc", DESC_LINES)?,
+        };
         if desc
             .as_ref()
-            .is_some_and(|d| d.iter().any(|l| l.len() > 70))
+            .is_some_and(|d| d.iter().any(|l| l.len() > DESC_WIDTH))
         {
             return Err(err(w, "a description line is at most 70 characters"));
         }
@@ -1047,6 +1217,8 @@ impl Collector {
         let def = RoomDef {
             map,
             room,
+            new,
+            exits,
             name,
             desc,
             mapfile,
@@ -1074,6 +1246,61 @@ impl Collector {
         };
         self.0.borrow_mut().defs.rooms.push(def);
         Ok(())
+    }
+
+    /// A room definition's `exits`: `{ west = 'name' or { map = m, room = r } or false }`.
+    fn exits(&self, t: &Table, w: &str) -> mlua::Result<Vec<(usize, ExitTo)>> {
+        let Some(list) = opt::<Table>(t, w, "exits")? else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for pair in list.pairs::<Value, Value>() {
+            let (k, v) = pair?;
+            let dir = match &k {
+                Value::String(s) => s.to_string_lossy().to_ascii_lowercase(),
+                _ => String::new(),
+            };
+            let Some(&(name, _, slot)) = EXIT_DIRECTIONS
+                .iter()
+                .find(|(long, short, _)| *long == dir || *short == dir)
+            else {
+                return Err(err(
+                    w,
+                    format!(
+                        "`exits` takes the directions ({})",
+                        EXIT_DIRECTIONS.map(|d| d.0).join(", ")
+                    ),
+                ));
+            };
+            let to = match v {
+                Value::Boolean(false) => ExitTo::Clear,
+                Value::String(s) => {
+                    let st = self.0.borrow();
+                    ExitTo::Named(scoped(st.pack.as_deref(), &s.to_str()?))
+                }
+                Value::Table(k) => match (opt::<u32>(&k, w, "map")?, opt::<u32>(&k, w, "room")?) {
+                    (Some(map), Some(room)) if map > 0 && room > 0 => ExitTo::Room { map, room },
+                    _ => {
+                        return Err(err(
+                            w,
+                            format!("exits.{name}: give {{ map = m, room = r }}"),
+                        ));
+                    }
+                },
+                _ => {
+                    return Err(err(
+                        w,
+                        format!("exits.{name} is a room's name, {{ map = m, room = r }}, or false"),
+                    ));
+                }
+            };
+            if out.iter().any(|(s, _)| *s == slot) {
+                return Err(err(w, format!("exits.{name} is given twice")));
+            }
+            out.push((slot, to));
+        }
+        out.sort_by_key(|(s, _)| *s);
+        Ok(out)
     }
 
     fn text(&self, t: &Table) -> mlua::Result<()> {
@@ -1138,13 +1365,51 @@ impl Collector {
         let missing: Vec<String> = st
             .named
             .iter()
-            .filter(|(k, n)| !st.defined.contains(&(*k, n.clone())) && !n.ends_with("_titles"))
+            // a map is defined by naming it: its rooms are what scripts define
+            .filter(|(k, n)| {
+                *k != Kind::Map && !st.defined.contains(&(*k, n.clone())) && !n.ends_with("_titles")
+            })
             .map(|(k, n)| format!("sm.id.{k}(\"{n}\") names a {k} no script defines"))
             .collect();
-        if missing.is_empty() {
-            Ok((st.defs.clone(), st.lock.clone()))
+        if !missing.is_empty() {
+            return Err(missing);
+        }
+        let mut defs = st.defs.clone();
+        let new_rooms: HashSet<(u32, u32)> = defs
+            .rooms
+            .iter()
+            .filter(|r| r.new)
+            .map(|r| (r.map, r.room))
+            .collect();
+        let mut problems = Vec::new();
+        for r in &mut defs.rooms {
+            for (slot, to) in &mut r.exits {
+                let dir = EXIT_DIRECTIONS[*slot].0;
+                let here = format!("room {}/{} exits.{dir}", r.map, r.room);
+                if let ExitTo::Named(name) = to {
+                    if !st.defined.contains(&(Kind::Room, name.clone())) {
+                        problems.push(format!("{here}: no script defines a room `{name}`"));
+                        continue;
+                    }
+                    match st.lock.get(Kind::Room, name) {
+                        Some(n) => {
+                            let (map, room) = crate::ids::room_key(n);
+                            *to = ExitTo::Room { map, room };
+                        }
+                        None => problems.push(format!("{here}: `{name}` has no room number")),
+                    }
+                } else if let ExitTo::Room { map, room } = *to
+                    && !st.stock.has_room(map, room)
+                    && !new_rooms.contains(&(map, room))
+                {
+                    problems.push(format!("{here}: there's no room {map}/{room}"));
+                }
+            }
+        }
+        if problems.is_empty() {
+            Ok((defs, st.lock.clone()))
         } else {
-            Err(missing)
+            Err(problems)
         }
     }
 }
@@ -1449,6 +1714,17 @@ impl Definitions {
             }
             replace_or_push(w.spells, rec, |x| x.number);
         }
+        for r in self.rooms.iter().filter(|r| r.new) {
+            let key = RoomKey::new(r.map, r.room);
+            if w.rooms.iter().any(|x| x.key == key) {
+                problems.push(format!(
+                    "room {}/{}: the world has it already",
+                    r.map, r.room
+                ));
+                continue;
+            }
+            w.rooms.push(Room::blank(key));
+        }
         for r in &self.rooms {
             let key = RoomKey::new(r.map, r.room);
             let Some(rec) = w.rooms.iter_mut().find(|x| x.key == key) else {
@@ -1531,6 +1807,23 @@ fn apply_room(rec: &mut Room, r: &RoomDef) {
         for (k, slot) in rec.placed.iter_mut().enumerate() {
             *slot = ItemNo(list.get(k).copied().unwrap_or(0));
         }
+    }
+    for (slot, to) in &r.exits {
+        rec.exits[*slot] = match *to {
+            ExitTo::Room { map, room } if map == rec.key.map.0 => Exit {
+                target: RoomId(room),
+                ..Exit::NONE
+            },
+            // to another map: a Map Change exit, which moves the player there
+            ExitTo::Room { map, room } => Exit {
+                target: RoomId(room),
+                kind: ExitType::MapChange,
+                par1: map,
+                ..Exit::NONE
+            },
+            // the collector names every room before the definitions apply
+            ExitTo::Clear | ExitTo::Named(_) => Exit::NONE,
+        };
     }
 }
 

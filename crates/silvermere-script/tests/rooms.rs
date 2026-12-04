@@ -226,7 +226,10 @@ fn a_room_the_records_lack_is_a_problem_when_applied() {
 
 #[test]
 fn a_change_names_a_room_of_the_world() {
-    assert!(error("sm.define.room{ light = 1 }").contains("give `change = { map = m, room = r }`"));
+    assert!(
+        error("sm.define.room{ light = 1 }")
+            .contains("give `id` and `map` for a new room, or `change = { map = m, room = r }`")
+    );
     assert!(
         error("sm.define.room{ change = { map = 1 } }")
             .contains("`change` is { map = m, room = r }")
@@ -243,7 +246,11 @@ fn a_change_names_a_room_of_the_world() {
         error("sm.define.room{ change = { map = 2, room = 2150 } }")
             .contains("the world has no such room")
     );
-    assert!(error("sm.define.room{ id = 'gate', map = 1 }").contains("new rooms come with zones"));
+    assert!(error("sm.define.room{ id = 'gate' }").contains("`gate`: a new room needs its `map`"));
+    assert!(
+        error("sm.define.room{ id = 'gate', map = 1, change = { map = 1, room = 2150 } }")
+            .contains("give `id` and `map` for a new room")
+    );
 }
 
 #[test]
