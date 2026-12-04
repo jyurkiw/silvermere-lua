@@ -662,3 +662,28 @@ fn bad_spells_are_refused() {
         assert!(e.contains(why), "{script}: {e}");
     }
 }
+
+#[test]
+fn an_items_price_can_be_in_another_currency() {
+    let mut w = world();
+    let (d, _) = define(
+        &w,
+        IdLock::default(),
+        "sm.define.item{ id = 'scroll', like = 68, cost = 7, currency = 'Silver' }",
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    let it = w
+        .items
+        .iter()
+        .find(|i| i.name == "dagger" && i.number.0 != 68)
+        .unwrap();
+    assert_eq!((it.cost, it.currency), (7, Currency::Silver));
+    let e = define(
+        &w,
+        IdLock::default(),
+        "sm.define.item{ id = 'scroll', like = 68, currency = 'Doubloons' }",
+    )
+    .unwrap_err();
+    assert!(e.contains("unknown currency `Doubloons`"), "{e}");
+}

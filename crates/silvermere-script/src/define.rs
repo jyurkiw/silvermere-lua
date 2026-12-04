@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use mlua::{Lua, Table, Value};
-use silvermere_types::enums::{Ability, ArmourType, Magery, WeaponClass, WeaponType};
+use silvermere_types::enums::{Ability, ArmourType, Currency, Magery, WeaponClass, WeaponType};
 use silvermere_types::ids::{ClassNo, ItemNo, MessageNo, ShopNo, SpellNo, TextBlockNo};
 use silvermere_types::records::{Class, Item, Message, Shop, ShopSlot, Spell, TextBlock};
 
@@ -115,6 +115,8 @@ pub struct ItemDef {
     pub name: Option<String>,
     pub desc: Option<Vec<String>>,
     pub cost: Option<u16>,
+    /// The currency `cost` is in.
+    pub currency: Option<Currency>,
     pub weapon_type: Option<WeaponType>,
     pub mindmg: Option<i16>,
     pub maxdmg: Option<i16>,
@@ -621,6 +623,13 @@ impl Collector {
                     .ok_or_else(|| err(w, format!("unknown weapon type `{s}`")))?,
             ),
         };
+        let currency = match opt::<String>(t, w, "currency")? {
+            None => None,
+            Some(s) => Some(
+                by_name(Currency::ALL, &s)
+                    .ok_or_else(|| err(w, format!("unknown currency `{s}`")))?,
+            ),
+        };
         let classes: Option<Vec<i64>> = match opt::<Table>(t, w, "classes")? {
             None => None,
             Some(list) => {
@@ -637,6 +646,7 @@ impl Collector {
             name: opt(t, w, "name")?,
             desc: text_lines(t, w, "desc", 6)?,
             cost: opt(t, w, "cost")?,
+            currency,
             weapon_type,
             mindmg: opt(t, w, "mindmg")?,
             maxdmg: opt(t, w, "maxdmg")?,
@@ -1009,6 +1019,9 @@ impl Definitions {
             }
             if let Some(v) = i.cost {
                 rec.cost = v;
+            }
+            if let Some(v) = i.currency {
+                rec.currency = v;
             }
             if let Some(v) = i.weapon_type {
                 rec.wpntype = v;

@@ -87,7 +87,7 @@ sm.define.help{ words = 'War Mages', text = 'War Mages fight with weapon and spe
   - `change = n` changes a record already in the world: only the fields given.
   - `like = n` starts a new record as a copy of record `n`.
 - **The kinds:**
-  - **Items:** the fields are `name`, `desc` (up to 6 lines), `cost`, `weapon_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `strreq`, `weight`, `limit`, `ac`, `dr`, `classes` and `abilities`.
+  - **Items:** the fields are `name`, `desc` (up to 6 lines), `cost`, `currency` (`Copper`, `Silver`, `Gold`, `Platinum` or `Runic`: what `cost` is in), `weapon_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `strreq`, `weight`, `limit`, `ac`, `dr`, `classes` and `abilities`.
   - **Spells:** a new spell needs `like`. The fields are `name` (up to 29 characters), `short` (the command word, up to 5), `desc` (up to 2 lines of 50), `level`, `mana`, `energy`, `diff`, `duration` (rounds), `minval`, `maxval`, `levelcap`, `magery`, `magelvl`, `msgnum` (the cast texts' message) and `abilities`. A given `abilities` list replaces the copied spell's whole list; `{}` clears it. A lasting spell holds its slot only through an effect ability: a buff whose work is all in scripts can carry `Dodge` with a value range of 0. The ending line is the `DescMsg` message's first text.
   - **Shops:** `items` are added to the shop's free slots. A changed shop keeps its stock; a new shop (`like`) starts empty.
   - **Text blocks:** `sm.define.text{ replace = n }` replaces a stock block's whole text. `id` makes a new block.
