@@ -296,6 +296,10 @@ function Monster.target(m)
   if n == nil then return nil end
   return monster(n)
 end
+function Monster.set_display_name(m, name)
+  if name ~= nil and type(name) ~= 'string' then error('m:set_display_name(string or nil)', 2) end
+  return op('set_display_name', rawget(m, 'id'), name)
+end
 function Monster.pin(m) return op('pin', rawget(m, 'id'), true) end
 function Monster.unpin(m) return op('pin', rawget(m, 'id'), false) end
 function Monster.level_value(m) return op('monster_get', rawget(m, 'id'), 'level_value') end
@@ -381,7 +385,9 @@ fn tier_needed(op: &str) -> Tier {
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
-        "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" => Tier::Action,
+        "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "set_display_name" => {
+            Tier::Action
+        }
         // a saved value is a database write: not on every blow
         "saved_set" | "saved_world_set" => Tier::Action,
         _ => Tier::Event,
@@ -685,6 +691,12 @@ impl Host for EngineHost<'_> {
                 let mon = monster_arg(lua, &args, op)?;
                 crate::monsters::owned::target_of(w, mon)
                     .map(|n| i64::from(n.0))
+                    .into_lua_multi(lua)
+            }
+            "set_display_name" => {
+                let mon = monster_arg(lua, &args, op)?;
+                let name: Option<String> = arg(lua, &args, 1, op)?;
+                crate::monsters::owned::set_display_name(w, mon, name.as_deref())
                     .into_lua_multi(lua)
             }
             "pin" => {
@@ -1155,6 +1167,12 @@ fn monster_field(
     let int = |v: i64| Ok(Value::Integer(v));
     match key {
         "name" => m.name.as_str().into_lua(lua),
+        // its kind's name, whatever name it's shown by
+        "kind_name" => w
+            .monsters
+            .get(&m.knownnum)
+            .map_or(m.name.as_str(), |k| k.name.as_str())
+            .into_lua(lua),
         "number" => int(i64::from(m.knownnum.0)),
         "level" => int(i64::from(m.level)),
         "hp" => int(i64::from(m.hp)),
