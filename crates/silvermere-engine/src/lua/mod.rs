@@ -123,7 +123,13 @@ pub fn define_into_world(world: &mut World) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     let mut rng = SeededRng::new(0);
     load_sources(&vm, &setup.sources, &mut rng).map_err(|e| e.to_string())?;
-    let (defs, _) = collector.finish().map_err(|e| e.join("; "))?;
+    let (defs, lock) = collector.finish().map_err(|e| e.join("; "))?;
+    // the numbers given now are the ones the scripts see when they run again, as the
+    // start's saved lock gives them
+    world.script_setup = Some(std::sync::Arc::new(ScriptSetup {
+        lock,
+        ..(*setup).clone()
+    }));
     let mut classes: Vec<_> = world.classes.values().cloned().collect();
     let mut items: Vec<_> = world.items.values().cloned().collect();
     let mut shops: Vec<_> = world.shops.values().cloned().collect();
