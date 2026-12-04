@@ -676,3 +676,39 @@ fn update_on_a_full_list_and_notopten() {
     list.update(&high);
     assert!(list.iter().all(|e| e.userid != "HIGH"));
 }
+
+const LEVEL_HOOK: &str = "
+    sm.on('level_changed', function(p, old, new)
+      p:tell('level ' .. old .. ' to ' .. new)
+    end)
+";
+
+fn with_level_hook(w: &mut World) {
+    use silvermere_engine::lua::{self, ScriptSetup};
+    w.script_setup = Some(std::sync::Arc::new(ScriptSetup {
+        sources: vec![("level.lua".into(), LEVEL_HOOK.into())],
+        memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
+        lock: Default::default(),
+    }));
+    lua::start(w).expect("scripts start");
+}
+
+#[test]
+fn training_tells_level_changed_hooks() {
+    let mut h = Harness::new();
+    with_level_hook(h.world());
+    let id = h.player("Kraag", GUILD);
+    h.plr_mut(id).exprem = 1_650;
+    h.plr_mut(id).coins.silver = 5;
+    let out = plain(&h.bytes(id, "train"));
+    silvermere_engine::lua::stop();
+    assert!(out.contains("level 1 to 2"), "{out}");
+    // a refused training changes nothing and says nothing
+    let mut h = Harness::new();
+    with_level_hook(h.world());
+    let id = h.player("Kraag", GUILD);
+    let out = plain(&h.bytes(id, "train"));
+    silvermere_engine::lua::stop();
+    assert!(!out.contains("level 1"), "{out}");
+}

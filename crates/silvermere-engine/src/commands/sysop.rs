@@ -2060,6 +2060,7 @@ fn tweak(world: &mut World, id: SessionId, line: &CommandLine) {
     let n = leading_int(line.arg(3));
     let mut out = None;
     let mut add_exp = None;
+    let level_was = world.session(id).and_then(|s| s.player()).map(|p| p.level);
     {
         let Some(p) = world.session_mut(id).and_then(|s| s.character.as_mut()) else {
             return;
@@ -2171,6 +2172,12 @@ fn tweak(world: &mut World, id: SessionId, line: &CommandLine) {
         if let Some(s) = world.session_mut(id) {
             s.character = Some(c);
         }
+    }
+    let level_now = world.session(id).and_then(|s| s.player()).map(|p| p.level);
+    if let (Some(old), Some(new)) = (level_was, level_now)
+        && old != new
+    {
+        crate::lua::on_level_changed(world, id, old, new);
     }
     audit(world, id, "sysop.tweak", line.rest_from(2).to_string());
 }
