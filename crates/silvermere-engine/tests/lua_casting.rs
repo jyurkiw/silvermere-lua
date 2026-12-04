@@ -294,3 +294,102 @@ fn a_defined_spell_is_cast_and_ends_with_its_own_line() {
     );
     lua::stop();
 }
+
+const CAST_DONE: &str = "log = {}
+     sm.on('cast_done', function(p, t, spell, r)
+       log[#log + 1] = table.concat({ p.name, t and t.name or '-', tostring(spell), r.outcome,
+         tostring(r.damage), tostring(r.killed), tostring(r.auto) }, ' ')
+     end)";
+
+/// `cast_done` hears a cast that went off: what it did to the monster. A hand cast that
+/// only starts auto-combat isn't one.
+#[test]
+fn cast_done_hears_a_cast_and_the_damage_it_did() {
+    let mut w = world();
+    scripted(&mut w, CAST_DONE);
+    let (id, kob) = fighting(&mut w);
+    assert_eq!(log(&w), Vec::<String>::new(), "engaging cast nothing");
+    let hp = mon_hp(&w, kob);
+    assert!(do_autocombat_for_user(&mut w, id));
+    let lost = hp - mon_hp(&w, kob);
+    assert!(lost > 0);
+    assert_eq!(
+        log(&w),
+        vec![format!(
+            "Thornwyn kobold thief {} success {lost} false true",
+            VINE.0
+        )]
+    );
+    lua::stop();
+}
+
+/// A failed roll is heard as "failed"; a cast a `cast` hook cancelled isn't heard at all.
+#[test]
+fn cast_done_hears_a_failure_but_not_a_cancelled_cast() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        &format!(
+            "{CAST_DONE}
+             sm.on('cast', function(p, m, spell, c) if no then return false end end)"
+        ),
+    );
+    let (id, kob) = fighting(&mut w);
+    plr(&mut w, id).spellcast = -200;
+    let hp = mon_hp(&w, kob);
+    assert!(do_autocombat_for_user(&mut w, id));
+    assert_eq!(mon_hp(&w, kob), hp);
+    assert_eq!(
+        log(&w),
+        vec![format!(
+            "Thornwyn kobold thief {} failed 0 false true",
+            VINE.0
+        )]
+    );
+    lua::host()
+        .unwrap()
+        .global::<silvermere_script::mlua::Table>("_G")
+        .unwrap()
+        .set("no", true)
+        .unwrap();
+    energy_round(&mut w, id);
+    plr(&mut w, id).spellcast = 200;
+    do_autocombat_for_user(&mut w, id);
+    assert_eq!(log(&w).len(), 1, "the cancelled cast isn't heard");
+    lua::stop();
+}
+
+/// `p:has_spell(n)` is the rounds a lasting spell has left; `p:add_mana(n)` tops the pool
+/// up to its most, at the action tier, and says how much it gave.
+#[test]
+fn has_spell_reads_the_rounds_and_add_mana_fills_to_the_most() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('rounds', function(p) return p:has_spell(26) end)
+         sm.on('mana', function(p) return p:add_mana(5) end)
+         sm.on('bad', function(p) return pcall(p.add_mana, p, -1) end)",
+    );
+    let id = druid(&mut w, "Thornwyn", 1);
+    let call = |w: &mut World, event: &str, tier: Tier| {
+        lua::fire(w, event, tier, |h, lua| h.player(id)?.into_lua_multi(lua))
+            .into_iter()
+            .next()
+            .unwrap_or(Value::Nil)
+    };
+    assert_eq!(call(&mut w, "rounds", Tier::Blow), Value::Nil);
+    plr(&mut w, id).spellcast = 200;
+    run(&mut w, id, "cast star");
+    let left = i64::from(plr(&mut w, id).spellrnds[0]);
+    assert_eq!(call(&mut w, "rounds", Tier::Blow), Value::Integer(left));
+    // 4 below the most: 4 given of the 5
+    let mana = plr(&mut w, id).mana;
+    plr(&mut w, id).maxmana = (mana + 4) as u16;
+    let max = plr(&mut w, id).maxmana;
+    assert_eq!(call(&mut w, "mana", Tier::Blow), Value::Nil);
+    assert_eq!(call(&mut w, "mana", Tier::Action), Value::Integer(4));
+    assert_eq!(i32::from(plr(&mut w, id).mana), i32::from(max));
+    assert_eq!(call(&mut w, "mana", Tier::Action), Value::Integer(0));
+    assert_eq!(call(&mut w, "bad", Tier::Action), Value::Boolean(false));
+    lua::stop();
+}

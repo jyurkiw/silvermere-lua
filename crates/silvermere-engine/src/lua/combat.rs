@@ -543,6 +543,10 @@ pub fn hooked_cast(
             .spellcast
             .saturating_add(plan.chance_add.clamp(-100, 100) as i16);
     }
+    let hp_before = match target {
+        CastTarget::Monster(m) => world.active_monsters.peek(m).map(|m| m.hp),
+        _ => None,
+    };
     let mut r = cast(world, id, spell, target, opts);
     if let Some(p) = crate::combat::player_mut(world, id) {
         p.spellcast = plr.spellcast;
@@ -566,7 +570,67 @@ pub fn hooked_cast(
         }
     }
     r.then_melee = plan.then_melee && opts.autocombat && r.outcome != CastOutcome::Refused;
+    // a hand cast that only started auto-combat cast nothing yet
+    if matches!(r.outcome, CastOutcome::Cast | CastOutcome::KilledTarget) {
+        cast_done(
+            world,
+            id,
+            spell,
+            target,
+            &spl,
+            &plr,
+            hp_before,
+            &r,
+            opts.autocombat,
+        );
+    }
     r
+}
+
+/// `cast_done(player, target, spell, r)`: after a player's own cast went off, as a success
+/// or a failure (a failed roll or a resist). `r.outcome` is "success" (the full mana spent)
+/// or "failed"; `r.damage` is the hit points a monster target lost; `r.killed` whether it
+/// died; `r.auto` whether auto-combat cast it. A killed target's handle can't be read.
+#[allow(clippy::too_many_arguments)]
+fn cast_done(
+    world: &mut World,
+    id: SessionId,
+    spell: SpellNo,
+    target: CastTarget,
+    spl: &silvermere_types::records::Spell,
+    before: &silvermere_types::records::Character,
+    hp_before: Option<i16>,
+    r: &CastResult,
+    auto: bool,
+) {
+    if !has_hooks("cast_done") {
+        return;
+    }
+    let spent =
+        crate::combat::player(world, id).map_or(0, |p| i32::from(before.mana) - i32::from(p.mana));
+    let success = spl.mana <= 0 || spent >= i32::from(spl.mana);
+    let (damage, killed) = match target {
+        CastTarget::Monster(m) => {
+            let after = world.active_monsters.peek(m).map(|m| m.hp);
+            let dead = r.outcome == CastOutcome::KilledTarget || after.is_none_or(|hp| hp <= 0);
+            let lost = hp_before.map_or(0, |b| i32::from(b) - i32::from(after.unwrap_or(0).max(0)));
+            (lost.max(0), dead)
+        }
+        _ => (0, r.outcome == CastOutcome::KilledTarget),
+    };
+    fire(world, "cast_done", Tier::Action, |h, lua| {
+        let t = match target {
+            CastTarget::User(t) => h.player(t)?,
+            CastTarget::Monster(m) => h.monster(m)?,
+            _ => Value::Nil,
+        };
+        let res = lua.create_table()?;
+        res.set("outcome", if success { "success" } else { "failed" })?;
+        res.set("damage", damage)?;
+        res.set("killed", killed)?;
+        res.set("auto", auto)?;
+        (h.player(id)?, t, i64::from(spell.0), res).into_lua_multi(lua)
+    });
 }
 
 /// The energy of the player's next weapon blow (no after-casting extra) and the critical

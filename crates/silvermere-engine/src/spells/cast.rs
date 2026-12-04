@@ -177,8 +177,11 @@ pub fn cast(
         // TODO(T-051, T-052): monster and room casters.
         return CastResult::new(CastOutcome::Refused);
     };
-    // a player's own cast (not an item's or a chain's) goes past the scripts' `cast` hooks
-    if opts.mode == CastMode::Cast && crate::lua::has_hooks("cast") {
+    // a player's own cast (not an item's or a chain's) goes past the scripts' `cast` and
+    // `cast_done` hooks
+    if opts.mode == CastMode::Cast
+        && (crate::lua::has_hooks("cast") || crate::lua::has_hooks("cast_done"))
+    {
         return crate::lua::combat::hooked_cast(world, id, spell, target, opts, player_cast);
     }
     player_cast(world, id, spell, target, opts)
