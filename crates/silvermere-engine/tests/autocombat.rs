@@ -790,6 +790,35 @@ fn the_free_attack_on_leaving() {
     }
 }
 
+// A pet, its owner's or anyone's, never takes the free swing: an evil one would otherwise
+// (a chaotic evil pet bit its owner walking out).
+#[test]
+fn an_owned_monster_takes_no_free_attack() {
+    use silvermere_engine::monsters::owned::set_owner;
+    use silvermere_engine::movement::move_user::give_monsters_a_free_attack;
+    let mut h = Harness::new();
+    let k = h.kang("Kasimir", ARENA);
+    let other = h.kang("Devin", ARENA);
+    let mine = h.rat(ARENA, 1);
+    let theirs = h.rat(ARENA, 2);
+    for (m, owner) in [(mine, k), (theirs, other)] {
+        h.mon_mut(m).followpct = 100;
+        h.mon_mut(m).alignment = silvermere_types::enums::Alignment::ChaoticEvil;
+        assert!(set_owner(h.w(), m, Some(owner)));
+    }
+    h.lines(k);
+    give_monsters_a_free_attack(h.w(), k);
+    let l = h.lines(k);
+    assert!(!l.iter().any(|x| x.contains("giant rat")), "{l:?}");
+    assert_eq!(h.plr(k).attackers, 0);
+    // a wild one beside them still strikes
+    let wild = h.rat(ARENA, 3);
+    h.mon_mut(wild).followpct = 100;
+    h.mon_mut(wild).alignment = silvermere_types::enums::Alignment::ChaoticEvil;
+    give_monsters_a_free_attack(h.w(), k);
+    assert_eq!(h.plr(k).attackers, 1);
+}
+
 /// The registry row `name` (tests/fixtures/patterns.json), anchored.
 fn pattern(name: &str) -> regex::Regex {
     let reg: serde_json::Value =

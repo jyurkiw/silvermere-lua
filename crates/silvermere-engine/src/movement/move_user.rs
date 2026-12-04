@@ -752,7 +752,8 @@ pub fn user_allowed_in_room(
 /// first monster whose follow chance is at least the roll and whose alignment lets it (good
 /// ones only strike a player they follow and are not friends with; a Lawful Evil one spares
 /// a player with 80 or more evil points) strikes one round through T-033's
-/// `attack_monster_user`. Returns whether the player lost a life.
+/// `attack_monster_user`. An owned monster (a pet, anyone's) never strikes. Returns whether
+/// the player lost a life.
 pub fn give_monsters_a_free_attack(world: &mut World, id: SessionId) -> bool {
     let roll = i16::from(world.rng.pct());
     let Some(plr) = world.session(id).and_then(|s| s.player()).cloned() else {
@@ -774,7 +775,8 @@ pub fn give_monsters_a_free_attack(world: &mut World, id: SessionId) -> bool {
         if attackers >= 1 {
             break;
         }
-        if monnum.0 == 0 {
+        // an owned monster (a pet) attacks only what a script sets it on (`owned`)
+        if monnum.0 == 0 || crate::monsters::owned::is_owned(world, monnum) {
             continue;
         }
         // looked up through the cache, as the game does
