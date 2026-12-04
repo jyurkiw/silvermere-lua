@@ -12,6 +12,15 @@
 //! display's "Also here" list, combat, a moving monster and the monsters of the rooms it
 //! passes, spells, and so on. A newly generated monster is written straight to the file
 //! and is not cached until then, unless its creation spell asks for it.
+//!
+//! **Pinned monsters** (silvermere's own, design/pets.md): an owned monster, or one a
+//! script pinned (`m:pin()`), is never pushed out. A load that would take a pinned
+//! monster's slot takes the next slot in its probe range that holds no pinned monster;
+//! a pinned monster being loaded keeps off slot `monsbuf`, which the passes never reach.
+//! Only when every slot in the range is pinned (a cache too small for the monsters
+//! pinned) does a pinned monster go.
+
+use std::collections::BTreeSet;
 
 use silvermere_types::ids::ActiveMonsterId;
 
@@ -44,6 +53,8 @@ pub struct MonsterCache {
     hits: u32,
     /// Look-ups that went to the file.
     misses: u32,
+    /// The monsters never pushed out (above).
+    pinned: BTreeSet<u32>,
 }
 
 impl Default for MonsterCache {
@@ -77,6 +88,7 @@ impl MonsterCache {
             used: 0,
             hits: 0,
             misses: 0,
+            pinned: BTreeSet::new(),
         }
     }
 
@@ -149,6 +161,44 @@ impl MonsterCache {
         std::mem::take(&mut self.flushed)
     }
 
+    /// Pins monster `monnum`: it's never pushed out. It comes into the cache at its next
+    /// look-up.
+    pub fn pin(&mut self, monnum: u32) {
+        self.pinned.insert(monnum);
+    }
+
+    /// Unpins monster `monnum`: it comes and goes like any other.
+    pub fn unpin(&mut self, monnum: u32) {
+        self.pinned.remove(&monnum);
+    }
+
+    /// Whether monster `monnum` is pinned.
+    pub fn is_pinned(&self, monnum: u32) -> bool {
+        self.pinned.contains(&monnum)
+    }
+
+    /// Whether `slot` holds a pinned monster.
+    fn holds_pinned(&self, slot: usize) -> bool {
+        let n = self.slots[slot];
+        n != 0 && n != MONFREE && self.pinned.contains(&n)
+    }
+
+    /// The slot a miss on `monnum` loads into, given the stock choice `slot`: the stock
+    /// choice unless it holds a pinned monster, or `monnum` is pinned and it's slot
+    /// `monsbuf`; then the first slot from `hash` up that holds no pinned monster (below
+    /// `monsbuf` for a pinned monster) and isn't the last one used. The stock choice when
+    /// there's none.
+    fn spare_pinned(&self, monnum: u32, hash: usize, slot: usize) -> usize {
+        let pinned = self.pinned.contains(&monnum);
+        let ok = |s: usize| !self.holds_pinned(s) && !(pinned && s == self.monsbuf);
+        if self.pinned.is_empty() || ok(slot) {
+            return slot;
+        }
+        (hash..=self.monsbuf)
+            .find(|&s| ok(s) && s as i32 != self.last_used_slot)
+            .unwrap_or(slot)
+    }
+
     /// A look-up by number, on the slot numbers:
     /// probe from `monnum % monsbuf` up to slot `monsbuf` (no wrap) until the monster or
     /// an empty slot turns up; on a miss the first freed slot on the way is used, else the
@@ -187,6 +237,9 @@ impl MonsterCache {
                 slot = hash;
             }
         }
+        if exists {
+            slot = self.spare_pinned(monnum, hash, slot);
+        }
         let old = self.slots[slot];
         let live = old != 0 && old != MONFREE;
         // the old monster stops counting, and a load or a kept live monster counts again
@@ -217,6 +270,7 @@ impl MonsterCache {
     /// The cache part of deleting a monster: the monster is fetched (read in if need be)
     /// and its slot cleared and marked freed. `exists` as for [`Self::get`].
     pub fn delete(&mut self, monnum: u32, exists: bool) {
+        self.pinned.remove(&monnum);
         match self.get(monnum, exists) {
             Lookup::Hit(slot) | Lookup::Loaded(slot) => {
                 // the record is in the file, so it stops counting
@@ -237,6 +291,56 @@ mod tests {
     }
 
     /// The hashed slot first, then the probe.
+    #[test]
+    fn a_pinned_monster_is_never_pushed_out() {
+        // monsbuf 4: 1 and 5 both hash to slot 1
+        let mut c = MonsterCache::new(4);
+        c.pin(1);
+        assert_eq!(c.get(1, true), Lookup::Loaded(1));
+        // fill the rest of the probe range from slot 1: 2 and 3 hash to theirs, 7 probes
+        // from 3 to 4
+        for n in [2, 3, 7] {
+            c.get(n, true);
+        }
+        // a stock miss on 5 would take its hashed slot, 1; it takes another
+        let Lookup::Loaded(s) = c.get(5, true) else {
+            panic!()
+        };
+        assert_ne!(s, 1);
+        assert_eq!(c.get(1, true), Lookup::Hit(1));
+        assert!(!c.take_evicted().contains(&id(1)));
+    }
+
+    #[test]
+    fn a_pinned_monster_keeps_off_the_last_slot() {
+        // monsbuf 2: slots 0, 1 and 2, which the passes never reach. 3 hashes to slot 1
+        let mut c = MonsterCache::new(2);
+        c.get(1, true);
+        c.get(2, true);
+        c.pin(3);
+        // the stock choice would be slot 2: free, and past the passes
+        assert_eq!(c.get(3, true), Lookup::Loaded(1));
+    }
+
+    #[test]
+    fn a_cache_full_of_pinned_monsters_still_loads() {
+        let mut c = MonsterCache::new(1);
+        c.pin(1);
+        c.pin(2);
+        c.get(1, true);
+        c.get(2, true);
+        assert!(matches!(c.get(3, true), Lookup::Loaded(_)));
+    }
+
+    #[test]
+    fn deleting_unpins() {
+        let mut c = MonsterCache::new(4);
+        c.pin(1);
+        c.get(1, true);
+        c.delete(1, true);
+        assert!(!c.is_pinned(1));
+    }
+
     #[test]
     fn hashes_then_probes() {
         let mut c = MonsterCache::new(10);

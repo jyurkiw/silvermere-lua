@@ -18,6 +18,9 @@
 //!   change) at the end of the event ([`catch_up`]). None of the gates a wild monster has
 //!   apply. One that can't follow (the room has no free monster place) is left behind:
 //!   `pet_left_behind` hooks hear it, and it's despawned unless one keeps it.
+//! - **It stays active.** It's pinned in the active-monster cache
+//!   ([`super::cache::MonsterCache`]) from the moment it's owned until it's wild again or
+//!   gone, so it keeps acting with nobody else near.
 //! - **It leaves with its owner.** When the owner leaves the game, after the `logout`
 //!   hooks, any monster they still own is despawned.
 //!
@@ -105,6 +108,7 @@ pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>
                     )));
             }
             world.owners.insert(n, userid);
+            world.active_monsters.pin(n);
             true
         }
         None => {
@@ -113,6 +117,7 @@ pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>
             }
             world.owners.remove(&n);
             world.owned_left_behind.remove(&n);
+            world.active_monsters.unpin(n);
             count_here(world, n);
             save_active_monster(world, n);
             if let Some(room) = room_of(world, n) {
@@ -290,6 +295,7 @@ pub fn spawn_owned(
     world.active_monsters.insert(m);
     world.owners.insert(number, userid);
     add_monster_to_room(world, room, number)?;
+    world.active_monsters.pin(number);
     save_room(world, room);
     Some(number)
 }
