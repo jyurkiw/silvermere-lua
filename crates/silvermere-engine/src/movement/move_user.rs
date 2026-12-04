@@ -752,7 +752,9 @@ pub fn user_allowed_in_room(
 /// first monster whose follow chance is at least the roll and whose alignment lets it (good
 /// ones only strike a player they follow and are not friends with; a Lawful Evil one spares
 /// a player with 80 or more evil points) strikes one round through T-033's
-/// `attack_monster_user`. Returns whether the player lost a life.
+/// `attack_monster_user`. A `monster_may_attack` hook that answers `false` (why: "free")
+/// holds a monster back, and the next may strike instead. Returns whether the player lost a
+/// life.
 pub fn give_monsters_a_free_attack(world: &mut World, id: SessionId) -> bool {
     let roll = i16::from(world.rng.pct());
     let Some(plr) = world.session(id).and_then(|s| s.player()).cloned() else {
@@ -795,7 +797,8 @@ pub fn give_monsters_a_free_attack(world: &mut World, id: SessionId) -> bool {
         } else {
             follows_me && mon.friendly == 0
         };
-        if strikes {
+        // a script may hold it back (a pet): the next monster may strike instead
+        if strikes && crate::lua::monster_may_attack(world, monnum, id, "free") {
             if let Some(p) = world.session_mut(id).and_then(|s| s.character.as_mut()) {
                 p.attackers += 1;
             }

@@ -548,6 +548,26 @@ pub fn refuse_use(
     None
 }
 
+/// May monster `m` attack the player on `id`? `why` is "free" (its free swing at a player
+/// walking out) or "watching" (HIDE, SNEAK, CLOSE and LOCK ask whether a monster here would
+/// attack). A `monster_may_attack(monster, player, why)` hook that returns `false` says
+/// no; anything else lets the game's own rules decide.
+pub fn monster_may_attack(
+    world: &mut World,
+    m: silvermere_types::ids::ActiveMonsterId,
+    id: crate::SessionId,
+    why: &str,
+) -> bool {
+    if !has_hooks("monster_may_attack") {
+        return true;
+    }
+    !fire(world, "monster_may_attack", Tier::Action, |h, lua| {
+        (h.monster(m)?, h.player(id)?, why).into_lua_multi(lua)
+    })
+    .into_iter()
+    .any(|v| matches!(v, Value::Boolean(false)))
+}
+
 /// The player's worn or wielded items changed: `equip_changed` hooks, with the player.
 pub fn on_equip_changed(world: &mut World, id: crate::SessionId) {
     fire(world, "equip_changed", Tier::Event, |h, lua| {

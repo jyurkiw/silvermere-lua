@@ -89,7 +89,8 @@ impl crate::movement::CombatHooks for Hooks {
 /// SNEAK.
 ///
 /// A sneaker who only just came in is never attacked. Otherwise the room's monster slots
-/// are walked in order: a charmed monster following him and a friendly one leave him alone;
+/// are walked in order: one a `monster_may_attack` hook holds back (why: "watching"), a
+/// charmed monster following him and a friendly one leave him alone;
 /// one with "Do not Attack if Item Nmbr" whose value is his `lastmon` counts `lastmoncnt`
 /// down and is hostile, else holds back when he carries that item (inventory or keys); any
 /// other monster is hostile. Kept (sic): the first such monster ends the walk with `false`,
@@ -113,6 +114,10 @@ pub fn monster_could_attack(world: &mut World, id: SessionId) -> bool {
         let Some(mon) = monster(world, n).cloned() else {
             continue;
         };
+        // a script may say it wouldn't (a pet)
+        if !crate::lua::monster_may_attack(world, n, id, "watching") {
+            continue;
+        }
         let Some(p) = player(world, id) else {
             return false;
         };
