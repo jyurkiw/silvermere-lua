@@ -161,11 +161,11 @@ silvermere scripts remove armsman
 | `can_use` | player, item number, `"wear"` or `"wield"` | `false` refuses with the stock line; a string refuses with that line |
 | `fighter` | attacker, defender, `a`, `d`, move | change `a` and `d` in place (below) |
 | `blow` | attacker, defender, `b`, move | set `b.damage` to change a hit's damage. A hit brought to 0 becomes one the armour stopped |
-| `struck` | player, monster, `b`, move | � (a blow of the player's round landed, was told and left the monster alive; Action tier, so `m:damage` may follow it with a line of its own) |
+| `struck` | player, monster, `b`, move | — (a blow of the player's round landed, was told and left the monster alive; Action tier, so `m:damage` may follow it with a line of its own) |
 | `monster_choice` | monster, player | a number added to the odds of the monster attacking that player |
 | `counter` | player, monster, outcome, damage, killed | — (a counter queued with `p:counter{}` was made) |
 | `cast` | player, target or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
-| `cast_done` | player, target or nil, spell number, `r` | � (after the cast went off, below; Action tier) |
+| `cast_done` | player, target or nil, spell number, `r` | — (after the cast went off, below; Action tier) |
 | `swing` | player, monster, blow number (1, 2, ...) | `false` ends the auto-combat round before this blow, with its energy spent |
 | `monster_loot` | monster, killer or nil, pet or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`). A pet's kill names its owner as the killer, and the pet third |
 | `pet_died` | owned monster, killer (a monster, a player) or nil | — |
