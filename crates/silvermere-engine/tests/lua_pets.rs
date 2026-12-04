@@ -658,6 +658,31 @@ fn sides_decide_who_may_attack_whom() {
     lua::stop();
 }
 
+// A monster someone comes to own is on its owner's side: a fight it was in with another
+// owner's pet ends, both ways.
+#[test]
+fn a_monster_becoming_owned_ends_its_monster_fights() {
+    let mut w = world();
+    let (k, pet, kobold) = pet_and_kobold(&mut w);
+    call(&mut w, "sic", Tier::Action, k, kobold);
+    call(&mut w, "set", Tier::Action, k, kobold);
+    assert_eq!(owned::target_of(&w, pet), Some(kobold));
+    assert_eq!(owned::target_of(&w, kobold), Some(pet));
+    let b = kang(&mut w, "Bors", MessageLevel::High);
+    assert_eq!(
+        call(&mut w, "tame", Tier::Action, b, kobold),
+        Value::Boolean(true)
+    );
+    assert_eq!(owned::target_of(&w, pet), None);
+    assert_eq!(owned::target_of(&w, kobold), None);
+    // and the pet's next round does nothing to it
+    let before = w.active_monsters.peek(kobold).unwrap().hp;
+    refill(&mut w, pet);
+    silvermere_engine::monsters::combat_ai::do_monster_combat(&mut w);
+    assert_eq!(w.active_monsters.peek(kobold).unwrap().hp, before);
+    lua::stop();
+}
+
 #[test]
 fn a_pet_attacked_and_killed_is_heard_and_leaves_nothing() {
     let mut w = world();

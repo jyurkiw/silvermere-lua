@@ -110,6 +110,10 @@ pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>
                 strip(world, n);
                 // players can't attack pets: whoever was fighting it stops
                 crate::combat::kill_autocombat_against_monster(world, n);
+                // wild, it could only fight pets; owned, it's on its owner's side, and two
+                // owners' pets don't fight: its fights with monsters end, both ways
+                world.monster_targets.remove(&n);
+                world.monster_targets.retain(|_, t| *t != n);
                 // the row goes; nothing of it is written while it's owned
                 world
                     .outbox
