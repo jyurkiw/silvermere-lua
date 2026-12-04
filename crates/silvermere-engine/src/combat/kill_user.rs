@@ -165,7 +165,12 @@ pub fn check_kill_user(world: &mut World, id: SessionId) -> KillOutcome {
         deathmap = rm.key.map;
     }
     // a safe colliseum: restored, nothing lost
+    let death_room = RoomKey {
+        map: deathmap,
+        room: deathroom,
+    };
     if arena {
+        respawn_hooks(world, id, rm.key, death_room);
         let lives = if let Some(mut c) = world.session_mut(id).and_then(|s| s.character.take()) {
             c.hp = c.arenahp;
             c.mana = c.maxmana as i16;
@@ -311,6 +316,7 @@ pub fn check_kill_user(world: &mut World, id: SessionId) -> KillOutcome {
     });
     if lives > 0 {
         // awake in the death room, full strength
+        respawn_hooks(world, id, rm.key, death_room);
         if let Some(mut c) = world.session_mut(id).and_then(|s| s.character.take()) {
             update_weight_carried(world, &mut c);
             c.hp = c.maxhp;
@@ -390,4 +396,12 @@ fn echo_on(world: &mut World, id: SessionId) {
         id,
         mode: EchoMode::On,
     });
+}
+
+/// A death's move from `from` to the death room `to`, for the rooms' hooks: `before_enter`
+/// forced, and the after-hooks (how: "death" out, "respawn" in).
+fn respawn_hooks(world: &mut World, id: SessionId, from: RoomKey, to: RoomKey) {
+    crate::lua::rooms::forced_entry(world, id, to, from, "respawn");
+    let who = crate::lua::rooms::Who::Player(id);
+    crate::lua::rooms::moved(world, who, from, to, "death", "respawn", true);
 }

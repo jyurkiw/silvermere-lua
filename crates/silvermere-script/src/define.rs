@@ -248,6 +248,15 @@ pub struct RoomDef {
     pub placed: Option<Vec<i32>>,
 }
 
+/// The room events a script can hook (`sm.room.on`, or `on` in `sm.define.room`).
+pub const ROOM_EVENTS: [&str; 5] = [
+    "before_enter",
+    "after_enter",
+    "before_exit",
+    "after_exit",
+    "tick",
+];
+
 /// The room flags a script may set, by name.
 pub const ROOM_FLAGS: [(&str, RoomFlags); 5] = [
     ("protected", RoomFlags::PROTECTED),
@@ -386,7 +395,8 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
     define.raw_set(
         "room",
         lua.create_function(move |lua, t: Table| {
-            c.note_caller(lua);
+            // the running world's prelude wraps this one, for `on`: look past it
+            c.0.borrow_mut().pack = script_pack(lua);
             c.room(&t)
         })?,
     )?;
@@ -903,6 +913,22 @@ impl Collector {
                 w,
                 format!("change = {{ map = {map}, room = {room} }}: the world has no such room"),
             ));
+        }
+        // `on`: the room's hooks, which the prelude registers when the world runs
+        if let Some(on) = opt::<Table>(t, w, "on")? {
+            for pair in on.pairs::<Value, Value>() {
+                let (k, v) = pair?;
+                let event = match &k {
+                    Value::String(s) => s.to_string_lossy(),
+                    _ => String::new(),
+                };
+                if !ROOM_EVENTS.contains(&event.as_str()) {
+                    return Err(err(w, format!("`on` takes {}", ROOM_EVENTS.join(", "))));
+                }
+                if !matches!(v, Value::Function(_)) {
+                    return Err(err(w, format!("on.{event} is a function")));
+                }
+            }
         }
         let name: Option<String> = opt(t, w, "name")?;
         if name.as_ref().is_some_and(|n| n.is_empty() || n.len() > 52) {

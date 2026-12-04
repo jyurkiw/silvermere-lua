@@ -197,6 +197,23 @@ pub fn move_user_with(
     let mut moved = false;
     let mut prompt_after = how == 3 || how == 4;
     if exit.target.0 != 0 {
+        // the room's own say on leaving: a script's before_exit hooks, before the exit's
+        let to = RoomKey {
+            map: match exit.params() {
+                ExitParams::MapChange { map } => map,
+                _ => room.map,
+            },
+            room: exit.target,
+        };
+        if !crate::lua::rooms::before_walk_out(world, id, room, to, dir) {
+            if how == 3 {
+                stop_following(world, leader, id);
+            }
+            if prompt_after {
+                prompt(world, id);
+            }
+            return false;
+        }
         clear_search_flags(world, id, room);
         let ctx = GateCtx {
             id,
@@ -272,6 +289,8 @@ pub fn move_user_with(
     }
     dragvictim = None;
     let _ = dragvictim;
+    // a walk let in that didn't happen (a monster's free attack held the player) isn't asked
+    world.room_hooks.asked = None;
     if prompt_after {
         prompt(world, id);
     }
@@ -591,6 +610,8 @@ pub fn set_user_location(world: &mut World, id: SessionId, room: RoomKey, no_his
     let Some(old) = world.session(id).and_then(|s| s.room_key()) else {
         return;
     };
+    // the room's hooks: a walk asked already, anything else forced
+    let enter_how = crate::lua::rooms::entering(world, id, room, old);
     if !no_history {
         if let Some(p) = world.session_mut(id).and_then(|s| s.character.as_mut()) {
             p.trailmaps.copy_within(0..NTRAIL - 1, 1);
@@ -618,6 +639,17 @@ pub fn set_user_location(world: &mut World, id: SessionId, room: RoomKey, no_his
         p.room = room.room;
         p.map = room.map;
     }
+    let who = crate::lua::rooms::Who::Player(id);
+    let exit_how = enter_how;
+    crate::lua::rooms::moved(
+        world,
+        who,
+        old,
+        room,
+        exit_how,
+        enter_how,
+        enter_how != "walk",
+    );
 }
 
 /// May the player enter `room`, coming from a room of type `from_type`? The room's specific
@@ -707,6 +739,10 @@ pub fn user_allowed_in_room(
                 tell_user(world, id, Msg::RoomRetaliation);
                 return false;
             }
+        }
+        // the room's own say: a script's before_enter hooks
+        if !crate::lua::rooms::before_walk_in(world, id, room) {
+            return false;
         }
     }
     true

@@ -347,3 +347,449 @@ mod api {
         lua::stop();
     }
 }
+
+// --- room hooks: before and after entering and leaving, and the tick -----------------------
+
+mod hooks {
+    use std::sync::Arc;
+
+    use silvermere_engine::SessionId;
+    use silvermere_engine::World;
+    use silvermere_engine::lua::{self, ScriptSetup, rooms};
+    use silvermere_engine::movement::move_user::{move_user, set_user_location};
+    use silvermere_script::mlua::{IntoLuaMulti, Value};
+    use silvermere_script::{IdLock, Tier};
+    use silvermere_types::enums::{ExitType, RoomType};
+    use silvermere_types::ids::{RoomId, RoomKey};
+    use silvermere_types::records::Exit;
+
+    use crate::casting::{KOBOLD, ROOM, druid, lines, plr, spawn, world};
+
+    const HALL: RoomKey = RoomKey::new(1, ROOM);
+    const NEXT: RoomKey = RoomKey::new(1, ROOM + 1);
+
+    /// The log the scripts below keep, and the hook that hands it over.
+    const LOG: &str = "
+        local log = {}
+        function note(s) log[#log + 1] = s end
+        sm.on('log', function() local s = table.concat(log, ';') log = {} return s end)
+        sm.on('try', function(which, id) return TRY[which](id) end)
+        TRY = {}
+    ";
+
+    fn north(target: u32) -> Exit {
+        Exit {
+            target: RoomId(target),
+            kind: ExitType::Normal,
+            par1: 0,
+            par2: 0,
+            par3: 0,
+            par4: 0,
+        }
+    }
+
+    /// The fixture's room (a Normal one) and the room north of it, with `source` running.
+    fn hooked(source: &str) -> World {
+        let mut w = world();
+        let mut r = w.rooms.get(&HALL).unwrap().clone();
+        r.room_type = RoomType::Normal;
+        r.exits = std::array::from_fn(|_| north(0));
+        r.exits[0] = north(ROOM + 1);
+        w.rooms.insert(HALL, r.clone());
+        let mut n = r;
+        n.key = NEXT;
+        n.exits = std::array::from_fn(|_| north(0));
+        n.exits[1] = north(ROOM);
+        w.rooms.insert(NEXT, n);
+        let mut st = w.room_state.get(&HALL).unwrap().clone();
+        st.monsters = Default::default();
+        w.room_state.insert(NEXT, st);
+        w.script_setup = Some(Arc::new(ScriptSetup {
+            sources: vec![("hooks.lua".into(), format!("{LOG}\n{source}"))],
+            memory: 16 * 1024 * 1024,
+            budgets: Default::default(),
+            lock: IdLock::default(),
+        }));
+        lua::start(&mut w).expect("scripts start");
+        w
+    }
+
+    fn log(w: &mut World) -> String {
+        match lua::fire(w, "log", Tier::Event, |_, lua| ().into_lua_multi(lua))
+            .into_iter()
+            .next()
+        {
+            Some(Value::String(s)) => s.to_string_lossy(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn try_(w: &mut World, which: &str, id: SessionId) -> Option<Value> {
+        let which = which.to_owned();
+        lua::fire(w, "try", Tier::Action, move |_, lua| {
+            (which.as_str(), i64::from(id.0)).into_lua_multi(lua)
+        })
+        .into_iter()
+        .next()
+    }
+
+    fn at(w: &World, id: SessionId) -> RoomKey {
+        w.session(id).unwrap().room_key().unwrap()
+    }
+
+    /// Walks north (or south, `dir` 1); the hooks the walk queued run as the event ends.
+    fn walk(w: &mut World, id: SessionId, dir: i16) -> bool {
+        let moved = move_user(w, id, dir, 0);
+        rooms::run_queued(w);
+        moved
+    }
+
+    const TRACE: &str = "
+        local function where(k) return k and (k.map .. '/' .. k.room) or '-' end
+        local function trace(ctx, p)
+          note(ctx.event .. ' ' .. where(ctx.room) .. ' ' .. (ctx.how or '') .. ' '
+               .. tostring(ctx.forced) .. ' from ' .. where(ctx.from) .. ' to ' .. where(ctx.to)
+               .. ' ' .. ctx.who.kind .. ' ' .. p.name .. (ctx.dir and (' ' .. ctx.dir) or ''))
+        end
+        for _, e in ipairs({ 'before_enter', 'after_enter', 'before_exit', 'after_exit' }) do
+          sm.room.on(e, { map = 1 }, trace)
+        end
+    ";
+
+    #[test]
+    fn a_walk_runs_each_hook_once_and_the_after_hooks_as_the_event_ends() {
+        let mut w = hooked(TRACE);
+        let id = druid(&mut w, "Ayla", 5);
+        assert!(move_user(&mut w, id, 0, 0));
+        assert_eq!(at(&w, id), NEXT);
+        let (h, n) = (ROOM, ROOM + 1);
+        assert_eq!(
+            log(&mut w),
+            format!(
+                "before_exit 1/{h} walk false from - to 1/{n} player Ayla north;\
+                 before_enter 1/{n} walk false from 1/{h} to - player Ayla"
+            ),
+            "the after-hooks wait for the end of the event"
+        );
+        rooms::run_queued(&mut w);
+        assert_eq!(
+            log(&mut w),
+            format!(
+                "after_exit 1/{h} walk false from - to 1/{n} player Ayla;\
+                 after_enter 1/{n} walk false from 1/{h} to - player Ayla"
+            )
+        );
+        rooms::run_queued(&mut w);
+        assert_eq!(log(&mut w), "", "each runs once");
+        lua::stop();
+    }
+
+    #[test]
+    fn a_teleport_runs_before_enter_forced_and_the_answer_is_ignored() {
+        let mut w = hooked(&format!(
+            "{TRACE}
+             sm.room.on('before_enter', {{ map = 1 }}, function() return false end)"
+        ));
+        let id = druid(&mut w, "Ayla", 5);
+        set_user_location(&mut w, id, NEXT, false);
+        assert_eq!(at(&w, id), NEXT, "a teleport can't be refused");
+        rooms::run_queued(&mut w);
+        let (h, n) = (ROOM, ROOM + 1);
+        assert_eq!(
+            log(&mut w),
+            format!(
+                "before_enter 1/{n} teleport true from 1/{h} to - player Ayla;\
+                 after_exit 1/{h} teleport false from - to 1/{n} player Ayla;\
+                 after_enter 1/{n} teleport true from 1/{h} to - player Ayla"
+            )
+        );
+        lua::stop();
+    }
+
+    #[test]
+    fn before_enter_refuses_a_walk_with_false_or_a_line() {
+        let mut w = hooked(&format!(
+            "sm.room.on('before_enter', {{ map = 1, rooms = {{ {} }} }}, function(ctx, p)
+               note('asked')
+               if p.level > 3 then return 'A wall of force bars the way.' end
+               if p.level > 1 then return false end
+             end)
+             sm.room.on('after_enter', {{ map = 1 }}, function() note('entered') end)",
+            ROOM + 1
+        ));
+        let big = druid(&mut w, "Ayla", 5);
+        let mid = druid(&mut w, "Bram", 2);
+        let small = druid(&mut w, "Cara", 1);
+        lines(&mut w, big);
+        lines(&mut w, mid);
+        assert!(!walk(&mut w, big, 0));
+        assert_eq!(at(&w, big), HALL);
+        assert!(
+            lines(&mut w, big).contains(&"A wall of force bars the way.".to_owned()),
+            "the refusal's line"
+        );
+        assert!(!walk(&mut w, mid, 0));
+        assert_eq!(at(&w, mid), HALL);
+        assert!(
+            !lines(&mut w, mid)
+                .iter()
+                .any(|l| l.contains("wall of force")),
+            "false refuses without the line"
+        );
+        assert_eq!(
+            log(&mut w),
+            "asked;asked",
+            "a refused walk runs no after-hooks"
+        );
+        assert!(walk(&mut w, small, 0));
+        assert_eq!(at(&w, small), NEXT);
+        assert_eq!(
+            log(&mut w),
+            "asked;entered",
+            "a walk let in isn't asked again"
+        );
+        lua::stop();
+    }
+
+    #[test]
+    fn before_exit_refuses_a_walk_out() {
+        let mut w = hooked(&format!(
+            "sm.room.on('before_exit', {{ map = 1, rooms = {{ {ROOM} }} }}, function(ctx, p)
+               note(ctx.dir .. ' ' .. ctx.to.room)
+               if p.level > 1 then return 'The door will not open.' end
+             end)"
+        ));
+        let big = druid(&mut w, "Ayla", 5);
+        let small = druid(&mut w, "Bram", 1);
+        lines(&mut w, big);
+        assert!(!walk(&mut w, big, 0));
+        assert_eq!(at(&w, big), HALL);
+        assert!(lines(&mut w, big).contains(&"The door will not open.".to_owned()));
+        assert!(walk(&mut w, small, 0));
+        assert_eq!(at(&w, small), NEXT);
+        // leaving the other room asks nobody
+        assert!(walk(&mut w, small, 1));
+        let n = ROOM + 1;
+        assert_eq!(log(&mut w), format!("north {n};north {n}"));
+        lua::stop();
+    }
+
+    #[test]
+    fn a_death_leaves_by_death_and_arrives_by_respawn() {
+        let mut w = hooked(TRACE);
+        // the hall's own death room is the room north
+        w.rooms.get_mut(&HALL).unwrap().deathroom = RoomId(ROOM + 1);
+        let id = druid(&mut w, "Ayla", 5);
+        plr(&mut w, id).lives = 3;
+        plr(&mut w, id).hp = (w.config.death_hp - 1) as i16;
+        silvermere_engine::combat::check_kill_user(&mut w, id);
+        assert_eq!(at(&w, id), NEXT);
+        rooms::run_queued(&mut w);
+        let (h, n) = (ROOM, ROOM + 1);
+        assert_eq!(
+            log(&mut w),
+            format!(
+                "before_enter 1/{n} respawn true from 1/{h} to - player Ayla;\
+                 after_exit 1/{h} death false from - to 1/{n} player Ayla;\
+                 after_enter 1/{n} respawn true from 1/{h} to - player Ayla"
+            )
+        );
+        lua::stop();
+    }
+
+    #[test]
+    fn a_hook_runs_only_where_its_filter_takes_the_room() {
+        let mut w = hooked(&format!(
+            "local n = {next}
+             sm.room.on('after_enter', {{ map = 1, rooms = {{ n }} }}, function() note('room') end)
+             sm.room.on('after_enter', {{ map = 1, rooms = {{ n + 1 }} }}, function() note('other room') end)
+             sm.room.on('after_enter', {{ map = 2, rooms = {{ n }} }}, function() note('map 2') end)
+             sm.room.on('after_enter', {{ maps = {{ 2, 1 }} }}, function() note('maps') end)
+             sm.room.on('after_enter', {{ map = 1, room_type = 'normal' }}, function() note('normal') end)
+             sm.room.on('after_enter', {{ map = 1, room_type = 'Lair' }}, function() note('lair') end)
+             sm.room.on('after_enter', {{ map = 1, who = 'player' }}, function() note('player') end)
+             sm.room.on('after_enter', {{ map = 1, who = 'monster' }}, function() note('monster') end)",
+            next = ROOM + 1
+        ));
+        let id = druid(&mut w, "Ayla", 5);
+        assert!(walk(&mut w, id, 0));
+        assert_eq!(log(&mut w), "room;maps;normal;player");
+        lua::stop();
+    }
+
+    #[test]
+    fn the_tick_runs_once_a_round_for_each_room_with_someone_in_it() {
+        let mut w = hooked(&format!(
+            "sm.room.on('tick', {{ map = 1, rooms = {{ {h} }} }}, function(ctx, p)
+               note('hall ' .. tostring(p))
+             end)
+             sm.room.on('tick', {{ map = 1, rooms = {{ {h} }}, who = 'player' }}, function() note('hall players') end)
+             sm.room.on('tick', {{ map = 1, rooms = {{ {h} }}, who = 'monster' }}, function() note('hall monsters') end)
+             sm.room.on('tick', {{ map = 1, rooms = {{ {n} }} }}, function() note('next') end)",
+            h = ROOM,
+            n = ROOM + 1
+        ));
+        rooms::tick(&mut w);
+        assert_eq!(log(&mut w), "", "nobody anywhere: no tick");
+        let a = druid(&mut w, "Ayla", 5);
+        druid(&mut w, "Bram", 5);
+        rooms::tick(&mut w);
+        assert_eq!(log(&mut w), "hall nil;hall players", "once for two players");
+        spawn(&mut w, KOBOLD, 1);
+        lua::on_round(&mut w);
+        assert_eq!(log(&mut w), "hall nil;hall players;hall monsters");
+        plr(&mut w, a).room = RoomId(ROOM + 1);
+        let b = w.session_ids()[1];
+        plr(&mut w, b).room = RoomId(ROOM + 1);
+        rooms::tick(&mut w);
+        assert_eq!(log(&mut w), "hall nil;hall monsters;next");
+        lua::stop();
+    }
+
+    #[test]
+    fn a_room_definitions_on_hooks_that_room() {
+        let mut w = hooked(&format!(
+            "sm.define.room{{ change = {{ map = 1, room = {} }}, on = {{
+               before_enter = function(ctx, p) return 'Closed for repairs.' end,
+               after_exit = function(ctx, p) note('left') end,
+             }} }}",
+            ROOM + 1
+        ));
+        let id = druid(&mut w, "Ayla", 5);
+        lines(&mut w, id);
+        assert!(!walk(&mut w, id, 0));
+        assert!(lines(&mut w, id).contains(&"Closed for repairs.".to_owned()));
+        set_user_location(&mut w, id, NEXT, false);
+        set_user_location(&mut w, id, HALL, false);
+        rooms::run_queued(&mut w);
+        assert_eq!(log(&mut w), "left", "only that room's");
+        lua::stop();
+    }
+
+    #[test]
+    fn a_rooms_on_must_name_events_and_functions() {
+        for (on, wanted) in [
+            ("{ enter = function() end }", "`on` takes before_enter"),
+            ("{ tick = 5 }", "on.tick is a function"),
+        ] {
+            let mut w = world();
+            w.script_setup = Some(Arc::new(ScriptSetup {
+                sources: vec![(
+                    "rooms.lua".into(),
+                    format!("sm.define.room{{ change = {{ map = 1, room = {ROOM} }}, on = {on} }}"),
+                )],
+                memory: 16 * 1024 * 1024,
+                budgets: Default::default(),
+                lock: IdLock::default(),
+            }));
+            let e = lua::define_into_world(&mut w).unwrap_err();
+            assert!(e.contains(wanted), "{on}: {e}");
+            lua::stop();
+        }
+    }
+
+    #[test]
+    fn sm_room_on_checks_its_filter() {
+        let mut w = hooked(
+            "local f = function() end
+             local cases = {
+               { 'enter', { map = 1 }, f },
+               { 'tick', {}, f },
+               { 'tick', { map = 1.5 }, f },
+               { 'tick', { maps = { 1, 'x' } }, f },
+               { 'tick', { map = 1, rooms = { 'x' } }, f },
+               { 'tick', { map = 1, room_type = 'Castle' }, f },
+               { 'tick', { map = 1, who = 'gods' }, f },
+               { 'tick', { map = 1 }, 5 },
+             }
+             TRY.bad = function()
+               local out = {}
+               for i, c in ipairs(cases) do
+                 local ok, e = pcall(sm.room.on, c[1], c[2], c[3])
+                 out[i] = ok and 'ok' or tostring(e)
+               end
+               return table.concat(out, '|')
+             end",
+        );
+        let id = druid(&mut w, "Ayla", 5);
+        let Some(Value::String(s)) = try_(&mut w, "bad", id) else {
+            panic!()
+        };
+        let s = s.to_string_lossy();
+        let got: Vec<&str> = s.split('|').collect();
+        let wanted = [
+            "the events are",
+            "name the map",
+            "map is a map number",
+            "maps is a list",
+            "rooms is a list",
+            "no room type \"Castle\"",
+            "who is \"player\" or \"monster\"",
+            "sm.room.on(event",
+        ];
+        assert_eq!(got.len(), wanted.len(), "{s}");
+        for (g, w) in got.iter().zip(wanted) {
+            assert!(g.contains(w), "{g} lacks {w}");
+        }
+        lua::stop();
+    }
+
+    #[test]
+    fn an_after_enter_hook_can_send_a_player_back() {
+        let mut w = hooked(&format!(
+            "sm.room.on('after_enter', {{ map = 1, rooms = {{ {n} }} }}, function(ctx, p)
+               if p.level > 3 then note(tostring(sm.room.move({h_map}, {h}, p))) end
+             end)
+             sm.room.on('before_enter', {{ map = 1, rooms = {{ {n} }} }}, function(ctx, p)
+               local ok, e = pcall(sm.room.move, {h_map}, {h}, p)
+               if not ok then note(tostring(e)) end
+             end)",
+            n = ROOM + 1,
+            h = ROOM,
+            h_map = 1
+        ));
+        let big = druid(&mut w, "Ayla", 5);
+        let small = druid(&mut w, "Bram", 1);
+        w.rooms.get_mut(&HALL).unwrap().name = "Hall of Returns".into();
+        lines(&mut w, big);
+        set_user_location(&mut w, big, NEXT, false);
+        rooms::run_queued(&mut w);
+        assert_eq!(at(&w, big), HALL, "sent back");
+        assert!(
+            lines(&mut w, big).iter().any(|l| l.contains("Hall of Returns")),
+            "and shown the room"
+        );
+        let l = log(&mut w);
+        assert!(
+            l.contains("not in a before_enter or before_exit hook"),
+            "{l}"
+        );
+        assert!(l.ends_with(";true"), "{l}");
+        assert!(walk(&mut w, small, 0));
+        assert_eq!(at(&w, small), NEXT, "a low level stays");
+        lua::stop();
+    }
+
+    #[test]
+    fn rooms_that_bounce_a_player_between_them_stop() {
+        let mut w = hooked(&format!(
+            "sm.room.on('after_enter', {{ map = 1 }}, function(ctx, p)
+               note('in')
+               local to = ctx.room.room == {h} and {n} or {h}
+               sm.room.move(1, to, p)
+             end)",
+            h = ROOM,
+            n = ROOM + 1
+        ));
+        let id = druid(&mut w, "Ayla", 5);
+        set_user_location(&mut w, id, NEXT, false);
+        rooms::run_queued(&mut w);
+        let n = log(&mut w).split(';').count() as u32;
+        assert!(
+            (2..=rooms::MAX_DEPTH).contains(&n),
+            "{n} entries before the bouncing stopped"
+        );
+        assert!(w.room_hooks.queued.is_empty());
+        lua::stop();
+    }
+}

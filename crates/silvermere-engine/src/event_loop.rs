@@ -879,6 +879,9 @@ impl<C: Clock, R: Rng> Engine<C, R> {
     pub fn flush(&mut self) {
         // owned monsters catch up with owners moved during the event (`monsters::owned`)
         crate::monsters::owned::catch_up(&mut self.world);
+        // the room hooks the event's moves set off (`lua::rooms`), after the moves' own lines
+        self.world.room_hooks.asked = None;
+        crate::lua::rooms::run_queued(&mut self.world);
         for out in std::mem::take(&mut self.world.outbox_first) {
             let _ = self.outputs.send(out);
         }

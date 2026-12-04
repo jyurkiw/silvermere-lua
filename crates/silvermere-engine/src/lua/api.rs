@@ -408,6 +408,77 @@ function sm.room.cast(map, room, spell, target)
   return op('room_cast', map, room, spell, kind, rawget(target, 'id'))
 end
 
+-- a player to the room, as a teleport takes him: true when he went
+function sm.room.move(map, room, p)
+  local usage = 'sm.room.move(map, room, player)'
+  room_key(map, room, usage)
+  if type(p) ~= 'table' or getmetatable(p) ~= player_mt then error(usage, 2) end
+  return op('room_move', map, room, rawget(p, 'id'))
+end
+
+-- room hooks, filed by event and map: the engine looks a room's map up and checks the rest
+local room_hooks = {}
+local room_types = {}  -- the room type names, lower case; the engine fills it
+local room_events = { before_enter = true, after_enter = true, before_exit = true,
+                      after_exit = true, tick = true }
+local on_usage = 'sm.room.on(event, { map = n or maps = { n, ... }, rooms = { n, ... }, room_type = name, who = "player" or "monster" }, function)'
+function sm.room.on(event, filter, fn)
+  if not room_events[event] then
+    error('sm.room.on: the events are before_enter, after_enter, before_exit, after_exit and tick', 2)
+  end
+  if type(filter) ~= 'table' or type(fn) ~= 'function' then error(on_usage, 2) end
+  local maps = {}
+  if filter.map ~= nil then
+    if math.type(filter.map) ~= 'integer' then error('sm.room.on: map is a map number', 2) end
+    maps[1] = filter.map
+  end
+  if filter.maps ~= nil then
+    if type(filter.maps) ~= 'table' then error('sm.room.on: maps is a list of map numbers', 2) end
+    for _, m in ipairs(filter.maps) do
+      if math.type(m) ~= 'integer' then error('sm.room.on: maps is a list of map numbers', 2) end
+      maps[#maps + 1] = m
+    end
+  end
+  if #maps == 0 then error('sm.room.on: name the map (map = n) or maps (maps = { n, ... })', 2) end
+  local rooms = nil
+  if filter.rooms ~= nil then
+    if type(filter.rooms) ~= 'table' then error('sm.room.on: rooms is a list of room numbers', 2) end
+    rooms = {}
+    for _, r in ipairs(filter.rooms) do
+      if math.type(r) ~= 'integer' then error('sm.room.on: rooms is a list of room numbers', 2) end
+      rooms[r] = true
+    end
+  end
+  local room_type = filter.room_type
+  if room_type ~= nil and (type(room_type) ~= 'string' or not room_types[room_type:lower()]) then
+    error('sm.room.on: no room type "' .. tostring(room_type) .. '"', 2)
+  end
+  local who = filter.who
+  if who ~= nil and who ~= 'player' and who ~= 'monster' then
+    error('sm.room.on: who is "player" or "monster"', 2)
+  end
+  local entry = { fn = fn, file = sm.__file or '?', rooms = rooms, room_type = room_type, who = who }
+  local by_map = room_hooks[event]
+  if not by_map then by_map = {} room_hooks[event] = by_map end
+  for _, m in ipairs(maps) do
+    local list = by_map[m]
+    if not list then list = {} by_map[m] = list end
+    list[#list + 1] = entry
+  end
+end
+-- a room's own hooks (`on = { ... }` in its definition) are hooks on that room
+if sm.define and sm.define.room then
+  local define_room = sm.define.room
+  sm.define.room = function(t)
+    define_room(t)
+    if type(t) == 'table' and type(t.on) == 'table' and type(t.change) == 'table' then
+      for event, fn in pairs(t.on) do
+        sm.room.on(event, { map = t.change.map, rooms = { t.change.room } }, fn)
+      end
+    end
+  end
+end
+
 local sessions = {}
 function sm.session(p)
   local id = type(p) == 'table' and rawget(p, 'id') or p
@@ -418,7 +489,8 @@ end
 local function forget(id) sessions[id] = nil end
 
 return { hooks = hooks, player = player, monster = monster, forget = forget, commands = commands,
-         run_command = run_command, clauses = clauses }
+         run_command = run_command, clauses = clauses, room_hooks = room_hooks,
+         room_types = room_types }
 "#;
 
 /// The world lent to one hook call, and the tier the hook runs at.
@@ -489,7 +561,7 @@ fn room_op(
     let none = || -> silvermere_script::mlua::Result<MultiValue> {
         match op {
             "room_players" | "room_wild_monsters" => Vec::<i64>::new().into_lua_multi(lua),
-            "room_cast" => false.into_lua_multi(lua),
+            "room_cast" | "room_move" => false.into_lua_multi(lua),
             _ => ().into_lua_multi(lua),
         }
     };
@@ -597,6 +669,31 @@ fn room_op(
             }
             true.into_lua_multi(lua)
         }
+        "room_move" => {
+            if w.room_hooks.before > 0 {
+                return Err(silvermere_script::mlua::Error::runtime(
+                    "sm.room.move: not in a before_enter or before_exit hook: refuse the move there, or move the player from after_enter",
+                ));
+            }
+            let id: i64 = arg(lua, args, 2, op)?;
+            let Some(sid) = u16::try_from(id).ok().map(SessionId) else {
+                return none();
+            };
+            if !w.is_in_game(sid) || w.room(key).is_none() {
+                return none();
+            }
+            let before = w.session(sid).and_then(|s| s.room_key());
+            // as a teleport moves him: the one he drags let go, his followers stopped
+            crate::movement::move_user::stop_dragging(w, sid);
+            crate::party::stop_following_all(w, sid);
+            crate::movement::move_user::set_user_location(w, sid, key, false);
+            let after = w.session(sid).and_then(|s| s.room_key());
+            if after == before || after != Some(key) {
+                return false.into_lua_multi(lua);
+            }
+            crate::movement::exits::show_room(w, sid);
+            true.into_lua_multi(lua)
+        }
         _ => none(),
     }
 }
@@ -636,7 +733,7 @@ fn tier_needed(op: &str) -> Tier {
         "set_mod" => Tier::Action,
         // owned monsters come and go
         "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "anger" | "set_display_name"
-        | "set_bonus" | "room_spawn" | "room_cast" => {
+        | "set_bonus" | "room_spawn" | "room_cast" | "room_move" => {
             Tier::Action
         }
         // a saved value is a database write: not on every blow
@@ -984,7 +1081,7 @@ impl Host for EngineHost<'_> {
                     .unwrap_or_default();
                 ids.into_lua_multi(lua)
             }
-            "room_players" | "room_wild_monsters" | "room_spawn" | "room_cast" => {
+            "room_players" | "room_wild_monsters" | "room_spawn" | "room_cast" | "room_move" => {
                 let key = room_arg(lua, &args, op)?;
                 room_op(w, lua, op, key, &args)
             }

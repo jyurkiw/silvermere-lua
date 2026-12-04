@@ -14,6 +14,7 @@
 mod api;
 pub mod combat;
 mod commands;
+pub mod rooms;
 mod stats;
 
 use std::cell::RefCell;
@@ -63,6 +64,9 @@ pub struct Host {
     pub(crate) run_command: Function,
     /// `sm.clause` registrations: name to `{ fn, file }`.
     clauses: Table,
+    /// `sm.room.on` registrations: event to map to a list of
+    /// `{ rooms, room_type, who, fn, file }` ([`rooms`]).
+    pub(crate) room_hooks: Table,
     /// Script tags on records (`tags = { "thrown" }` in a definition).
     pub(crate) tags: std::collections::BTreeMap<(Kind, i64), Vec<String>>,
     pub stats: RefCell<ScriptStats>,
@@ -195,6 +199,13 @@ pub fn start(world: &mut World) -> Result<(), String> {
     let command_list: Table = prelude.get("commands").map_err(|e| e.to_string())?;
     let run_command: Function = prelude.get("run_command").map_err(|e| e.to_string())?;
     let clauses: Table = prelude.get("clauses").map_err(|e| e.to_string())?;
+    let room_hooks: Table = prelude.get("room_hooks").map_err(|e| e.to_string())?;
+    let room_types: Table = prelude.get("room_types").map_err(|e| e.to_string())?;
+    for t in silvermere_types::enums::RoomType::ALL {
+        room_types
+            .raw_set(format!("{t:?}").to_ascii_lowercase(), true)
+            .map_err(|e| e.to_string())?;
+    }
     // the top levels draw from a fixed seed, as at start
     let mut rng = SeededRng::new(0);
     load_sources(&vm, &setup.sources, &mut rng).map_err(|e| e.to_string())?;
@@ -212,6 +223,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
         commands: commands::read_specs(&command_list),
         run_command,
         clauses,
+        room_hooks,
         tags,
         stats: RefCell::new(ScriptStats::default()),
     };
@@ -539,6 +551,8 @@ pub fn on_round(world: &mut World) {
     fire(world, "round_tick", Tier::Event, |_, lua| {
         ().into_lua_multi(lua)
     });
+    rooms::tick(world);
+    rooms::run_queued(world);
 }
 
 /// Drops a session's script state (`sm.session`) when it leaves the game.
