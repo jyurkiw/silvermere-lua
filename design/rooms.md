@@ -1,4 +1,4 @@
-# Rooms, zones, scripted spells and monsters
+# Rooms, zones, room hooks and monsters
 
 Status: **proposed** (2026-12-04). Nothing here is built yet.
 
@@ -6,12 +6,13 @@ Status: **proposed** (2026-12-04). Nothing here is built yet.
 - [Why](#why)
 - [How the arena works today](#how-the-arena-works-today)
 - [Part 1: room definitions](#part-1-room-definitions)
-- [Part 2: scripted spells, room reads and wild spawns](#part-2-scripted-spells-room-reads-and-wild-spawns)
+- [Part 2: room hooks, room reads and wild spawns](#part-2-room-hooks-room-reads-and-wild-spawns)
 - [Part 3: the Newhaven arena from a module](#part-3-the-newhaven-arena-from-a-module)
 - [Part 4: monster definitions](#part-4-monster-definitions)
 - [Removing a pack](#removing-a-pack)
 - [Pets and PvP](#pets-and-pvp)
 - [Order of work](#order-of-work)
+- [Later](#later)
 - [Open questions](#open-questions)
 - [Decisions](#decisions)
 
@@ -22,8 +23,10 @@ Status: **proposed** (2026-12-04). Nothing here is built yet.
   never written to the database, so a re-import can't lose it.
 - **New zones** are whole new maps a pack claims by name (`sm.id.map`), with named rooms
   inside them, linked to the world by changing a stock room's exit.
-- **Scripted spells**: `sm.define.spell` takes a Lua function that runs when the spell is
-  cast. Lua gets the players and the wild monsters in a room, and can spawn a wild monster.
+- **Room hooks**: Lua functions run before and after anyone or anything enters or leaves a
+  room, and on a room tick, set on one room or on a filtered set of rooms (a whole map, say).
+  They're the MUD's collision volumes. Lua also gets the players and the wild monsters in a
+  room, and can spawn a wild monster.
 - **The Newhaven arena** is rebuilt by a module with those pieces, so pets stop blocking
   its spawns and its rules live in Lua where a module can change them.
 - **`sm.define.monster`** adds new monsters, or changes stock ones, the way items are
@@ -63,7 +66,6 @@ sm.define.room{
   change = { map = 1, room = 2150 },
   room_type = 'Normal',
   minlevel = 0, maxlevel = 0,     -- no stock spawning (see Part 3)
-  roomspell = sm.id.spell('newhaven-arena'),
 }
 ```
 
@@ -112,6 +114,7 @@ Definable, by their record names:
 - `deathroom`, `huproom`
 - `placed` (placed items)
 - `exits`
+- `on`: the room's own hooks ([Part 2](#part-2-room-hooks-room-reads-and-wild-spawns))
 
 Not definable: the live state (monsters, floor items and coins, last kill, hidden slots
 found, area count). It's kept apart from the room record already, saved by room key, so a
@@ -140,25 +143,72 @@ At definition time, as the other kinds are checked:
 A failure stops the scripts loading with the pack and the room named, as other definition
 errors do.
 
-## Part 2: scripted spells, room reads and wild spawns
+## Part 2: room hooks, room reads and wild spawns
 
-### Scripted spells
+### The hooks
 
-`sm.define.spell` takes `cast`, a Lua function run when the spell is cast:
+| Hook | When | Can stop it |
+|---|---|---|
+| `before_enter` | something is about to come into the room | yes |
+| `after_enter` | it has come in | no |
+| `before_exit` | something is about to walk out | yes |
+| `after_exit` | it has left, by any way | no |
+| `tick` | each combat round, for each room the hook is on that has something in it | no |
+
+**Everyone and everything** sets them off: players, monsters (pets included), a monster
+spawning into the room and one despawning out of it. The hook is told **who or what** (its
+id and kind) and the script works out the rest from the id with the `sm` calls it already
+has.
 
 ```lua
-sm.define.spell{
-  id = 'newhaven-arena', like = 1,
-  name = 'Arena Bell',
-  cast = function(ctx)   -- ctx.room = { map, room }; ctx.target = the player
-    ...
-  end,
+-- ctx for enter and exit hooks
+{
+  who  = { kind = 'player' | 'monster', id = n },
+  room = { map = m, room = r },
+  from = { map = m, room = r } | nil,   -- enter: where it came from
+  to   = { map = m, room = r } | nil,   -- after_exit: where it went
+  how  = 'walk' | 'teleport' | 'mapchange' | 'death' | 'respawn' | 'login' | 'logout'
+       | 'spawn' | 'despawn' | 'follow' | 'summon',
+  dir  = 'north' | ... | nil,           -- a walk's direction
 }
 ```
 
-The first version calls `cast` only when a **room** casts the spell: on the medium pass,
-every 6 seconds, once for each player in the room (the spawn pass also rolls once per
-player). A room spell with no `cast` works as it does today.
+- **Enter** runs where every arrival already passes (`set_user_location` for players, the
+  monster's move and spawn for monsters), so a teleport, a map change and a respawn are
+  all seen, not only walks. The Arena level cap is checked at the same point today.
+- **`before_enter` returning false** refuses the arrival, with a line for a player
+  (`return false, 'The gate is barred.'`). An arrival that can't be refused (a death's
+  respawn, a login into the saved room) still runs `before_enter`, but its answer is
+  ignored, and `ctx.forced` is true.
+- **`before_exit` can stop a walk out** (the player stays put, with the line given). The
+  other ways out can't be stopped; they run `after_exit` only.
+- **`tick`** runs on the combat round, whatever the server's `sec_energy` is set to, once
+  per room the hook is on that has a player or a monster in it. An empty room isn't
+  ticked.
+- A hook that moves something sets off that room's hooks in turn; past a depth of 8 the
+  move goes ahead without hooks and the server logs it, so two rooms bouncing a player
+  between them can't hang it.
+
+### Where hooks are set
+
+**On a room**, in its definition: `sm.define.room{ change = ..., on = { tick = fn, ... } }`.
+
+**On a filtered set of rooms**, with a filter the engine applies before any Lua runs:
+
+```lua
+sm.room.on('after_enter', { map = CAT }, function(ctx) ... end)
+sm.room.on('tick', { map = 1, rooms = { 2150, 2155 } }, arena_tick)
+sm.room.on('before_enter', { map = CAT, room_type = 'Lair', who = 'player' }, fn)
+```
+
+- **A filter is required**, and it must name at least a map (`map`, or `maps = { ... }`).
+  There's no hook on every room in the world.
+- More filters: `rooms` (a list in those maps), `room_type`, `who` (`'player'` or
+  `'monster'`).
+- At start the filters are turned into a table of room → hooks, so a move costs one
+  lookup, and rooms with no hooks pay nothing more.
+- Finer choices (only rooms with a tag, only at night, only for one class) are the
+  script's own, inside the hook, or done with room definitions and script loops.
 
 ### Room reads
 
@@ -172,7 +222,7 @@ spawns a wild monster through the same generator the spawn pass uses, so the roo
 `maxmonsters`, its controlling room's area cap and each monster's alive limit still apply.
 `monster = n` names one monster instead of a group and band. `no_delay` skips the respawn
 delay, as an Arena room does; nothing else is skipped. Today Lua can spawn only owned
-monsters (pets).
+monsters (pets). The spawn runs the room's enter hooks with `how = 'spawn'`.
 
 ## Part 3: the Newhaven arena from a module
 
@@ -180,25 +230,32 @@ A module (in silvermere-modules) redefines rooms 2150 and 2155:
 
 - **room type Normal, `minlevel` and `maxlevel` 0**: the stock spawn passes make nothing
   in a room with no level band and no named monster, so only the script spawns there;
-- **the entry cap moves to the way in**: the entrance exits become Level exits with the
-  old caps (3 and 1);
-- **`roomspell`** is the arena spell:
+- **the entry cap** is a `before_enter` hook, so it holds for teleports as well as walks;
+- **the spawning** is a `tick` hook:
 
 ```lua
-cast = function(ctx)
+local CAP = { [2150] = 3, [2155] = 1 }
+
+sm.room.on('before_enter', { map = 1, rooms = { 2150, 2155 }, who = 'player' }, function(ctx)
+  local p = sm.player(ctx.who.id)
+  if p.level > CAP[ctx.room.room] then return false, 'You are too experienced for the arena.' end
+end)
+
+sm.room.on('tick', { map = 1, rooms = { 2150, 2155 } }, function(ctx)
   local m, r = ctx.room.map, ctx.room.room
-  if #sm.room.players(m, r) > #sm.room.monsters(m, r) and math.random(1, 100) <= 90 then
-    sm.room.spawn(m, r, { group = 6, minlevel = 1, maxlevel = 3, no_delay = true })
+  for _ in ipairs(sm.room.players(m, r)) do            -- one roll per player, as stock
+    if #sm.room.players(m, r) > #sm.room.monsters(m, r) and math.random(1, 100) <= 90 then
+      sm.room.spawn(m, r, { group = 6, minlevel = 1, maxlevel = CAP[r], no_delay = true })
+    end
   end
-end
+end)
 ```
 
 The rules are then the module's to change: a different chance, a pet counting as half a
 player, a custom monster once Part 4 is in.
 
-**Differences from stock**, to check in testing: the spell runs every 6 seconds, not 5,
-and a Level exit stops a walk in but not a teleport (the Arena cap checked every way in).
-Room 2313 stays a stock Arena unless the module redefines it too.
+**Differences from stock**, to check in testing: the tick runs on the combat round, not
+the 5-second spawn pass. Room 2313 stays a stock Arena unless the module redefines it too.
 
 ## Part 4: monster definitions
 
@@ -249,25 +306,36 @@ Small stacked PRs, each tested with mutation checks:
    Level, map change), checks, applying them at start.
 2. New zones: `sm.id.map`, room ids per map, new rooms getting their live state.
 3. Removing a pack: the start-up clean-up above.
-4. Scripted spells (room casts) and `sm.room.players` / `.monsters` / `.spawn`.
-5. The Newhaven arena module, in silvermere-modules, with a tutorial page.
-6. Monster definitions: the record; then attacks, abilities, items and spells; then the
+4. Room reads and wild spawns: `sm.room.players` / `.monsters` / `.spawn`.
+5. Room hooks: enter and exit for players, then for monsters (moves, spawns, despawns),
+   then `tick`, then the filtered `sm.room.on`.
+6. The Newhaven arena module, in silvermere-modules, with a tutorial page.
+7. Monster definitions: the record; then attacks, abilities, items and spells; then the
    start-up clean-up for monsters.
-7. Docs: the mdBook reference pages and tutorials for each piece as it lands.
+8. Docs: the mdBook reference pages and tutorials for each piece as it lands.
+
+## Later
+
+- **Scripted spells**: `sm.define.spell{ ..., cast = function(ctx) end }`, a spell whose
+  effect is a Lua function, for players, monsters and rooms. The arena doesn't need it
+  any more (hooks do the job), so it waits for a spell that does.
+- **Item hooks**: an item dropped into or taken from a room.
 
 ## Open questions
 
-1. **Scripted spells cast by players and monsters.** The first version runs `cast` only for
-   room casts. Should a player or monster casting a scripted spell run it too (later), or
-   should such spells be room-only?
-2. **The rest of the exit types**: added as zones need them, or all at once?
-3. **Room 2313**: rebuild it with the Newhaven rooms, or leave it a stock Arena?
+1. **The rest of the exit types**: added as zones need them, or all at once?
+2. **Room 2313**: rebuild it with the Newhaven rooms, or leave it a stock Arena?
 
 ## Decisions
 
 1. Room and spell definitions in a module, not an engine change (silvermere-lua#27 closed).
 2. Removing a pack: characters go to their alignment's respawn room, floor items in removed
    rooms are deleted, uninstall at your own risk.
-3. New monsters come after rooms and scripted spells; the first zones use stock monsters.
+3. New monsters come after rooms and room hooks; the first zones use stock monsters.
 4. Monsters, rooms and spells all go through the same Lua definitions, so a pack's monster
    can use spells from its own pack or a dependency.
+5. Room hooks fire for everyone and everything (players, monsters, pets, spawns), and pass
+   who or what by id; the script works out the rest.
+6. The room tick runs on the combat round, as the server sets it.
+7. Hooks on many rooms go through `sm.room.on` with a filter the engine applies, at least a
+   map; there's no unfiltered hook on every room.
