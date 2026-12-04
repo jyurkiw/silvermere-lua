@@ -73,6 +73,25 @@ impl Request {
 /// A new active monster in `room`. Returns the new monster's number, or `None` when no
 /// monster was made.
 pub fn generate_monster(world: &mut World, room: RoomKey, req: Request) -> Option<ActiveMonsterId> {
+    generate(world, room, req, false)
+}
+
+/// [`generate_monster`] without the room's regeneration delay, as an Arena room spawns: a
+/// script's spawn (`sm.room.spawn{ no_delay = true }`). Every other rule still holds.
+pub fn generate_monster_no_delay(
+    world: &mut World,
+    room: RoomKey,
+    req: Request,
+) -> Option<ActiveMonsterId> {
+    generate(world, room, req, true)
+}
+
+fn generate(
+    world: &mut World,
+    room: RoomKey,
+    req: Request,
+    no_delay: bool,
+) -> Option<ActiveMonsterId> {
     let Request {
         areatype,
         monnum,
@@ -99,7 +118,8 @@ pub fn generate_monster(world: &mut World, room: RoomKey, req: Request) -> Optio
         return None;
     }
     // the regeneration delay
-    if rm.room_type != RoomType::Arena && !force && state.lastkill != 0 && !own_specmon {
+    if rm.room_type != RoomType::Arena && !no_delay && !force && state.lastkill != 0 && !own_specmon
+    {
         let now = world.minute_stamp();
         let regenmins = u16::try_from(world.config.regen_mins).unwrap_or(u16::MAX);
         if spawn::regen_blocked(state.lastkill, now, rm.regendelay, regenmins) {
