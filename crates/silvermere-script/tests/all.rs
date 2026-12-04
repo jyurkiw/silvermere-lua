@@ -9,5 +9,6 @@ mod load;
 mod memory;
 mod packs;
 mod random;
+mod rooms;
 mod sandbox;
 mod support;

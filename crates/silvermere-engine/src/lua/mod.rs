@@ -103,6 +103,12 @@ fn stock_names(world: &World) -> StockNames {
     for m in world.messages.keys() {
         s.add(Kind::Message, i64::from(m.0), "");
     }
+    for k in world.rooms.keys() {
+        s.add_room(k.map.0, k.room.0);
+    }
+    for m in world.monsters.keys() {
+        s.add_monster(i64::from(m.0));
+    }
     s
 }
 
@@ -136,6 +142,7 @@ pub fn define_into_world(world: &mut World) -> Result<(), String> {
     let mut spells: Vec<_> = world.spells.values().cloned().collect();
     let mut text_blocks: Vec<_> = world.text_blocks.values().cloned().collect();
     let mut messages: Vec<_> = world.messages.values().cloned().collect();
+    let mut rooms: Vec<_> = world.rooms.values().cloned().collect();
     defs.apply(silvermere_script::WorldRecords {
         classes: &mut classes,
         items: &mut items,
@@ -143,6 +150,7 @@ pub fn define_into_world(world: &mut World) -> Result<(), String> {
         spells: &mut spells,
         text_blocks: &mut text_blocks,
         messages: &mut messages,
+        rooms: &mut rooms,
     })
     .map_err(|e| e.join("; "))?;
     world.classes = classes.into_iter().map(|r| (r.number, r)).collect();
@@ -154,6 +162,7 @@ pub fn define_into_world(world: &mut World) -> Result<(), String> {
         .map(|r| ((r.part, r.number), r))
         .collect();
     world.messages = messages.into_iter().map(|r| (r.number, r)).collect();
+    world.rooms = rooms.into_iter().map(|r| (r.key, r)).collect();
     Ok(())
 }
 

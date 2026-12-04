@@ -176,6 +176,8 @@ fn read_stock_names_at(url: &str) -> Option<StockNames> {
             spells: db.spells().all().await.ok()?,
             text_blocks: db.text_blocks().all().await.ok()?,
             messages: db.messages().all().await.ok()?,
+            rooms: db.rooms().all().await.ok()?,
+            monsters: db.monsters().all().await.ok()?,
             ..Default::default()
         };
         db.close().await;
@@ -569,6 +571,45 @@ requires = \"{requires}\"
         std::fs::write(
             d.0.join("a.lua"),
             "sm.define.spell{ id = 'enchant', like = 129, name = 'enchant', short = 'ench' }",
+        )
+        .unwrap();
+        let (code, out) = run_check(&d.0, stock);
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    }
+
+    // a pack that changes a stock room names the room and the monsters it spawns
+    #[test]
+    fn the_stock_names_read_from_the_database_include_rooms_and_monsters() {
+        use silvermere_engine::world::blank::{clear_known_monster, clear_room};
+        use silvermere_types::ids::{MonsterNo, RoomKey};
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (test_db, url) = rt.block_on(async {
+            let t = silvermere_db::TestDb::sqlite_temp().await.unwrap();
+            t.items().insert(&blank_item(68)).await.unwrap();
+            t.rooms()
+                .insert(&clear_room(RoomKey::new(1, 2150)))
+                .await
+                .unwrap();
+            t.monsters()
+                .insert(&clear_known_monster(MonsterNo(404)))
+                .await
+                .unwrap();
+            let url = t.url().to_string();
+            (t, url)
+        });
+        let stock = read_stock_names_at(&url).expect("a world");
+        assert!(stock.has_room(1, 2150));
+        assert!(!stock.has_room(2, 2150));
+        assert!(stock.has_monster(404));
+        rt.block_on(test_db.close());
+
+        let d = TempDir::new("stock-room");
+        std::fs::write(
+            d.0.join("a.lua"),
+            "sm.define.room{ change = { map = 1, room = 2150 }, genmonster = 404 }",
         )
         .unwrap();
         let (code, out) = run_check(&d.0, stock);

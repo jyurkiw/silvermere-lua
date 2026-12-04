@@ -1,7 +1,7 @@
 //! Definitions: the records scripts add to the world, or change in it, at start.
 //!
 //! While the scripts load, `sm.define.class`, `.item`, `.shop`, `.spell`, `.text`,
-//! `.message` and `.help` collect what each script asks for; `sm.id.<kind>(name)` gives the number of a
+//! `.message`, `.help` and `.room` collect what each script asks for; `sm.id.<kind>(name)` gives the number of a
 //! named record (from `ids.lock`, or a new one) and `sm.stock.<kind>(name)` the number of a
 //! stock record by its name in the imported world. Nothing touches the world during the
 //! load: [`Definitions::apply`] builds the records afterwards, onto the records the world was
@@ -12,9 +12,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use mlua::{Lua, Table, Value};
-use silvermere_types::enums::{Ability, ArmourType, Currency, Magery, WeaponClass, WeaponType};
-use silvermere_types::ids::{ClassNo, ItemNo, MessageNo, ShopNo, SpellNo, TextBlockNo};
-use silvermere_types::records::{Class, Item, Message, Shop, ShopSlot, Spell, TextBlock};
+use silvermere_types::enums::{
+    Ability, ArmourType, Currency, GangHouse, Magery, RoomType, WeaponClass, WeaponType,
+};
+use silvermere_types::flags::RoomFlags;
+use silvermere_types::ids::{
+    ClassNo, ItemNo, MessageNo, MonsterNo, RoomId, RoomKey, ShopNo, SpellNo, TextBlockNo,
+};
+use silvermere_types::records::{Class, Item, Message, Room, Shop, ShopSlot, Spell, TextBlock};
 
 use crate::ids::{IdError, IdLock, Kind, scoped};
 
@@ -28,6 +33,10 @@ const TEXT_PART: usize = 1999;
 pub struct StockNames {
     names: HashMap<Kind, HashMap<String, Vec<i64>>>,
     numbers: HashMap<Kind, HashSet<i64>>,
+    /// The world's rooms, by map and room number.
+    rooms: HashSet<(u32, u32)>,
+    /// The world's monster numbers.
+    monsters: HashSet<i64>,
 }
 
 impl StockNames {
@@ -42,6 +51,26 @@ impl StockNames {
                 .or_default()
                 .push(number);
         }
+    }
+
+    /// Records a room of the world.
+    pub fn add_room(&mut self, map: u32, room: u32) {
+        self.rooms.insert((map, room));
+    }
+
+    /// Whether the world has room `room` on map `map`.
+    pub fn has_room(&self, map: u32, room: u32) -> bool {
+        self.rooms.contains(&(map, room))
+    }
+
+    /// Records a monster of the world.
+    pub fn add_monster(&mut self, number: i64) {
+        self.monsters.insert(number);
+    }
+
+    /// Whether the world has monster `n`.
+    pub fn has_monster(&self, n: i64) -> bool {
+        self.monsters.contains(&n)
     }
 
     /// Whether the world has a record of `kind` numbered `n`.
@@ -186,6 +215,51 @@ pub struct HelpDef {
     pub text: String,
 }
 
+/// `sm.define.room`: a change to a room already in the world, naming only the fields it
+/// sets. Several changes to one room apply in load order, each over the last.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoomDef {
+    pub map: u32,
+    pub room: u32,
+    pub name: Option<String>,
+    pub desc: Option<Vec<String>>,
+    pub mapfile: Option<String>,
+    pub room_type: Option<RoomType>,
+    /// The flags a script may set; the game's own (owned, specific monster alive) are kept.
+    pub flags: Option<RoomFlags>,
+    pub light: Option<i16>,
+    pub shopnum: Option<i32>,
+    pub ganghouse: Option<GangHouse>,
+    pub mongroup: Option<i16>,
+    pub minlevel: Option<i16>,
+    pub maxlevel: Option<i16>,
+    pub genmonster: Option<i32>,
+    pub specmon: Option<i32>,
+    pub maxmonsters: Option<u8>,
+    pub regendelay: Option<i16>,
+    pub areamax: Option<i16>,
+    pub ctlroom: Option<u32>,
+    pub roomspell: Option<i16>,
+    pub picktrap: Option<i16>,
+    pub cmdtext: Option<i32>,
+    pub protmsg: Option<i32>,
+    pub deathroom: Option<u32>,
+    pub huproom: Option<u32>,
+    pub placed: Option<Vec<i32>>,
+}
+
+/// The room flags a script may set, by name.
+pub const ROOM_FLAGS: [(&str, RoomFlags); 5] = [
+    ("protected", RoomFlags::PROTECTED),
+    ("patrol", RoomFlags::PATROL),
+    ("cleanup", RoomFlags::CLEANUP),
+    ("entryspell", RoomFlags::ENTRYSPELL),
+    ("ganghouse", RoomFlags::GANGHOUSE),
+];
+
+/// The room flags the game keeps for itself.
+const GAME_ROOM_FLAGS: RoomFlags = RoomFlags::OWNED.union(RoomFlags::SPECALIVE);
+
 /// Everything the scripts defined.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Definitions {
@@ -196,6 +270,7 @@ pub struct Definitions {
     pub texts: Vec<TextDef>,
     pub messages: Vec<MessageDef>,
     pub help: Vec<HelpDef>,
+    pub rooms: Vec<RoomDef>,
     /// Script tags on records (`tags = { "thrown" }`), by kind and number.
     pub tags: BTreeMap<(Kind, i64), Vec<String>>,
 }
@@ -305,6 +380,14 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
         lua.create_function(move |lua, t: Table| {
             c.note_caller(lua);
             c.help(&t)
+        })?,
+    )?;
+    let c = col.clone();
+    define.raw_set(
+        "room",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.room(&t)
         })?,
     )?;
     sm.raw_set("define", define)?;
@@ -778,6 +861,194 @@ impl Collector {
         Ok(())
     }
 
+    /// A number naming a record of `kind`: 0 (none), or one in the world or defined.
+    fn reference<T>(&self, t: &Table, what: &str, key: &str, kind: Kind) -> mlua::Result<Option<T>>
+    where
+        T: mlua::FromLua + Copy + Into<i64>,
+    {
+        let v: Option<T> = opt(t, what, key)?;
+        if let Some(n) = v.map(Into::into)
+            && n != 0
+            && !self.0.borrow().stock.has(kind, n)
+            && !self.defined_number(kind, n)
+        {
+            return Err(err(what, format!("{key} = {n}: no such {kind}")));
+        }
+        Ok(v)
+    }
+
+    fn room(&self, t: &Table) -> mlua::Result<()> {
+        let w = "room";
+        if opt::<Value>(t, w, "id")?.is_some() {
+            return Err(err(
+                w,
+                "new rooms come with zones, not yet: give `change = { map = m, room = r }`",
+            ));
+        }
+        let Some(change) = opt::<Table>(t, w, "change")? else {
+            return Err(err(
+                w,
+                "give `change = { map = m, room = r }`, the room to change",
+            ));
+        };
+        let (Some(map), Some(room)) = (
+            opt::<u32>(&change, w, "map")?,
+            opt::<u32>(&change, w, "room")?,
+        ) else {
+            return Err(err(w, "`change` is { map = m, room = r }"));
+        };
+        let has_room = |n: u32| self.0.borrow().stock.has_room(map, n);
+        if !has_room(room) {
+            return Err(err(
+                w,
+                format!("change = {{ map = {map}, room = {room} }}: the world has no such room"),
+            ));
+        }
+        let name: Option<String> = opt(t, w, "name")?;
+        if name.as_ref().is_some_and(|n| n.is_empty() || n.len() > 52) {
+            return Err(err(w, "a room name is 1-52 characters"));
+        }
+        let desc = text_lines(t, w, "desc", 7)?;
+        if desc
+            .as_ref()
+            .is_some_and(|d| d.iter().any(|l| l.len() > 70))
+        {
+            return Err(err(w, "a description line is at most 70 characters"));
+        }
+        let mapfile: Option<String> = opt(t, w, "mapfile")?;
+        if mapfile
+            .as_ref()
+            .is_some_and(|m| m.len() > 12 || m.contains(char::is_whitespace))
+        {
+            return Err(err(
+                w,
+                "a map file name is at most 12 characters, no spaces",
+            ));
+        }
+        let room_type = match opt::<String>(t, w, "room_type")? {
+            None => None,
+            Some(s) => Some(
+                by_name(RoomType::ALL, &s)
+                    .ok_or_else(|| err(w, format!("unknown room type `{s}`")))?,
+            ),
+        };
+        let ganghouse = match opt::<String>(t, w, "ganghouse")? {
+            None => None,
+            Some(s) => Some(
+                by_name(GangHouse::ALL, &s)
+                    .ok_or_else(|| err(w, format!("unknown gang house `{s}`")))?,
+            ),
+        };
+        let flags = match opt::<Table>(t, w, "flags")? {
+            None => None,
+            Some(list) => {
+                let mut f = RoomFlags::empty();
+                for name in list.sequence_values::<String>() {
+                    let name = name?;
+                    let key = name.to_ascii_lowercase().replace('_', "");
+                    let Some((_, bit)) = ROOM_FLAGS.iter().find(|(n, _)| *n == key) else {
+                        return Err(err(w, format!("unknown room flag `{name}`")));
+                    };
+                    f |= *bit;
+                }
+                Some(f)
+            }
+        };
+        let not_negative = |key: &str, v: Option<i16>| -> mlua::Result<Option<i16>> {
+            if v.is_some_and(|v| v < 0) {
+                return Err(err(w, format!("{key} is 0 or more")));
+            }
+            Ok(v)
+        };
+        let minlevel = not_negative("minlevel", opt(t, w, "minlevel")?)?;
+        let maxlevel = not_negative("maxlevel", opt(t, w, "maxlevel")?)?;
+        let regendelay = not_negative("regendelay", opt(t, w, "regendelay")?)?;
+        let areamax = not_negative("areamax", opt(t, w, "areamax")?)?;
+        let maxmonsters: Option<u8> = opt(t, w, "maxmonsters")?;
+        if maxmonsters.is_some_and(|m| usize::from(m) > silvermere_types::NROOMMONS) {
+            return Err(err(
+                w,
+                format!("maxmonsters is at most {}", silvermere_types::NROOMMONS),
+            ));
+        }
+        let monster = |key: &str| -> mlua::Result<Option<i32>> {
+            let v: Option<i32> = opt(t, w, key)?;
+            if let Some(n) = v
+                && n != 0
+                && !self.0.borrow().stock.has_monster(i64::from(n))
+            {
+                return Err(err(w, format!("{key} = {n}: no such monster")));
+            }
+            Ok(v)
+        };
+        let genmonster = monster("genmonster")?;
+        let specmon = monster("specmon")?;
+        let room_ref = |key: &str| -> mlua::Result<Option<u32>> {
+            let v: Option<u32> = opt(t, w, key)?;
+            if let Some(n) = v
+                && n != 0
+                && !has_room(n)
+            {
+                return Err(err(w, format!("{key} = {n}: map {map} has no room {n}")));
+            }
+            Ok(v)
+        };
+        let ctlroom = room_ref("ctlroom")?;
+        let deathroom = room_ref("deathroom")?;
+        let huproom = room_ref("huproom")?;
+        let placed = match opt::<Table>(t, w, "placed")? {
+            None => None,
+            Some(list) => {
+                let items: Vec<i32> = list.sequence_values::<i32>().collect::<mlua::Result<_>>()?;
+                if items.len() > silvermere_types::NPLACED {
+                    return Err(err(
+                        w,
+                        format!("at most {} placed items", silvermere_types::NPLACED),
+                    ));
+                }
+                for &n in &items {
+                    let n = i64::from(n);
+                    if !self.0.borrow().stock.has(Kind::Item, n)
+                        && !self.defined_number(Kind::Item, n)
+                    {
+                        return Err(err(w, format!("placed item {n}: no such item")));
+                    }
+                }
+                Some(items)
+            }
+        };
+        let def = RoomDef {
+            map,
+            room,
+            name,
+            desc,
+            mapfile,
+            room_type,
+            flags,
+            light: opt(t, w, "light")?,
+            shopnum: self.reference(t, w, "shopnum", Kind::Shop)?,
+            ganghouse,
+            mongroup: opt(t, w, "mongroup")?,
+            minlevel,
+            maxlevel,
+            genmonster,
+            specmon,
+            maxmonsters,
+            regendelay,
+            areamax,
+            ctlroom,
+            roomspell: self.reference(t, w, "roomspell", Kind::Spell)?,
+            picktrap: self.reference(t, w, "picktrap", Kind::Spell)?,
+            cmdtext: self.reference(t, w, "cmdtext", Kind::Text)?,
+            protmsg: self.reference(t, w, "protmsg", Kind::Text)?,
+            deathroom,
+            huproom,
+            placed,
+        };
+        self.0.borrow_mut().defs.rooms.push(def);
+        Ok(())
+    }
+
     fn text(&self, t: &Table) -> mlua::Result<()> {
         let w = "text";
         let replace: Option<i64> = opt(t, w, "replace")?;
@@ -910,6 +1181,7 @@ pub struct WorldRecords<'a> {
     pub spells: &'a mut Vec<Spell>,
     pub text_blocks: &'a mut Vec<TextBlock>,
     pub messages: &'a mut Vec<Message>,
+    pub rooms: &'a mut Vec<Room>,
 }
 
 impl Definitions {
@@ -1150,10 +1422,87 @@ impl Definitions {
             }
             replace_or_push(w.spells, rec, |x| x.number);
         }
+        for r in &self.rooms {
+            let key = RoomKey::new(r.map, r.room);
+            let Some(rec) = w.rooms.iter_mut().find(|x| x.key == key) else {
+                problems.push(format!("room {}/{}: not in the world", r.map, r.room));
+                continue;
+            };
+            apply_room(rec, r);
+        }
         if problems.is_empty() {
             Ok(())
         } else {
             Err(problems)
+        }
+    }
+}
+
+/// Puts a room change's fields into the room record.
+fn apply_room(rec: &mut Room, r: &RoomDef) {
+    if let Some(v) = &r.name {
+        rec.name = v.clone();
+    }
+    if let Some(lines) = &r.desc {
+        let mut d: [String; 7] = Default::default();
+        for (slot, l) in d.iter_mut().zip(lines) {
+            *slot = l.clone();
+        }
+        rec.desc = d;
+    }
+    if let Some(v) = &r.mapfile {
+        rec.mapfile = v.clone();
+    }
+    if let Some(v) = r.room_type {
+        rec.room_type = v;
+    }
+    if let Some(f) = r.flags {
+        rec.flags = (rec.flags & GAME_ROOM_FLAGS) | f;
+    }
+    macro_rules! set {
+        ($($f:ident),*) => { $( if let Some(v) = r.$f { rec.$f = v; } )* };
+    }
+    set!(
+        light,
+        ganghouse,
+        mongroup,
+        minlevel,
+        maxlevel,
+        maxmonsters,
+        regendelay,
+        areamax,
+        picktrap
+    );
+    if let Some(v) = r.shopnum {
+        rec.shopnum = ShopNo(v);
+    }
+    if let Some(v) = r.genmonster {
+        rec.genmonster = MonsterNo(v);
+    }
+    if let Some(v) = r.specmon {
+        rec.specmon = MonsterNo(v);
+    }
+    if let Some(v) = r.ctlroom {
+        rec.ctlroom = RoomId(v);
+    }
+    if let Some(v) = r.deathroom {
+        rec.deathroom = RoomId(v);
+    }
+    if let Some(v) = r.huproom {
+        rec.huproom = RoomId(v);
+    }
+    if let Some(v) = r.roomspell {
+        rec.roomspell = i32::from(v);
+    }
+    if let Some(v) = r.cmdtext {
+        rec.cmdtext = TextBlockNo(v);
+    }
+    if let Some(v) = r.protmsg {
+        rec.protmsg = TextBlockNo(v);
+    }
+    if let Some(list) = &r.placed {
+        for (k, slot) in rec.placed.iter_mut().enumerate() {
+            *slot = ItemNo(list.get(k).copied().unwrap_or(0));
         }
     }
 }

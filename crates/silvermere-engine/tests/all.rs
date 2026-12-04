@@ -68,6 +68,7 @@ mod lua_host;
 mod lua_items;
 mod lua_loot;
 mod lua_pets;
+mod lua_rooms;
 mod lua_saved;
 mod m2_fight;
 mod make_character;

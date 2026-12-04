@@ -80,6 +80,7 @@ sm.define.spell{ id = 'flametongue', like = sm.stock.spell('blur'), name = 'flam
 sm.define.text{ replace = 9468, text = '20:message 1434:lua gavel_or_nothing\n...' }
 sm.define.message{ id = 'greeting', texts = { 'Hello.', '', '' } }
 sm.define.help{ words = 'War Mages', text = 'War Mages fight with weapon and spell...' }
+sm.define.room{ change = { map = 1, room = 2150 }, room_type = 'Normal', minlevel = 0, maxlevel = 0 }
 ```
 
 - **What a definition is for:**
@@ -92,6 +93,14 @@ sm.define.help{ words = 'War Mages', text = 'War Mages fight with weapon and spe
   - **Shops:** `items` are added to the shop's free slots. A changed shop keeps its stock; a new shop (`like`) starts empty.
   - **Text blocks:** `sm.define.text{ replace = n }` replaces a stock block's whole text. `id` makes a new block.
   - **Help:** a topic with the same `words` as a stock topic replaces it.
+  - **Rooms:** `change = { map = m, room = r }` changes a room of the world, by number (room names aren't unique). New rooms come later, with zones. The fields are:
+    - text: `name` (up to 52 characters), `desc` (up to 7 lines of 70; the lines not given are cleared), `mapfile` (up to 12 characters);
+    - kind: `room_type` (`Normal`, `Shop`, `Arena`, `Lair`, `Hotel`, `Colliseum`, `Jail`, `Library`), `flags`, `light`, `shopnum`, `ganghouse` (`None`, `Red`, ... `Black`);
+    - spawning: `mongroup`, `minlevel`, `maxlevel`, `genmonster`, `specmon`, `maxmonsters` (up to 15), `regendelay`, `areamax`, `ctlroom`;
+    - spells and text: `roomspell`, `picktrap`, `cmdtext`, `protmsg`;
+    - `deathroom`, `huproom` and `placed` (up to 10 item numbers).
+
+    `flags` is a list of `Protected`, `Patrol`, `Cleanup`, `EntrySpell` and `GangHouse`, and replaces those five; the game's own flags (owned, specific monster alive) are kept. A number naming another record (a shop, spell, text block, monster, item, or a room on the same map) must name one in the world or defined earlier; 0 clears it. Several changes to one room apply in load order, each over the last. The room's live state (its monsters, floor items, last kill) is never touched.
 - **Tags:** `tags = { 'thrown' }` puts script-only labels on a record. Hooks read them with `sm.item(n):has_tag('thrown')`.
 
 ### Names and numbers
