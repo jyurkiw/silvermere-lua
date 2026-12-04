@@ -67,6 +67,12 @@ pub fn stock_names(s: &WorldSnapshot) -> StockNames {
     for m in &s.messages {
         names.add(Kind::Message, i64::from(m.number.0), "");
     }
+    for r in &s.rooms {
+        names.add_room(r.key.map.0, r.key.room.0);
+    }
+    for m in &s.monsters {
+        names.add_monster(i64::from(m.number.0));
+    }
     names
 }
 
@@ -173,6 +179,7 @@ pub fn prepare(
         shops = defs.shops.len(),
         spells = defs.spells.len(),
         texts = defs.texts.len(),
+        rooms = defs.rooms.len(),
         help = defs.help.len(),
         "script definitions ready"
     );
@@ -194,6 +201,7 @@ pub fn apply(sw: &ScriptWorld, snapshot: &mut WorldSnapshot) -> anyhow::Result<(
             spells: &mut snapshot.spells,
             text_blocks: &mut snapshot.text_blocks,
             messages: &mut snapshot.messages,
+            rooms: &mut snapshot.rooms,
         })
         .map_err(|e| anyhow::anyhow!("script definitions don't fit the world:\n{}", e.join("\n")))
 }

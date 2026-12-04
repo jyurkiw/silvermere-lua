@@ -207,6 +207,7 @@ fn apply(w: &mut World, d: &Definitions) -> Result<(), Vec<String>> {
         spells: &mut w.spells,
         text_blocks: &mut w.texts,
         messages: &mut w.messages,
+        rooms: &mut Vec::new(),
     })
 }
 
