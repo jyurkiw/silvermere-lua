@@ -112,6 +112,30 @@ fn maybe_follow(world: &mut World, monnum: ActiveMonsterId, name: &str) {
     }
 }
 
+/// A wild monster in the player's room turns on them, as one they attacked would: it
+/// follows them, unfriendly, and goes for them in the monsters' rounds. For scripts
+/// (`m:anger(p)`): a Warden's failed taming. False for an owned monster, a player not in
+/// the game, or one in another room.
+pub fn anger(world: &mut World, monnum: ActiveMonsterId, id: SessionId) -> bool {
+    if crate::monsters::owned::is_owned(world, monnum) || !world.is_in_game(id) {
+        return false;
+    }
+    let Some((name, map, room)) = player(world, id).map(|p| (p.firstname.clone(), p.map, p.room))
+    else {
+        return false;
+    };
+    let Some(mon) = monster_mut(world, monnum) else {
+        return false;
+    };
+    if mon.map != map || mon.room != room {
+        return false;
+    }
+    mon.following = name;
+    mon.friendly = 0;
+    world.active_monsters.mark_dirty(monnum);
+    true
+}
+
 /// A "Required to hit" monster is hurt only by a weapon with exactly its value.
 fn user_can_hit_monster(world: &World, id: SessionId, monnum: ActiveMonsterId) -> bool {
     let (Some(plr), Some(mon)) = (player(world, id), monster(world, monnum)) else {

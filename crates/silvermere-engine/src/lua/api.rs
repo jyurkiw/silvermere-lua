@@ -291,6 +291,10 @@ function Monster.attack(m, target)
   return op('monster_attack', rawget(m, 'id'), rawget(target, 'id'))
 end
 function Monster.stop(m) op('monster_attack', rawget(m, 'id'), nil) end
+function Monster.anger(m, p)
+  if type(p) ~= 'table' then error('m:anger(player)', 2) end
+  return op('anger', rawget(m, 'id'), rawget(p, 'id'))
+end
 function Monster.target(m)
   local n = op('monster_target', rawget(m, 'id'))
   if n == nil then return nil end
@@ -421,7 +425,7 @@ fn tier_needed(op: &str) -> Tier {
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
-        "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "set_display_name"
+        "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "anger" | "set_display_name"
         | "set_bonus" => {
             Tier::Action
         }
@@ -786,6 +790,14 @@ impl Host for EngineHost<'_> {
                     b.ac,
                 ]
                 .into_lua_multi(lua)
+            }
+            "anger" => {
+                let mon = monster_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                match u16::try_from(n) {
+                    Ok(n) => crate::combat::attack::anger(w, mon, SessionId(n)).into_lua_multi(lua),
+                    Err(_) => false.into_lua_multi(lua),
+                }
             }
             "set_display_name" => {
                 let mon = monster_arg(lua, &args, op)?;
@@ -1278,6 +1290,11 @@ fn monster_field(
         "pinned" => w.active_monsters.is_pinned(m.number).into_lua(lua),
         // the kind's stock experience value, for packs that rank monsters
         "level_value" => int(w.monsters.get(&m.knownnum).map_or(0, |k| i64::from(k.exp))),
+        // the level a player needs to charm its kind; 999 and above: never
+        "charm_level" => int(w
+            .monsters
+            .get(&m.knownnum)
+            .map_or(0, |k| i64::from(k.charmlvl))),
         "down" => m
             .flags
             .contains(silvermere_types::flags::ActiveMonsterFlags::DOWN)

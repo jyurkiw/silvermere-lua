@@ -1112,3 +1112,68 @@ fn a_script_reads_a_monsters_armour() {
     assert_eq!((t.get::<i64>(1).unwrap(), t.get::<i64>(2).unwrap()), (7, 3));
     lua::stop();
 }
+
+// ---- anger (the Warden's failed taming) ----
+
+const ANGER: &str = "
+    sm.on('anger', function(p, m) return { m:anger(p), m.charm_level } end)
+    sm.on('tame', function(p, m) return m:set_owner(p) end)
+";
+
+fn anger(w: &mut World, k: SessionId, m: ActiveMonsterId) -> (bool, i64) {
+    let Value::Table(t) = call(w, "anger", Tier::Action, k, m) else {
+        panic!("a table")
+    };
+    (t.get(1).unwrap(), t.get(2).unwrap())
+}
+
+// m:anger(p): a wild monster turns on the player, as one they attacked would, and goes for
+// them in the monsters' rounds.
+#[test]
+fn an_angered_monster_attacks_the_player() {
+    let mut w = world();
+    scripted(&mut w, ANGER);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    w.monsters.get_mut(&RAT).unwrap().charmlvl = 3;
+    // a neutral rat never starts a fight of its own
+    w.active_monsters.peek_mut(rat).unwrap().alignment =
+        silvermere_types::enums::Alignment::Neutral;
+    let hp = |w: &World| w.session(k).unwrap().player().unwrap().hp;
+    let before = hp(&w);
+    // left alone, the rat leaves Kasimir be
+    for _ in 0..20 {
+        refill(&mut w, rat);
+        silvermere_engine::monsters::combat_ai::do_monster_combat(&mut w);
+    }
+    assert_eq!(hp(&w), before);
+    assert_eq!(anger(&mut w, k, rat), (true, 3));
+    for _ in 0..60 {
+        refill(&mut w, rat);
+        silvermere_engine::monsters::combat_ai::do_monster_combat(&mut w);
+        if hp(&w) < before {
+            break;
+        }
+    }
+    assert!(hp(&w) < before, "the rat goes for Kasimir");
+    lua::stop();
+}
+
+// Not a pet, and not from another room; and only where an Action may change things.
+#[test]
+fn only_a_wild_monster_here_can_be_angered() {
+    let mut w = world();
+    scripted(&mut w, ANGER);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    call(&mut w, "tame", Tier::Action, k, rat);
+    assert!(!anger(&mut w, k, rat).0);
+    assert!(w.active_monsters.peek(rat).unwrap().following.is_empty());
+    let yard = with_yard(&mut w);
+    let far = spawn(&mut w, RAT, yard.room.0, 1);
+    assert!(!anger(&mut w, k, far).0);
+    let near = spawn(&mut w, RAT, ARENA, 2);
+    assert_eq!(call(&mut w, "anger", Tier::Blow, k, near), Value::Nil);
+    assert!(w.active_monsters.peek(near).unwrap().following.is_empty());
+    lua::stop();
+}
