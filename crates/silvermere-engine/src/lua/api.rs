@@ -458,6 +458,13 @@ impl Host for EngineHost<'_> {
             "tell" => {
                 let id = session_arg(lua, &args, op)?;
                 let text: String = arg(lua, &args, 1, op)?;
+                // a line between commands (a hook in a fight) starts on its own line, as
+                // the game's own do: the prompt waiting before it is cleared first
+                if let Some(s) = w.session_mut(id)
+                    && s.output.ends_with_prompt()
+                {
+                    s.output.push(Msg::Clrline);
+                }
                 tell_user(w, id, Msg::ScriptText { text });
                 ().into_lua_multi(lua)
             }

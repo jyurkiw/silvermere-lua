@@ -294,3 +294,29 @@ fn hooks_run_under_the_setup_budgets() {
         assert_eq!(out.len() == 1, finishes, "blow budget {blow}");
     }
 }
+
+// A hook's line between commands (a prompt waiting at the end of the batch) starts on a line
+// of its own, as the game's own lines do, not after the prompt.
+#[test]
+fn a_tell_after_a_prompt_starts_its_own_line() {
+    use crate::combat_flow::{kang, lines, world};
+    let mut w = world();
+    scripted(
+        &mut w,
+        &[("t.lua", "sm.on('ping', function(p) p:tell('Hello') end)")],
+    );
+    let id = kang(&mut w, "Kasimir", MessageLevel::High);
+    lines(&mut w, id);
+    w.session_mut(id).unwrap().push_prompt();
+    lua::fire(&mut w, "ping", Tier::Event, |h, lua| {
+        h.player(id)?.into_lua_multi(lua)
+    });
+    assert_eq!(lines(&mut w, id), ["Hello"]);
+    // with no prompt waiting, nothing is cleared
+    lua::fire(&mut w, "ping", Tier::Event, |h, lua| {
+        h.player(id)?.into_lua_multi(lua)
+    });
+    let raw = crate::combat_flow::raw(&mut w, id);
+    assert!(!raw.contains("\x1b[79D"), "{raw:?}");
+    lua::stop();
+}
