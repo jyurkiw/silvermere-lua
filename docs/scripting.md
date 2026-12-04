@@ -164,7 +164,7 @@ silvermere scripts remove armsman
 | `monster_choice` | monster, player | a number added to the odds of the monster attacking that player |
 | `counter` | player, monster, outcome, damage, killed | — (a counter queued with `p:counter{}` was made) |
 | `cast` | player, target or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
-| `cast_done` | player, target or nil, spell number, `r` | � (after the cast went off, below; Action tier) |
+| `cast_done` | player, target or nil, spell number, `r` | — (after the cast went off, below; Action tier) |
 | `swing` | player, monster, blow number (1, 2, ...) | `false` ends the auto-combat round before this blow, with its energy spent |
 | `monster_loot` | monster, killer or nil, pet or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`). A pet's kill names its owner as the killer, and the pet third |
 | `pet_died` | owned monster, killer (a monster, a player) or nil | — |
