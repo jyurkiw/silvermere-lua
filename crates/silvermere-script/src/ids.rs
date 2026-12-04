@@ -32,15 +32,17 @@ pub enum Kind {
     Shop,
     Text,
     Message,
+    Spell,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
+    pub const ALL: [Kind; 6] = [
         Kind::Class,
         Kind::Item,
         Kind::Shop,
         Kind::Text,
         Kind::Message,
+        Kind::Spell,
     ];
 
     /// The kind's word in the lock file and in errors.
@@ -51,6 +53,7 @@ impl Kind {
             Kind::Shop => "shop",
             Kind::Text => "text",
             Kind::Message => "message",
+            Kind::Spell => "spell",
         }
     }
 
@@ -63,6 +66,8 @@ impl Kind {
             Kind::Shop => (900, 9_999),
             Kind::Text => (20_000, 29_999),
             Kind::Message => (20_000, 29_999),
+            // a spell number is 16 bits; the stock ones end below 1400
+            Kind::Spell => (2000, 9_999),
         }
     }
 

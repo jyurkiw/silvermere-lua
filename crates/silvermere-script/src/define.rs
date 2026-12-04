@@ -1,7 +1,7 @@
 //! Definitions: the records scripts add to the world, or change in it, at start.
 //!
-//! While the scripts load, `sm.define.class`, `.item`, `.shop`, `.text`, `.message` and
-//! `.help` collect what each script asks for; `sm.id.<kind>(name)` gives the number of a
+//! While the scripts load, `sm.define.class`, `.item`, `.shop`, `.spell`, `.text`,
+//! `.message` and `.help` collect what each script asks for; `sm.id.<kind>(name)` gives the number of a
 //! named record (from `ids.lock`, or a new one) and `sm.stock.<kind>(name)` the number of a
 //! stock record by its name in the imported world. Nothing touches the world during the
 //! load: [`Definitions::apply`] builds the records afterwards, onto the records the world was
@@ -13,8 +13,8 @@ use std::rc::Rc;
 
 use mlua::{Lua, Table, Value};
 use silvermere_types::enums::{Ability, ArmourType, Magery, WeaponClass, WeaponType};
-use silvermere_types::ids::{ClassNo, ItemNo, MessageNo, ShopNo, TextBlockNo};
-use silvermere_types::records::{Class, Item, Message, Shop, ShopSlot, TextBlock};
+use silvermere_types::ids::{ClassNo, ItemNo, MessageNo, ShopNo, SpellNo, TextBlockNo};
+use silvermere_types::records::{Class, Item, Message, Shop, ShopSlot, Spell, TextBlock};
 
 use crate::ids::{IdError, IdLock, Kind, scoped};
 
@@ -138,6 +138,30 @@ pub struct ShopDef {
     pub items: Vec<i64>,
 }
 
+/// `sm.define.spell`: a new spell copied from one in the world (`like`), or a change to
+/// one. `abilities`, when given, replaces the spell's whole list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpellDef {
+    pub target: Target,
+    pub like: Option<i64>,
+    pub name: Option<String>,
+    pub short: Option<String>,
+    pub desc: Option<Vec<String>>,
+    pub level: Option<u16>,
+    pub mana: Option<i16>,
+    pub energy: Option<u16>,
+    pub diff: Option<i16>,
+    pub duration: Option<i16>,
+    pub minval: Option<i16>,
+    pub maxval: Option<i16>,
+    pub levelcap: Option<i16>,
+    pub magery: Option<Magery>,
+    pub magelvl: Option<i16>,
+    /// The cast texts' message record.
+    pub msgnum: Option<i64>,
+    pub abilities: Option<Vec<(Ability, i16)>>,
+}
+
 /// `sm.define.text`: a new block, or a stock one replaced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextDef {
@@ -166,6 +190,7 @@ pub struct Definitions {
     pub classes: Vec<ClassDef>,
     pub items: Vec<ItemDef>,
     pub shops: Vec<ShopDef>,
+    pub spells: Vec<SpellDef>,
     pub texts: Vec<TextDef>,
     pub messages: Vec<MessageDef>,
     pub help: Vec<HelpDef>,
@@ -246,6 +271,14 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
         lua.create_function(move |lua, t: Table| {
             c.note_caller(lua);
             c.shop(&t)
+        })?,
+    )?;
+    let c = col.clone();
+    define.raw_set(
+        "spell",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.spell(&t)
         })?,
     )?;
     let c = col.clone();
@@ -662,6 +695,79 @@ impl Collector {
         Ok(())
     }
 
+    fn spell(&self, t: &Table) -> mlua::Result<()> {
+        let w = "spell";
+        let target = self.target(t, Kind::Spell, w)?;
+        let like: Option<i64> = opt(t, w, "like")?;
+        if let Target::New(_) = target {
+            match like {
+                None => return Err(err(w, "a new spell needs `like`, the spell it copies")),
+                Some(l)
+                    if !self.0.borrow().stock.has(Kind::Spell, l)
+                        && !self.defined_number(Kind::Spell, l) =>
+                {
+                    return Err(err(w, format!("like = {l}: no such spell")));
+                }
+                _ => {}
+            }
+        }
+        let name: Option<String> = opt(t, w, "name")?;
+        if name.as_ref().is_some_and(|n| n.is_empty() || n.len() > 29) {
+            return Err(err(w, "a spell name is 1-29 characters"));
+        }
+        let short: Option<String> = opt(t, w, "short")?;
+        if let Some(s) = &short
+            && (s.is_empty() || s.len() > 5 || s.contains(char::is_whitespace))
+        {
+            return Err(err(w, "a spell's short name is 1-5 characters, no spaces"));
+        }
+        let desc = text_lines(t, w, "desc", 2)?;
+        if desc
+            .as_ref()
+            .is_some_and(|d| d.iter().any(|l| l.len() > 50))
+        {
+            return Err(err(w, "a description line is at most 50 characters"));
+        }
+        let magery = match opt::<String>(t, w, "magery")? {
+            None => None,
+            Some(s) => Some(
+                by_name(Magery::ALL, &s).ok_or_else(|| err(w, format!("unknown magery `{s}`")))?,
+            ),
+        };
+        // an empty list clears the copied spell's abilities
+        let abilities = match opt::<Value>(t, w, "abilities")? {
+            None => None,
+            Some(_) => Some(abilities(t, w, silvermere_types::NRECABILS)?),
+        };
+        let def = SpellDef {
+            like,
+            name,
+            short,
+            desc,
+            level: opt(t, w, "level")?,
+            mana: opt(t, w, "mana")?,
+            energy: opt(t, w, "energy")?,
+            diff: opt(t, w, "diff")?,
+            duration: opt(t, w, "duration")?,
+            minval: opt(t, w, "minval")?,
+            maxval: opt(t, w, "maxval")?,
+            levelcap: opt(t, w, "levelcap")?,
+            magery,
+            magelvl: opt(t, w, "magelvl")?,
+            msgnum: opt(t, w, "msgnum")?,
+            abilities,
+            target,
+        };
+        if def.mana.is_some_and(|m| m < 0) {
+            return Err(err(w, "mana is 0 or more"));
+        }
+        if def.duration.is_some_and(|d| d < 0) {
+            return Err(err(w, "duration is 0 or more rounds"));
+        }
+        self.0.borrow_mut().defs.spells.push(def);
+        Ok(())
+    }
+
     fn text(&self, t: &Table) -> mlua::Result<()> {
         let w = "text";
         let replace: Option<i64> = opt(t, w, "replace")?;
@@ -791,6 +897,7 @@ pub struct WorldRecords<'a> {
     pub classes: &'a mut Vec<Class>,
     pub items: &'a mut Vec<Item>,
     pub shops: &'a mut Vec<Shop>,
+    pub spells: &'a mut Vec<Spell>,
     pub text_blocks: &'a mut Vec<TextBlock>,
     pub messages: &'a mut Vec<Message>,
 }
@@ -977,6 +1084,58 @@ impl Definitions {
                 }
             }
             replace_or_push(w.shops, rec, |x| x.number);
+        }
+        // spells copied from spells defined earlier in the list see those
+        for d in &self.spells {
+            let n = d.target.number();
+            let base_number = match &d.target {
+                Target::Change(c) => *c,
+                Target::New(_) => d.like.unwrap_or(0),
+            };
+            let Some(mut rec) = w
+                .spells
+                .iter()
+                .find(|x| i64::from(x.number.0) == base_number)
+                .cloned()
+            else {
+                problems.push(format!(
+                    "spell {n}: the spell it starts from ({base_number}) is not in the world"
+                ));
+                continue;
+            };
+            rec.number = SpellNo(n as i16);
+            if let Some(v) = &d.name {
+                rec.name = v.clone();
+            }
+            if let Some(v) = &d.short {
+                rec.shortnm = v.clone();
+            }
+            if let Some(lines) = &d.desc {
+                let mut out: [String; 2] = Default::default();
+                for (slot, l) in out.iter_mut().zip(lines) {
+                    *slot = l.clone();
+                }
+                rec.descs = out;
+            }
+            macro_rules! set {
+                ($($f:ident),*) => { $( if let Some(v) = d.$f { rec.$f = v; } )* };
+            }
+            set!(
+                level, mana, energy, diff, duration, minval, maxval, levelcap, magelvl
+            );
+            if let Some(m) = d.magery {
+                rec.magery = m;
+            }
+            if let Some(m) = d.msgnum {
+                rec.msgnum = MessageNo(m as i32);
+            }
+            if let Some(list) = &d.abilities {
+                rec.abilities = [(Ability::None, 0); silvermere_types::NRECABILS];
+                if let Err(e) = set_abilities(&mut rec.abilities, list) {
+                    problems.push(format!("spell {n}: {e}"));
+                }
+            }
+            replace_or_push(w.spells, rec, |x| x.number);
         }
         if problems.is_empty() {
             Ok(())

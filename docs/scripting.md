@@ -74,6 +74,9 @@ sm.define.item{ id = 'throwing_axe', like = 75, name = 'throwing axe',
 
 sm.define.item{ change = 926, tags = { 'thrown' } }            -- a stock item, tagged
 sm.define.shop{ change = 10, items = { sm.id.item('throwing_axe') } }
+sm.define.spell{ id = 'flametongue', like = sm.stock.spell('blur'), name = 'flametongue',
+  short = 'ftng', level = 3, mana = 6, duration = 60, minval = 0, maxval = 0,
+  abilities = { { name = 'Dodge' }, { name = 'DescMsg', value = sm.id.message('ftng_end') } } }
 sm.define.text{ replace = 9468, text = '20:message 1434:lua gavel_or_nothing\n...' }
 sm.define.message{ id = 'greeting', texts = { 'Hello.', '', '' } }
 sm.define.help{ words = 'War Mages', text = 'War Mages fight with weapon and spell...' }
@@ -85,6 +88,7 @@ sm.define.help{ words = 'War Mages', text = 'War Mages fight with weapon and spe
   - `like = n` starts a new record as a copy of record `n`.
 - **The kinds:**
   - **Items:** the fields are `name`, `desc` (up to 6 lines), `cost`, `weapon_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `strreq`, `weight`, `limit`, `ac`, `dr`, `classes` and `abilities`.
+  - **Spells:** a new spell needs `like`. The fields are `name` (up to 29 characters), `short` (the command word, up to 5), `desc` (up to 2 lines of 50), `level`, `mana`, `energy`, `diff`, `duration` (rounds), `minval`, `maxval`, `levelcap`, `magery`, `magelvl`, `msgnum` (the cast texts' message) and `abilities`. A given `abilities` list replaces the copied spell's whole list; `{}` clears it. A lasting spell holds its slot only through an effect ability: a buff whose work is all in scripts can carry `Dodge` with a value range of 0. The ending line is the `DescMsg` message's first text.
   - **Shops:** `items` are added to the shop's free slots. A changed shop keeps its stock; a new shop (`like`) starts empty.
   - **Text blocks:** `sm.define.text{ replace = n }` replaces a stock block's whole text. `id` makes a new block.
   - **Help:** a topic with the same `words` as a stock topic replaces it.
@@ -94,9 +98,9 @@ sm.define.help{ words = 'War Mages', text = 'War Mages fight with weapon and spe
 
 Characters store their class and items by number, so a scripted record's number must never change.
 
-- `sm.id.item('throwing_axe')` returns the name's number. The first time a name is used, it gets a new one: classes from 16, items from 9000, shops from 900, text blocks and messages from 20000.
+- `sm.id.item('throwing_axe')` returns the name's number. The first time a name is used, it gets a new one: classes from 16, items from 9000, shops from 900, spells from 2000, text blocks and messages from 20000.
 - The numbers are kept in `scripts/ids.lock`. Commit that file with the scripts. A removed name keeps its number there, so it is never given to another record.
-- `sm.stock.item('long sword')` looks up a stock record by name, for any kind (`class`, `item`, `shop`, `text`, `message`). Two stock records with the same name are an error that lists their numbers; use the number then.
+- `sm.stock.item('long sword')` looks up a stock record by name, for any kind (`class`, `item`, `shop`, `spell`, `text`, `message`). Two stock records with the same name are an error that lists their numbers; use the number then.
 
 ### Packs
 

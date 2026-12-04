@@ -233,3 +233,58 @@ fn spell_handles() {
     assert_eq!(t.get::<i64>(6).unwrap(), 60);
     lua::stop();
 }
+
+/// A spell a script defines (`sm.define.spell`), put into the world as the start would, is
+/// learnt, cast and runs out like a stock one, with the ending line its message gives.
+#[test]
+fn a_defined_spell_is_cast_and_ends_with_its_own_line() {
+    let mut w = world();
+    w.script_setup = Some(Arc::new(ScriptSetup {
+        sources: vec![(
+            "glow.lua".into(),
+            "sm.define.message{ id = 'glow_end', texts = { 'Your glow fades.', '', '' } }
+             sm.define.spell{
+               id = 'glow', like = sm.stock.spell('starlight'), name = 'glow', short = 'glow',
+               duration = 5, mana = 2, minval = 0, maxval = 0,
+               -- a lasting spell needs an effect to hold its slot: a dodge of nothing
+               abilities = { { name = 'Dodge' }, { name = 'DescMsg', value = sm.id.message('glow_end') } },
+             }"
+            .into(),
+        )],
+        memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
+        lock: IdLock::default(),
+    }));
+    lua::define_into_world(&mut w).expect("the definitions apply");
+    lua::start(&mut w).expect("scripts start");
+    let glow = *w
+        .spells
+        .keys()
+        .find(|n| w.spells[n].shortnm == "glow")
+        .expect("the spell is in the world");
+    assert!(glow.0 >= 2000);
+    let id = druid(&mut w, "Thornwyn", 1);
+    plr(&mut w, id).spellbook[3] = glow;
+    plr(&mut w, id).spellcast = 200;
+    let mana = plr(&mut w, id).mana;
+    let said = run(&mut w, id, "cast glow");
+    assert_eq!(plr(&mut w, id).mana, mana - 2, "{said:?}");
+    let slot = plr(&mut w, id)
+        .spells
+        .iter()
+        .position(|&s| s == glow)
+        .unwrap_or_else(|| panic!("the spell is on the caster: {said:?}"));
+    assert_eq!(plr(&mut w, id).spellrnds[slot], 5);
+    lines(&mut w, id);
+    for _ in 0..5 {
+        silvermere_engine::spells::active::tick_player_spells(&mut w, id);
+    }
+    assert!(!plr(&mut w, id).spells.contains(&glow));
+    assert!(
+        lines(&mut w, id)
+            .iter()
+            .any(|l| l.contains("Your glow fades.")),
+        "the ending line"
+    );
+    lua::stop();
+}

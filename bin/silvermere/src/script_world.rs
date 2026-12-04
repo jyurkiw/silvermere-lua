@@ -58,6 +58,9 @@ pub fn stock_names(s: &WorldSnapshot) -> StockNames {
     for sh in &s.shops {
         names.add(Kind::Shop, i64::from(sh.number.0), &sh.name);
     }
+    for sp in &s.spells {
+        names.add(Kind::Spell, i64::from(sp.number.0), &sp.name);
+    }
     for t in &s.text_blocks {
         names.add(Kind::Text, i64::from(t.number.0), "");
     }
@@ -168,6 +171,7 @@ pub fn prepare(
         classes = defs.classes.len(),
         items = defs.items.len(),
         shops = defs.shops.len(),
+        spells = defs.spells.len(),
         texts = defs.texts.len(),
         help = defs.help.len(),
         "script definitions ready"
@@ -187,6 +191,7 @@ pub fn apply(sw: &ScriptWorld, snapshot: &mut WorldSnapshot) -> anyhow::Result<(
             classes: &mut snapshot.classes,
             items: &mut snapshot.items,
             shops: &mut snapshot.shops,
+            spells: &mut snapshot.spells,
             text_blocks: &mut snapshot.text_blocks,
             messages: &mut snapshot.messages,
         })
