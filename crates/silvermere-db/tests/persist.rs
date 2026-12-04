@@ -166,8 +166,9 @@ async fn outage_is_retried_and_status_flips() {
     test.close().await;
 }
 
-/// A write the database refuses (a room that does not exist) is skipped and counted; the
-/// writes around it still commit.
+/// A write the database refuses (the state of a monster it doesn't have) is skipped and
+/// counted; the writes around it still commit. (A room it doesn't have is a script pack's:
+/// its state is left out, not refused.)
 #[tokio::test]
 async fn refused_write_is_skipped_not_retried_forever() {
     let test = db().await;
@@ -176,6 +177,14 @@ async fn refused_write_is_skipped_not_retried_forever() {
     let db: Arc<silvermere_db::Db> = Arc::clone(test.db());
     let (persist, worker) = Persist::spawn(db, PersistConfig::default());
     persist.send(Write::RoomState(state(1, 5))).await.unwrap();
+    persist
+        .send(Write::MonsterState(silvermere_db::repo::MonsterState {
+            number: silvermere_types::ids::MonsterNo(9999),
+            curalive: 1,
+            killed_at: 0,
+        }))
+        .await
+        .unwrap();
     persist.send(Write::RoomState(state(999, 5))).await.unwrap();
     persist.send(Write::RoomState(state(2, 6))).await.unwrap();
     tokio::time::timeout(Duration::from_secs(30), persist.flush())

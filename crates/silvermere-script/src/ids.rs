@@ -33,16 +33,36 @@ pub enum Kind {
     Text,
     Message,
     Spell,
+    /// A map: a new map's number (`sm.id.map`).
+    Map,
+    /// A room: its map and number, kept as one lock number ([`room_number`]) and written
+    /// `map/room` in the file. Rooms are named with [`IdLock::assign_room`].
+    Room,
+}
+
+/// A room's map and number as one lock number: `map * ROOM_BASE + room`.
+pub const ROOM_BASE: i64 = 1_000_000;
+
+/// The lock number of room `room` on map `map`.
+pub fn room_number(map: u32, room: u32) -> i64 {
+    i64::from(map) * ROOM_BASE + i64::from(room)
+}
+
+/// The map and room of a room's lock number.
+pub fn room_key(n: i64) -> (u32, u32) {
+    ((n / ROOM_BASE) as u32, (n % ROOM_BASE) as u32)
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Class,
         Kind::Item,
         Kind::Shop,
         Kind::Text,
         Kind::Message,
         Kind::Spell,
+        Kind::Map,
+        Kind::Room,
     ];
 
     /// The kind's word in the lock file and in errors.
@@ -54,6 +74,8 @@ impl Kind {
             Kind::Text => "text",
             Kind::Message => "message",
             Kind::Spell => "spell",
+            Kind::Map => "map",
+            Kind::Room => "room",
         }
     }
 
@@ -68,6 +90,10 @@ impl Kind {
             Kind::Message => (20_000, 29_999),
             // a spell number is 16 bits; the stock ones end below 1400
             Kind::Spell => (2000, 9_999),
+            // maps 1-17 are the game's own and its add-ons'
+            Kind::Map => (18, 9_999),
+            // per map, from the map's first free number (`IdLock::assign_room`)
+            Kind::Room => (1, ROOM_BASE - 1),
         }
     }
 
@@ -158,10 +184,21 @@ impl IdLock {
                     "a name is lower-case letters, digits and _, after `pack:` for a pack's",
                 ));
             }
-            let number: i64 = number
-                .trim()
-                .parse()
-                .map_err(|_| bad("the number is not a number"))?;
+            let number: i64 = if kind == Kind::Room {
+                let (m, r) = number
+                    .trim()
+                    .split_once('/')
+                    .ok_or_else(|| bad("a room is `map/room`"))?;
+                match (m.trim().parse::<u32>(), r.trim().parse::<u32>()) {
+                    (Ok(m), Ok(r)) if r > 0 && i64::from(r) < ROOM_BASE => room_number(m, r),
+                    _ => return Err(bad("a room is `map/room`")),
+                }
+            } else {
+                number
+                    .trim()
+                    .parse()
+                    .map_err(|_| bad("the number is not a number"))?
+            };
             if let Some((other, _)) = lock
                 .names
                 .iter()
@@ -195,6 +232,13 @@ impl IdLock {
         wanted: Option<i64>,
         taken: &dyn Fn(Kind, i64) -> bool,
     ) -> Result<i64, IdError> {
+        if kind == Kind::Room {
+            return Err(IdError::Name {
+                kind,
+                name: name.into(),
+                problem: "a room is named on its map: sm.id.room(name, map)".into(),
+            });
+        }
         if !valid_lock_name(name) {
             return Err(IdError::Name {
                 kind,
@@ -239,6 +283,71 @@ impl IdLock {
         Ok(n)
     }
 
+    /// The room number of the room named `name` on map `map`: the one it has, else the next
+    /// free one on the map: `first_free` (the world's highest room there, plus 1), or above
+    /// every room the lock has given on the map.
+    pub fn assign_room(&mut self, name: &str, map: u32, first_free: u32) -> Result<u32, IdError> {
+        let problem = |p: String| IdError::Name {
+            kind: Kind::Room,
+            name: name.into(),
+            problem: p,
+        };
+        if !valid_lock_name(name) {
+            return Err(problem(
+                "a name is lower-case letters, digits and _, starting with a letter".into(),
+            ));
+        }
+        if let Some(n) = self.get(Kind::Room, name) {
+            let (m, r) = room_key(n);
+            if m != map {
+                return Err(problem(format!(
+                    "is on map {map} here, but ids.lock has it on map {m} (room {m}/{r})"
+                )));
+            }
+            return Ok(r);
+        }
+        let r = self.next_room(map, first_free);
+        if i64::from(r) >= ROOM_BASE {
+            return Err(IdError::Full {
+                kind: Kind::Room,
+                lo: 1,
+                hi: ROOM_BASE - 1,
+            });
+        }
+        self.names
+            .insert((Kind::Room, name.to_string()), room_number(map, r));
+        self.changed = true;
+        Ok(r)
+    }
+
+    /// The room number the next new room on map `map` gets: `first_free`, or above every
+    /// room the lock has given there.
+    pub fn next_room(&self, map: u32, first_free: u32) -> u32 {
+        let given = self
+            .names
+            .iter()
+            .filter(|((k, _), _)| *k == Kind::Room)
+            .map(|(_, &n)| room_key(n))
+            .filter(|(m, _)| *m == map)
+            .map(|(_, r)| r + 1)
+            .max()
+            .unwrap_or(1);
+        given.max(first_free).max(1)
+    }
+
+    /// The map number the next new map gets: the lowest in [`Kind::Map`]'s range that
+    /// neither the world (`taken`) nor the lock uses.
+    pub fn next_map(&self, taken: &dyn Fn(i64) -> bool) -> Option<i64> {
+        let (lo, hi) = Kind::Map.range();
+        (lo..=hi).find(|&n| {
+            !taken(n)
+                && !self
+                    .names
+                    .iter()
+                    .any(|((k, _), v)| *k == Kind::Map && *v == n)
+        })
+    }
+
     /// Moves the bare name's number to the pack's name `pack:local`, when the lock has the
     /// bare name and not yet the pack's: a loose script moved into a pack keeps its numbers.
     /// Returns whether it moved.
@@ -275,7 +384,12 @@ impl IdLock {
              # number here so it is never given to another record.\n",
         );
         for (k, n, v) in self.entries() {
-            out.push_str(&format!("{k} {n} = {v}\n"));
+            if k == Kind::Room {
+                let (m, r) = room_key(v);
+                out.push_str(&format!("{k} {n} = {m}/{r}\n"));
+            } else {
+                out.push_str(&format!("{k} {n} = {v}\n"));
+            }
         }
         out
     }

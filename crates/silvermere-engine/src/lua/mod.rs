@@ -167,6 +167,13 @@ pub fn define_into_world(world: &mut World) -> Result<(), String> {
         .collect();
     world.messages = messages.into_iter().map(|r| (r.number, r)).collect();
     world.rooms = rooms.into_iter().map(|r| (r.key, r)).collect();
+    // a script's new room gets its live record, as the world's own rooms have at load
+    for r in world.rooms.values() {
+        world
+            .room_state
+            .entry(r.key)
+            .or_insert_with(|| crate::world::RoomState::of(r));
+    }
     Ok(())
 }
 
@@ -184,8 +191,11 @@ pub fn start(world: &mut World) -> Result<(), String> {
     })
     .map_err(|e| e.to_string())?;
     let lua = vm.lua();
-    // sm.define, sm.id and sm.stock as at start; what they collect now is dropped
-    let collector = silvermere_script::define::install(lua, setup.lock.clone(), stock_names(world))
+    // sm.define, sm.id and sm.stock as at start; what they collect now is dropped. The
+    // world has the scripts' own rooms now.
+    let mut names = stock_names(world);
+    names.applied = true;
+    let collector = silvermere_script::define::install(lua, setup.lock.clone(), names)
         .map_err(|e| e.to_string())?;
     let prelude: Table = lua
         .load(api::PRELUDE)

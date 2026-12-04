@@ -292,6 +292,10 @@ pub struct World {
     /// The monster each monster a script set on another is attacking (`m:attack`): an
     /// owned monster on a wild one, or a wild one on an owned one ([`crate::monsters::owned`]).
     pub monster_targets: BTreeMap<ActiveMonsterId, ActiveMonsterId>,
+    /// The monster each player who owns monsters was last heard attacking
+    /// (`owner_attacks`). A monster leaving the world is forgotten here, so a new monster
+    /// given its number is a new target. Never saved.
+    pub owner_attacks_told: BTreeMap<SessionId, ActiveMonsterId>,
     /// The room hooks' state ([`crate::lua::rooms`]): the walk a `before_enter` hook has
     /// let through, the after-hooks waiting for the end of the event, the hook depth.
     pub room_hooks: crate::lua::rooms::RoomHookState,
@@ -441,6 +445,7 @@ impl World {
             owners: BTreeMap::new(),
             owned_left_behind: BTreeMap::new(),
             monster_targets: BTreeMap::new(),
+            owner_attacks_told: BTreeMap::new(),
             room_hooks: Default::default(),
             monster_bonuses: BTreeMap::new(),
             script_stuns: BTreeMap::new(),
@@ -949,73 +954,20 @@ pub fn top_entry(c: &Character) -> TopEntry {
 /// is zero, every string empty, every enum at its zero code, every flag off.
 pub mod blank {
     use silvermere_types::enums::{
-        Alignment, ArmourType, Currency, ExitType, GangHouse, Gender, GroupRole, ItemType, Magery,
-        MonsterAttackType, MonsterType, RoomType, WeaponClass, WeaponType, WornLocation,
+        Alignment, ArmourType, Currency, Gender, GroupRole, ItemType, Magery, MonsterAttackType,
+        MonsterType, WeaponClass, WeaponType, WornLocation,
     };
-    use silvermere_types::flags::RoomFlags;
     use silvermere_types::ids::{
-        ActiveMonsterId, ClassNo, ItemNo, MessageNo, MonsterNo, RaceNo, RoomId, RoomKey, ShopNo,
-        SpellNo, TextBlockNo,
+        ActiveMonsterId, ClassNo, ItemNo, MessageNo, MonsterNo, RaceNo, RoomId, RoomKey, SpellNo,
+        TextBlockNo,
     };
     use silvermere_types::records::{
-        Class, Coins, Exit, Item, KnownMonster, MonsterAttack, MonsterItem, MonsterSpell, Race,
-        Room, RoomItem,
-    };
-
-    const NO_ITEM: RoomItem = RoomItem {
-        item: ItemNo(0),
-        uses: 0,
-        count: 0,
+        Class, Coins, Item, KnownMonster, MonsterAttack, MonsterItem, MonsterSpell, Race, Room,
     };
 
     /// An all-zero room with `key`.
     pub fn clear_room(key: RoomKey) -> Room {
-        Room {
-            key,
-            name: String::new(),
-            desc: std::array::from_fn(|_| String::new()),
-            mapfile: String::new(),
-            exits: std::array::from_fn(|_| Exit {
-                target: RoomId(0),
-                kind: ExitType::from_code(0),
-                par1: 0,
-                par2: 0,
-                par3: 0,
-                par4: 0,
-            }),
-            monsters: [ActiveMonsterId(0); silvermere_types::sizes::NROOMMONS],
-            room_type: RoomType::from_code(0),
-            shopnum: ShopNo(0),
-            owner: String::new(),
-            minlevel: 0,
-            maxlevel: 0,
-            genmonster: MonsterNo(0),
-            light: 0,
-            ganghouse: GangHouse::from_code(0),
-            items: [NO_ITEM; silvermere_types::sizes::NROOMITEMS],
-            hiditems: [NO_ITEM; silvermere_types::sizes::NHIDITEMS],
-            coins: Coins::default(),
-            hidcoins: Coins::default(),
-            maxmonsters: 0,
-            mongroup: 0,
-            lastkill: 0,
-            flags: RoomFlags::empty(),
-            foundmask: 0,
-            deathroom: RoomId(0),
-            huproom: RoomId(0),
-            cmdtext: TextBlockNo(0),
-            regendelay: 0,
-            areamax: 0,
-            areacount: 0,
-            ctlroom: RoomId(0),
-            specmon: MonsterNo(0),
-            placed: [ItemNo(0); silvermere_types::sizes::NPLACED],
-            protmsg: TextBlockNo(0),
-            picktrap: 0,
-            roomspell: 0,
-            searchers: 0,
-            nummonsters: 0,
-        }
+        Room::blank(key)
     }
 
     /// An all-zero item with `number`.

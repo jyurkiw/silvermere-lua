@@ -723,7 +723,71 @@ pub struct Room {
     pub nummonsters: u8,
 }
 
+impl Exit {
+    /// No exit: target 0.
+    pub const NONE: Exit = Exit {
+        target: RoomId(0),
+        kind: ExitType::Normal,
+        par1: 0,
+        par2: 0,
+        par3: 0,
+        par4: 0,
+    };
+}
+
+impl RoomItem {
+    /// An empty item slot.
+    pub const NONE: RoomItem = RoomItem {
+        item: ItemNo(0),
+        uses: 0,
+        count: 0,
+    };
+}
+
 impl Room {
+    /// An all-zero room with `key`: no name, no exits, a Normal room.
+    pub fn blank(key: RoomKey) -> Room {
+        Room {
+            key,
+            name: String::new(),
+            desc: std::array::from_fn(|_| String::new()),
+            mapfile: String::new(),
+            exits: [Exit::NONE; NDIRS],
+            monsters: [ActiveMonsterId(0); NROOMMONS],
+            room_type: RoomType::Normal,
+            shopnum: ShopNo(0),
+            owner: String::new(),
+            minlevel: 0,
+            maxlevel: 0,
+            genmonster: MonsterNo(0),
+            light: 0,
+            ganghouse: GangHouse::None,
+            items: [RoomItem::NONE; NROOMITEMS],
+            hiditems: [RoomItem::NONE; NHIDITEMS],
+            coins: Coins::default(),
+            hidcoins: Coins::default(),
+            maxmonsters: 0,
+            mongroup: 0,
+            lastkill: 0,
+            flags: RoomFlags::empty(),
+            foundmask: 0,
+            deathroom: RoomId(0),
+            huproom: RoomId(0),
+            cmdtext: TextBlockNo(0),
+            regendelay: 0,
+            areamax: 0,
+            areacount: 0,
+            ctlroom: RoomId(0),
+            specmon: MonsterNo(0),
+            placed: [ItemNo(0); NPLACED],
+            protmsg: TextBlockNo(0),
+            picktrap: 0,
+            roomspell: 0,
+            searchers: 0,
+            nummonsters: 0,
+        }
+    }
+
     /// Byte layout of the `room` record.
     pub const LAYOUT: &'static Layout = &layout::ROOM;
     /// The `room` record length: 1528 bytes.

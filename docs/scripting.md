@@ -81,6 +81,9 @@ sm.define.text{ replace = 9468, text = '20:message 1434:lua gavel_or_nothing\n..
 sm.define.message{ id = 'greeting', texts = { 'Hello.', '', '' } }
 sm.define.help{ words = 'War Mages', text = 'War Mages fight with weapon and spell...' }
 sm.define.room{ change = { map = 1, room = 2150 }, room_type = 'Normal', minlevel = 0, maxlevel = 0 }
+sm.define.room{ id = 'road_1', map = sm.id.map('road'), name = 'The Old Trade Road',
+  desc = 'A rutted road runs west from the city gate.',
+  exits = { east = { map = 1, room = 47 }, west = 'road_2' } }
 ```
 
 - **What a definition is for:**
@@ -93,8 +96,9 @@ sm.define.room{ change = { map = 1, room = 2150 }, room_type = 'Normal', minleve
   - **Shops:** `items` are added to the shop's free slots. A changed shop keeps its stock; a new shop (`like`) starts empty.
   - **Text blocks:** `sm.define.text{ replace = n }` replaces a stock block's whole text. `id` makes a new block.
   - **Help:** a topic with the same `words` as a stock topic replaces it.
-  - **Rooms:** `change = { map = m, room = r }` changes a room of the world, by number (room names aren't unique). New rooms come later, with zones. The fields are:
-    - text: `name` (up to 52 characters), `desc` (up to 7 lines of 70; the lines not given are cleared), `mapfile` (up to 12 characters);
+  - **Rooms:** `change = { map = m, room = r }` changes a room of the world, by number (room names aren't unique). `id = 'name', map = m` makes a new room (see [New rooms and maps](#new-rooms-and-maps)). The fields are:
+    - text: `name` (up to 52 characters), `desc` (one paragraph, or a list of up to 7 lines of 70; the lines not given are cleared), `mapfile` (up to 12 characters);
+    - `exits`: `{ west = 'road_2', east = { map = 1, room = 47 }, north = false }`, below;
     - kind: `room_type` (`Normal`, `Shop`, `Arena`, `Lair`, `Hotel`, `Colliseum`, `Jail`, `Library`), `flags`, `light`, `shopnum`, `ganghouse` (`None`, `Red`, ... `Black`);
     - spawning: `mongroup`, `minlevel`, `maxlevel`, `genmonster`, `specmon`, `maxmonsters` (up to 15), `regendelay`, `areamax`, `ctlroom`;
     - spells and text: `roomspell`, `picktrap`, `cmdtext`, `protmsg`;
@@ -104,12 +108,36 @@ sm.define.room{ change = { map = 1, room = 2150 }, room_type = 'Normal', minleve
     `flags` is a list of `Protected`, `Patrol`, `Cleanup`, `EntrySpell` and `GangHouse`, and replaces those five; the game's own flags (owned, specific monster alive) are kept. A number naming another record (a shop, spell, text block, monster, item, or a room on the same map) must name one in the world or defined earlier; 0 clears it. Several changes to one room apply in load order, each over the last. The room's live state (its monsters, floor items, last kill) is never touched.
 - **Tags:** `tags = { 'thrown' }` puts script-only labels on a record. Hooks read them with `sm.item(n):has_tag('thrown')`.
 
+### New rooms and maps
+
+```lua
+local MAP = sm.id.map('old_trade_road')          -- 18 the first time, and kept
+sm.define.room{ id = 'road_1', map = MAP, name = 'The Old Trade Road',
+  desc = 'A rutted road runs west from the city gate. ...',
+  exits = { east = { map = 1, room = 47 }, west = 'road_2' } }
+sm.define.room{ change = { map = 1, room = 47 }, exits = { west = 'road_1' } }
+```
+
+- **A new map:** `sm.id.map('name')` gives the name a map number: the lowest from 18 up (maps 1-17 are the game's and its add-ons') that neither the world nor `ids.lock` uses. The lock keeps it, so the map keeps its number when other packs come and go.
+- **A new room:** `id` and `map` make a room, on a new map or one of the world's. Its number is kept in the lock as `room pack:road_1 = 18/1`: the next free number on the map, after the world's highest room there and every room the lock has given on it. `sm.id.room('road_1', map)` gives the number of a room a script defines, before or after the definition. A new room starts empty: no exits, monsters or spawning but what its definition gives.
+- **Reading the next numbers:** `sm.map.next()` is the map number the next new map would get, `sm.map.next_room(map)` the room number the next new room on `map` would get, and `sm.map.exists(map)` whether the world has the map. Reading takes nothing. They read the world as it is: when the scripts run again for play, their own maps and rooms are in it.
+- **Exits:** `exits` takes the directions by name, long or short (`north`/`n`, ... `northwest`/`nw`, `up`/`u`, `down`/`d`). Each is:
+  - a room's name, as `sm.id.room` takes it: a room some script defines with `id`;
+  - `{ map = m, room = r }`: a room of the world or a new one;
+  - `false`: no exit there.
+
+  An exit to a room on the same map is a plain exit. One to another map is a Map Change exit. Exits name only the way out of this room: give the other room its way back. Locked doors, keys and the other exit types are not covered yet.
+- **Descriptions:** a string `desc` is one paragraph. The definition breaks it into lines of up to 70 characters at the spaces, and a paragraph that needs more than 7 lines is an error. Don't indent: the game indents a description 4 spaces when it shows it, and joins its lines into one paragraph. A list of lines is kept as it is.
+- **Live state:** a new room's monsters, floor items and last kill last until the server stops. They aren't saved, since the database has no such room.
+- **Removing the pack:** its rooms are gone at the next start, and its changes to the world's rooms with them.
+
 ### Names and numbers
 
 Characters store their class and items by number, so a scripted record's number must never change.
 
 - `sm.id.item('throwing_axe')` returns the name's number. The first time a name is used, it gets a new one: classes from 16, items from 9000, shops from 900, spells from 2000, text blocks and messages from 20000.
 - The numbers are kept in `scripts/ids.lock`. Commit that file with the scripts. A removed name keeps its number there, so it is never given to another record.
+- Maps and rooms are named too, with `sm.id.map` and `sm.id.room` ([New rooms and maps](#new-rooms-and-maps)).
 - `sm.stock.item('long sword')` looks up a stock record by name, for any kind (`class`, `item`, `shop`, `spell`, `text`, `message`). Two stock records with the same name are an error that lists their numbers; use the number then.
 
 ### Packs
