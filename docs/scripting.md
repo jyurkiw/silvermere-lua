@@ -230,7 +230,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `p:extra_blow{ target, weapon, hit_pct, damage_pct, crit_add }`: one blow outside the round. Returns `{ outcome, damage, killed }`.
   - `p:counter{ ... }`: the same blow, made after the monster's attack ends.
 - **Monsters:** `sm.monster(id)`.
-  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `map`, `room`, `down`, `pinned`. A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
+  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `ac`, `dr`, `map`, `room`, `down`, `pinned`. A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
   - `m:knock_down(rounds)` and `m:stun(rounds)`: a stunned monster loses its rounds.
   - `m:damage{ amount, element, by }`:
     - `element` is one of `cold`, `fire`, `stone`, `poison`, `water` or `lightning`, cut by the monster's resistance.

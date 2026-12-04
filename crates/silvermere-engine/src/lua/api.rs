@@ -1250,6 +1250,8 @@ fn monster_field(
         "level" => int(i64::from(m.level)),
         "hp" => int(i64::from(m.hp)),
         "maxhp" => int(i64::from(m.maxhp)),
+        "ac" => int(i64::from(m.ac)),
+        "dr" => int(i64::from(m.dr)),
         "map" => int(i64::from(m.map.0)),
         "room" => int(i64::from(m.room.0)),
         "pinned" => w.active_monsters.is_pinned(m.number).into_lua(lua),
