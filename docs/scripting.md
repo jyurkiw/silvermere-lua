@@ -98,7 +98,8 @@ sm.define.room{ change = { map = 1, room = 2150 }, room_type = 'Normal', minleve
     - kind: `room_type` (`Normal`, `Shop`, `Arena`, `Lair`, `Hotel`, `Colliseum`, `Jail`, `Library`), `flags`, `light`, `shopnum`, `ganghouse` (`None`, `Red`, ... `Black`);
     - spawning: `mongroup`, `minlevel`, `maxlevel`, `genmonster`, `specmon`, `maxmonsters` (up to 15), `regendelay`, `areamax`, `ctlroom`;
     - spells and text: `roomspell`, `picktrap`, `cmdtext`, `protmsg`;
-    - `deathroom`, `huproom` and `placed` (up to 10 item numbers).
+    - `deathroom`, `huproom` and `placed` (up to 10 item numbers);
+    - hooks: `on = { before_enter = function(ctx, p) ... end, tick = ... }`, the room's own [room hooks](#room-hooks).
 
     `flags` is a list of `Protected`, `Patrol`, `Cleanup`, `EntrySpell` and `GangHouse`, and replaces those five; the game's own flags (owned, specific monster alive) are kept. A number naming another record (a shop, spell, text block, monster, item, or a room on the same map) must name one in the world or defined earlier; 0 clears it. Several changes to one room apply in load order, each over the last. The room's live state (its monsters, floor items, last kill) is never touched.
 - **Tags:** `tags = { 'thrown' }` puts script-only labels on a record. Hooks read them with `sm.item(n):has_tag('thrown')`.
@@ -211,6 +212,33 @@ These two hooks change the round the game makes. They don't replace it.
 
 The War Mage's Spellstrike is a `cast` hook: it prices the cast from `c.blow_energy`, moves the speed bonus to the cast chance and sets `c.then_melee`. The Armsman's Sweep is a `swing` hook on blow 1.
 
+### Room hooks
+
+A room hook runs when someone enters or leaves a room, and on the room's tick. Register one with `sm.room.on`, or with `on = { ... }` in the room's definition ([design/rooms.md](../design/rooms.md)):
+
+```lua
+-- the Newhaven arena: nobody above level 3 walks in
+sm.room.on('before_enter', { map = 1, rooms = { 2150 } }, function(ctx, p)
+  if p.level > 3 then return 'The arena master waves you away.' end
+end)
+```
+
+- **The filter** must name a map, `map = 1` or `maps = { 1, 2 }`, so no hook runs for the whole world. It may also give `rooms = { 2150, 2155 }`, `room_type = 'Lair'`, and `who = 'player'` or `who = 'monster'`. A hook runs only for a room every part of its filter takes.
+- **The events**, each called as `fn(ctx, who)`, where `who` is the player's or monster's handle:
+
+  | Event | When | Return |
+  |---|---|---|
+  | `before_enter` | before a player walks in; before any other arrival too (a teleport, a summons, `sm.room.move`, a respawn), with `ctx.forced` | `false` refuses a walk; a string refuses it with that line. A forced arrival can't be refused |
+  | `before_exit` | before a player walks out, ahead of the exit's own checks | as `before_enter` |
+  | `after_exit` | after the move, every way out | — |
+  | `after_enter` | after the move, every way in | — |
+  | `tick` | each combat round, once for each hooked room with a player or monster in it; `who` is nil. A `who` filter ticks only rooms with a player (or a monster) in them | — |
+
+- **`ctx`** has `event`; `room` (`{ map, room }`, the hooked room); `from` (on entering) or `to` (on leaving), the room on the other side; `how` (`"walk"`, `"teleport"`, `"death"` for the way out of the room a player died in, `"respawn"` into the death room); `forced`; `dir` (`before_exit`: `"north"`, ...); and `who = { kind, id }`.
+- **The after-hooks** run at the end of the event, after the lines and the room the move showed. A hook that moves someone sets off the hooks of the rooms involved in turn, and a chain of moves stops after 8 rounds, so two rooms that bounce a player between them can't hang the game.
+- **Tiers:** the enter and exit hooks run at Action tier, so they may spawn, cast and move; the tick runs at Event tier.
+- **Not yet:** monsters moving, spawning or leaving don't set off the enter and exit hooks (they're counted in the tick), and nor do login and logout. A teleport can't be refused: a room that must keep someone out moves them back from `after_enter`.
+
 ### Commands
 
 ```lua
@@ -277,7 +305,9 @@ A clause that returns `false` stops the line, as a failed check does.
   - `sm.room.monsters(map, room)`: handles for the room's **wild** monsters. Pets are their owners', so they're left out.
   - `sm.room.spawn(map, room, { group = n, minlevel = n, maxlevel = n })` spawns a wild monster from the area type `group` (left out: any) and the level band, as a room's own spawn does; `{ monster = n }` names one kind instead. It goes through the game's generator, so the room's `maxmonsters`, its controlling room's area limit and the kind's alive limit still apply, and so does the room's regeneration delay unless `no_delay = true` (as an Arena room spawns). Returns the monster's handle, or nil when nothing was made. A spec with neither `monster` nor a `maxlevel` above 0 is an error. An Action-tier call.
   - `sm.room.cast(map, room, spell, target)`: the room casts spell `spell` on a player or monster in it, as a stock room spell does: the target's resistance, items that negate the spell, the strength rolled between the spell's minimum and maximum, the messages and the effects. Returns false when the target isn't in that room or there's no such spell or room. An Action-tier call.
-  - A room the world doesn't have has nobody in it, and nothing spawns or casts there.
+  - `sm.room.move(map, room, p)` moves the player there as a teleport does: the one they drag is let go, their followers stop following, and they see the room. Returns false when the room or player isn't there, or the move was stopped (a sysop's jail). An Action-tier call, and an error in a `before_enter` or `before_exit` hook: refuse the move there, or move the player from `after_enter`.
+  - `sm.room.on(event, filter, fn)` registers a [room hook](#room-hooks).
+  - A room the world doesn't have has nobody in it, and nothing spawns, casts or moves there.
 - **Records:**
   - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.
   - `sm.spell(n)`: `name`, `short`, `energy`, `mana`, `diff`, `level`, `type`, `target`, `element`, `damages`.
@@ -303,7 +333,7 @@ A clause that returns `false` stops the line, as a failed check does.
 | `owner`, `pets`, `level_value`, `target`, `bonus` | Blow |
 | `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop`, `anger`, `heal`, `set_display_name`, `set_bonus` | Action |
 | `sm.room.players`, `sm.room.monsters` | Blow |
-| `sm.room.spawn`, `sm.room.cast` | Action |
+| `sm.room.spawn`, `sm.room.cast`, `sm.room.move` | Action |
 
 ### Owned monsters
 
