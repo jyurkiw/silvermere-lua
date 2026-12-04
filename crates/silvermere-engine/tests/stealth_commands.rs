@@ -524,20 +524,6 @@ fn friendly_and_charmed_monsters_do_not_stop_a_hide() {
 }
 
 #[test]
-fn a_pet_does_not_stop_a_hide() {
-    let mut w = world();
-    let a = aldric(&mut w);
-    let m = spawn(&mut w, 1, HALL);
-    assert!(silvermere_engine::monsters::owned::set_owner(
-        &mut w,
-        m,
-        Some(a)
-    ));
-    let out = run(&mut w, a, "hide");
-    assert_eq!(out, format!("{NORMAL}{CLR}Attempting to hide...\r\n"));
-}
-
-#[test]
 fn a_monster_held_back_by_an_item_makes_the_room_safe_carried_or_not() {
     let mut w = world();
     let a = aldric(&mut w);

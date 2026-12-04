@@ -1259,3 +1259,92 @@ fn heal_needs_a_whole_number_and_the_action_tier() {
     );
     lua::stop();
 }
+
+// --- monster_may_attack: a pack holds a monster back --------------------------------------
+
+mod may_attack {
+    use crate::combat_flow::{ARENA, kang, spawn, world};
+
+    use silvermere_engine::World;
+    use silvermere_engine::combat::monster_could_attack;
+    use silvermere_engine::lua;
+    use silvermere_engine::monsters::owned::set_owner;
+    use silvermere_engine::movement::move_user::give_monsters_a_free_attack;
+    use silvermere_types::enums::{Alignment, MessageLevel};
+    use silvermere_types::ids::{ActiveMonsterId, SessionId};
+
+    use super::{RAT, scripted};
+
+    /// Pets are held back, and each question is noted. Another pack's hook lets everything
+    /// through: one `false` is enough.
+    const PACK: &str = "
+        asked = {}
+        sm.on('monster_may_attack', function(m, p, why)
+          asked[#asked + 1] = why .. ':' .. p.name
+          if m:owner() ~= nil then return false end
+        end)
+        sm.on('monster_may_attack', function() return true end)
+    ";
+
+    fn asked() -> Vec<String> {
+        lua::host().unwrap().global("asked").unwrap()
+    }
+
+    /// An evil rat that always takes its swing, owned by `owner` when given.
+    fn rat(w: &mut World, n: u16, owner: Option<SessionId>) -> ActiveMonsterId {
+        let m = spawn(w, RAT, ARENA, n);
+        let mon = w.active_monsters.peek_mut(m).unwrap();
+        mon.followpct = 100;
+        mon.alignment = Alignment::ChaoticEvil;
+        mon.friendly = 0;
+        if owner.is_some() {
+            assert!(set_owner(w, m, owner));
+        }
+        m
+    }
+
+    fn attackers(w: &World, id: SessionId) -> i32 {
+        w.session(id).unwrap().player().unwrap().attackers
+    }
+
+    #[test]
+    fn with_no_hook_an_evil_pet_takes_the_free_swing_at_its_owner() {
+        let mut w = world();
+        let k = kang(&mut w, "Kasimir", MessageLevel::High);
+        rat(&mut w, 1, Some(k));
+        give_monsters_a_free_attack(&mut w, k);
+        assert_eq!(attackers(&w, k), 1, "the stock rules alone");
+    }
+
+    #[test]
+    fn a_monster_held_back_takes_no_free_swing_and_the_next_may() {
+        let mut w = world();
+        scripted(&mut w, PACK);
+        let k = kang(&mut w, "Kasimir", MessageLevel::High);
+        let other = kang(&mut w, "Devin", MessageLevel::High);
+        rat(&mut w, 1, Some(k));
+        rat(&mut w, 2, Some(other));
+        give_monsters_a_free_attack(&mut w, k);
+        assert_eq!(attackers(&w, k), 0, "neither pet swings");
+        assert_eq!(asked(), ["free:Kasimir", "free:Kasimir"]);
+        // a wild one after them still does
+        rat(&mut w, 3, None);
+        give_monsters_a_free_attack(&mut w, k);
+        assert_eq!(attackers(&w, k), 1);
+        lua::stop();
+    }
+
+    #[test]
+    fn a_monster_held_back_doesnt_count_for_hide_and_sneak() {
+        let mut w = world();
+        let k = kang(&mut w, "Kasimir", MessageLevel::High);
+        rat(&mut w, 1, Some(k));
+        assert!(monster_could_attack(&mut w, k), "the stock rules alone");
+        scripted(&mut w, PACK);
+        assert!(!monster_could_attack(&mut w, k));
+        assert_eq!(asked(), ["watching:Kasimir"]);
+        rat(&mut w, 2, None);
+        assert!(monster_could_attack(&mut w, k), "a wild one would");
+        lua::stop();
+    }
+}

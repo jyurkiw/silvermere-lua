@@ -51,7 +51,7 @@ also stops the server's start, naming the file.
   | Tier | Budget | Used by |
   |---|---|---|
   | Blow | 10,000 | `fighter`, `blow`, `monster_choice` |
-  | Action | 100,000 | commands, `can_use`, `counter`, `cast`, `swing` |
+  | Action | 100,000 | commands, `can_use`, `monster_may_attack`, `counter`, `cast`, `swing` |
   | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `level_changed`, `rested`, `lua` clauses |
   | Load | 10,000,000 | loading a file |
 
@@ -183,6 +183,7 @@ silvermere scripts remove armsman
 | `owner_attacks` | player who owns monsters, the monster they started attacking | — (Action tier) |
 | `owner_attacked` | player who owns monsters, the monster attacking them (each round) | — (Action tier) |
 | `owner_died` | player who owns monsters, a list of their monsters | — (before they wake elsewhere) |
+| `monster_may_attack` | monster, player, `"free"` or `"watching"` | `false` holds the monster back; anything else leaves it to the game's rules ([fighting](#fighting)) |
 | `pet_refuses` | player, owned monster, `"attack"`, `"cast"`, `"rob"`, `"use"` or `"give"` | a string: the line the player is told instead of the engine's ([players and pets](#players-and-pets)) |
 | `pet_left_behind` | owned monster, owner or nil | `true` keeps it where it is; otherwise it's despawned ([owned monsters](#owned-monsters)) |
 | `rested` | resting player, on each rest heal tick (every 21 seconds while resting, hurt or not) | — |
@@ -365,6 +366,11 @@ A pet is on its owner's side. The engine never picks a pet's target: the pack do
 
 - `m:attack(target)` sets a monster on another in its room, and `m:stop()` clears it. Exactly one of the two must be owned: a pet attacks wild monsters, and a script may set a wild monster on a pet. Two wild monsters, two pets of one owner, and two owners' pets can't fight, so a monster that comes to be owned stops fighting monsters, and any set on it stop too. Returns whether it was set. `m:target()` is the monster it's set on, while that's in its room.
 - Each combat round, a monster set on another makes a full round of blows on it, as a monster does on a player: its attack slots (normal attacks only), its energy, the `fighter` and `blow` hooks with a monster handle at both ends, damage shields, and a line to the room for each blow.
+- **Its own attacks.** The engine doesn't stop a pet attacking players outside its target. Two stock rules can set any monster on a player, and a pack answers both with `monster_may_attack(monster, player, why)`; returning `false` holds the monster back:
+  - `"free"`: the free swing a monster may take at a player walking out of the room. A monster held back is skipped, and the next in the room may swing instead.
+  - `"watching"`: HIDE, SNEAK, CLOSE and LOCK ask whether a monster in the room would attack the player. One held back doesn't count.
+
+  Without such a hook, a pet with an evil alignment takes the free swing at its own owner.
 - **Fighting back.** A wild monster's stock choice of target is made among the players it sees and the pets attacking it, so a pet gets hurt.
 - **Kills.** A monster a pet kills is its owner's kill: their experience (shared as usual with players fighting it), the coins shown to them, and `monster_loot(monster, owner, pet)`. A pet that dies leaves nothing: no drops, no experience, no `monster_loot`; `pet_died(pet, killer)` runs instead. Either way, nothing stays set on the dead monster.
 
