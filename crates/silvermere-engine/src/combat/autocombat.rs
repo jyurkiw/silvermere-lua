@@ -193,6 +193,7 @@ pub fn forget(world: &mut World, id: SessionId) {
         .ring
         .retain(|r| *r != RingItem::Session(id));
     world.autocombat.entries.remove(&id);
+    world.owner_attacks_told.remove(&id);
 }
 
 /// The entry takes the target, the move `mv` (the attack in progress) and the spell, and
@@ -205,7 +206,6 @@ pub fn engage(
     spell: Option<SpellNo>,
 ) {
     let ac = &mut world.autocombat;
-    let was = ac.entry(id).target;
     *ac.entry_mut(id) = Entry {
         target,
         mv,
@@ -213,12 +213,15 @@ pub fn engage(
         spell: spell.unwrap_or(SpellNo(0)),
     };
     ac.ring.push_back(RingItem::Session(id));
-    // a new target for a player who owns monsters: the pack hears it (design/pets.md)
+    // a new target for a player who owns monsters: the pack hears it (design/pets.md).
+    // New against what the pack was last told, not the entry: the entry keeps a dead
+    // monster's number, and a monster spawned later may be given it.
     if let Some(AutoTarget::Monster(m)) = target
-        && was != target
+        && world.owner_attacks_told.get(&id) != Some(&m)
         && crate::lua::has_hooks("owner_attacks")
         && !crate::monsters::owned::owned_by(world, id).is_empty()
     {
+        world.owner_attacks_told.insert(id, m);
         crate::lua::on_owner_attacks(world, id, m);
     }
 }
