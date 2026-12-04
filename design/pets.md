@@ -185,6 +185,10 @@ Each step is a small PR with its own tests.
 ## Later
 
 - **Players attacking pets**, and pets attacking players.
+  When pets can kill players, the attacker's side of PvP (the level range and evil points,
+  today checked only for a player's own attack) must be applied for the pet's owner. A death
+  in a safe Colliseum already costs nothing whoever lands the blow. See
+  [rooms.md](rooms.md#pets-and-pvp).
 - **Water creatures**: a pet that keeps to water rooms, and a limited item that lets it
   "swim through the air". For now fish follow their owners anywhere.
 - **Pets with gear or an inventory.**
