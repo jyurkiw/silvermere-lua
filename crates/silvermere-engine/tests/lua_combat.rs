@@ -423,3 +423,99 @@ fn a_player_handle_reads_the_target_and_the_pronoun() {
     assert_eq!(look(&mut w).0, i64::from(rat.0));
     lua::stop();
 }
+
+/// `struck` hears each blow of the player's round that landed, at the action tier: a hook
+/// deals elemental damage of its own and says so after the hit's line.
+#[test]
+fn a_struck_hook_adds_damage_after_each_landed_blow() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "struck = 0
+         sm.on('fighter', function(att, def, a, d, mv)
+           if att.name == 'Kasimir' then a.hit_pct = 1000 end
+         end)
+         sm.on('blow', function(att, def, b)
+           if att.name == 'Kasimir' and b.outcome == 'hit' then b.damage = 1 end
+         end)
+         sm.on('struck', function(p, m, b, mv)
+           struck = struck + 1
+           assert(b.damage == 1 and b.critical ~= nil and mv == 'attack')
+           local d = m:damage{ amount = 2, element = 'fire', by = p }
+           p:tell('Your strike burns ' .. m.name .. ' for ' .. d .. '!')
+         end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    w.active_monsters.peek_mut(rat).unwrap().hp = 100;
+    lines(&mut w, k);
+    round(&mut w, k, rat);
+    let struck: i64 = lua::host().unwrap().global("struck").unwrap();
+    assert!(struck >= 1);
+    assert_eq!(
+        i64::from(100 - rat_hp(&w, rat)),
+        3 * struck,
+        "1 a hit and 2 burning"
+    );
+    let said = lines(&mut w, k);
+    let burns: Vec<usize> = said
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("Your strike burns"))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(burns.len() as i64, struck, "{said:?}");
+    assert!(burns[0] > 0, "after the hit's line: {said:?}");
+    lua::stop();
+}
+
+/// A monster the hook's damage kills is the round's kill: its experience goes to the
+/// player, the round ends there and auto-combat doesn't go on against it.
+#[test]
+fn a_struck_hook_that_kills_ends_the_round() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "struck = 0
+         sm.on('fighter', function(att, def, a, d, mv)
+           if att.name == 'Kasimir' then a.hit_pct = 1000 end
+         end)
+         sm.on('blow', function(att, def, b)
+           if att.name == 'Kasimir' and b.outcome == 'hit' then b.damage = 1 end
+         end)
+         sm.on('struck', function(p, m, b)
+           struck = struck + 1
+           m:damage{ amount = 9999, element = 'fire', by = p }
+         end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let exp = w.session(k).unwrap().player().unwrap().exp;
+    let last = round(&mut w, k, rat);
+    assert!(!alive(&w, rat));
+    // the round's last blow is the killing hit
+    assert!(
+        matches!(last, Some(silvermere_rules::combat::Outcome::Hit { .. })),
+        "{last:?}"
+    );
+    let struck: i64 = lua::host().unwrap().global("struck").unwrap();
+    assert_eq!(struck, 1, "no blow after the kill");
+    assert!(w.session(k).unwrap().player().unwrap().exp > exp);
+    assert!(!w.autocombat.queued(k), "nothing left to fight");
+    lua::stop();
+}
+
+#[test]
+fn a_struck_hook_that_changes_nothing_leaves_the_fight_roll_for_roll() {
+    let mut stock = world();
+    stock.rng = silvermere_engine::SeededRng::new(11);
+    let a = fight(&mut stock, 12);
+    let mut w = world();
+    w.rng = silvermere_engine::SeededRng::new(11);
+    scripted(&mut w, "n = 0 sm.on('struck', function() n = n + 1 end)");
+    let b = fight(&mut w, 12);
+    assert_eq!(a, b);
+    let n: i64 = lua::host().unwrap().global("n").unwrap();
+    assert!(n > 0);
+    lua::stop();
+}
