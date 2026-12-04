@@ -3086,6 +3086,7 @@ pub fn cast_monster_target(
                     }
                 }
                 let rolled = roll_amount(&spl, caster.level, &mut world.rng);
+                world.cast_roll = Some(rolled);
                 let power = (i64::from(rolled) * i64::from(100 - resval) / 100) as i32;
                 let mut state = CastState::new();
                 for slot in effects.iter() {
