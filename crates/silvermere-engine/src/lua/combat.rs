@@ -181,6 +181,29 @@ pub fn after_blow(
     out
 }
 
+/// `struck(player, monster, b, move)`: a player's blow in their round landed and was told,
+/// and the monster lives (`b.damage`, `b.critical`). At the action tier, so a hook may deal
+/// damage of its own (`m:damage`), with its own line. True when the monster died of it.
+pub fn struck(
+    world: &mut World,
+    id: SessionId,
+    mon: ActiveMonsterId,
+    mv: Move,
+    damage: i32,
+    critical: bool,
+) -> bool {
+    if !has_hooks("struck") {
+        return false;
+    }
+    fire(world, "struck", Tier::Action, |h, lua| {
+        let t = lua.create_table()?;
+        t.set("damage", damage)?;
+        t.set("critical", critical)?;
+        (h.player(id)?, h.monster(mon)?, t, move_name(mv)).into_lua_multi(lua)
+    });
+    world.active_monsters.peek(mon).is_none_or(|m| m.hp <= 0)
+}
+
 /// `monster_choice(monster, player)`: what scripts add to the odds of `mon` attacking the
 /// player on `target` this round (the sum of every hook's number).
 pub fn monster_draw(world: &mut World, mon: ActiveMonsterId, target: SessionId) -> i32 {

@@ -161,6 +161,7 @@ silvermere scripts remove armsman
 | `can_use` | player, item number, `"wear"` or `"wield"` | `false` refuses with the stock line; a string refuses with that line |
 | `fighter` | attacker, defender, `a`, `d`, move | change `a` and `d` in place (below) |
 | `blow` | attacker, defender, `b`, move | set `b.damage` to change a hit's damage. A hit brought to 0 becomes one the armour stopped |
+| `struck` | player, monster, `b`, move | � (a blow of the player's round landed, was told and left the monster alive; Action tier, so `m:damage` may follow it with a line of its own) |
 | `monster_choice` | monster, player | a number added to the odds of the monster attacking that player |
 | `counter` | player, monster, outcome, damage, killed | — (a counter queued with `p:counter{}` was made) |
 | `cast` | player, target or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
@@ -179,6 +180,7 @@ silvermere scripts remove armsman
 
 - **The attacker and defender** are player or monster handles. `move` is the blow's kind in lower case (`"attack"`, `"backstab"`, `"kick"`, ...).
 - **`fighter`'s `a` and `d`** hold the numbers the blow is rolled from: `av`, `dv`, `defalign`, `dr`, `energy`, `mindmg`, `maxdmg`, `dodge`, `crit`, `defmod`, `hit_pct` (added to the hit chance, which stays within 10–99) and `fast_bonus`.
+- **`struck`'s `b`** has the hit's `damage` and `critical`. Damage that kills the monster ends the round as the blow's own kill would.
 - **`blow`'s `b`** has `outcome` (`"hit"`, `"miss"`, `"dodged"`, `"nodamage"`), `damage` and `critical`.
 
 ### Changing a round: `cast` and `swing`

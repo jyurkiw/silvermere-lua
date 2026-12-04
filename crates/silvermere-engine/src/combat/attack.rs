@@ -651,6 +651,14 @@ pub fn attack_user_monster(
                     }
                 }
             }
+            // scripts on a landed blow (a weapon's flames); their damage may kill
+            if !killed {
+                let critical = matches!(res.outcome, Outcome::Hit { critical: true, .. });
+                if crate::lua::combat::struck(world, id, monnum, mv, damage, critical) {
+                    done = true;
+                    killed = true;
+                }
+            }
             // did a shield kill the player?
             if hurt != 0 && check_kill_user(world, id).died() {
                 hurt = 2;
