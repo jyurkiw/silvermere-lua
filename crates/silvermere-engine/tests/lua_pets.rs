@@ -724,6 +724,56 @@ fn a_wild_monster_fights_back_at_a_pet() {
 }
 
 #[test]
+fn a_monster_given_a_dead_ones_number_is_a_new_target() {
+    use silvermere_engine::combat::{AutoTarget, engage_autocombat};
+    use silvermere_engine::monsters::active::remove_active_monster;
+    use silvermere_rules::combat::Move;
+    let mut w = world();
+    let (k, _pet, first) = pet_and_kobold(&mut w);
+    engage_autocombat(&mut w, k, AutoTarget::Monster(first), Move::Attack);
+    remove_active_monster(&mut w, first, true);
+    // the next monster takes the freed number, and the entry still has it
+    let second = spawn(&mut w, KOBOLD, ARENA, 2);
+    assert_eq!(second, first, "the fixture hands the number out again");
+    assert_eq!(
+        w.autocombat.entry(k).target,
+        Some(AutoTarget::Monster(first))
+    );
+    engage_autocombat(&mut w, k, AutoTarget::Monster(second), Move::Attack);
+    let h = heard(&w);
+    assert_eq!(
+        h.iter()
+            .filter(|x| *x == "owner_attacks:kobold thief")
+            .count(),
+        2,
+        "{h:?}"
+    );
+    lua::stop();
+}
+
+#[test]
+fn a_session_given_out_again_starts_with_nothing_heard() {
+    use silvermere_engine::combat::autocombat::forget;
+    use silvermere_engine::combat::{AutoTarget, engage_autocombat};
+    use silvermere_rules::combat::Move;
+    let mut w = world();
+    let (k, _pet, kobold) = pet_and_kobold(&mut w);
+    engage_autocombat(&mut w, k, AutoTarget::Monster(kobold), Move::Attack);
+    // the session leaves for good; the next player on its id fights the same monster
+    forget(&mut w, k);
+    engage_autocombat(&mut w, k, AutoTarget::Monster(kobold), Move::Attack);
+    let h = heard(&w);
+    assert_eq!(
+        h.iter()
+            .filter(|x| *x == "owner_attacks:kobold thief")
+            .count(),
+        2,
+        "{h:?}"
+    );
+    lua::stop();
+}
+
+#[test]
 fn owners_hear_their_fights() {
     use silvermere_engine::combat::{AutoTarget, engage_autocombat};
     use silvermere_rules::combat::Move;
