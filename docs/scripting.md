@@ -164,6 +164,7 @@ silvermere scripts remove armsman
 | `monster_choice` | monster, player | a number added to the odds of the monster attacking that player |
 | `counter` | player, monster, outcome, damage, killed | — (a counter queued with `p:counter{}` was made) |
 | `cast` | player, target or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
+| `cast_done` | player, target or nil, spell number, `r` | � (after the cast went off, below; Action tier) |
 | `swing` | player, monster, blow number (1, 2, ...) | `false` ends the auto-combat round before this blow, with its energy spent |
 | `monster_loot` | monster, killer or nil, pet or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`). A pet's kill names its owner as the killer, and the pet third |
 | `pet_died` | owned monster, killer (a monster, a player) or nil | — |
@@ -191,6 +192,9 @@ These two hooks change the round the game makes. They don't replace it.
   - For reading: `c.auto` (an auto-combat cast), `c.at` (`"monster"`, `"player"`, `"room"`, `"item"`), `c.blow_energy` and `c.fast_bonus` (what the player's next weapon blow would cost, and the critical chance its speed adds).
   - Returning `false` cancels the cast with nothing spent. In auto-combat at a monster, the round is a melee round instead; by hand, the cast is refused without a word, so the script says why.
   - Each hook gets its own `c`, and their changes add up in the order the hooks registered.
+- **`cast_done`** fires after a player's own cast went off, by hand or in auto-combat: a success, a failed roll or a resist. It doesn't fire for a cast that was refused or cancelled, for a hand cast that only started auto-combat (the cast comes in its round), or for item and chained casts.
+  - `r.outcome`: `"success"` (the full mana was spent) or `"failed"`.
+  - `r.damage`: the hit points a monster target lost; `r.killed`: whether the target died (its handle can't be read then); `r.auto`: an auto-combat cast.
 - **`swing`** fires before each weapon blow of a player's auto-combat round at a monster. Returning `false` ends the round there, with its energy spent: a script makes blows of its own (`p:extra_blow`) and returns `false` to have them be the round.
 
 The War Mage's Spellstrike is a `cast` hook: it prices the cast from `c.blow_energy`, moves the speed bonus to the cast chance and sets `c.then_melee`. The Armsman's Sweep is a `swing` hook on blow 1.
@@ -231,6 +235,8 @@ A clause that returns `false` stops the line, as a failed check does.
     - `p:give(item)`: to the pack, or to the floor when the pack is full. Returns `'pack'`, `'floor'`, or `'none'` for a limited item with no copy free.
     - `p:monsters_here()`: monster handles for the player's room.
     - `p:pets()`: handles for the monsters the player owns ([below](#owned-monsters)).
+    - `p:has_spell(n)`: the rounds lasting spell `n` has left on the player, or nil.
+    - `p:add_mana(n)`: mana back, never above the most. Returns what was given. An Action-tier call.
     - `p:set_mod(name, value)` and `p:mod(name)`: standing changes, such as `'resist'`, the player's resistance to spell damage.
 - **Players in combat:**
   - `p:extra_blow{ target, weapon, hit_pct, damage_pct, crit_add }`: one blow outside the round. Returns `{ outcome, damage, killed }`.

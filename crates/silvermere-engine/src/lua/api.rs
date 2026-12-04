@@ -66,6 +66,15 @@ function Monster.damage(m, spec)
   return op('damage', rawget(m, 'id'), spec.amount or 0, spec.element, by)
 end
 
+function Player.has_spell(p, n)
+  if math.type(n) ~= 'integer' then error('p:has_spell(spell number)', 2) end
+  return op('spell_rounds', rawget(p, 'id'), n)
+end
+function Player.add_mana(p, amount)
+  if math.type(amount) ~= 'integer' or amount < 0 then error('p:add_mana(whole number, 0 or more)', 2) end
+  return op('add_mana', rawget(p, 'id'), amount)
+end
+
 function Monster.heal(m, amount)
   if math.type(amount) ~= 'integer' or amount < 0 then error('m:heal(whole number, 0 or more)', 2) end
   return op('monster_heal', rawget(m, 'id'), amount)
@@ -425,9 +434,9 @@ fn tier_needed(op: &str) -> Tier {
         | "monster_owner" | "player_pets" | "monster_target" | "monster_bonus"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
-        "spell_get" | "item_available" => Tier::Blow,
+        "spell_get" | "item_available" | "spell_rounds" => Tier::Blow,
         "give_item" | "drop_item" => Tier::Action,
-        "monster_heal" => Tier::Action,
+        "monster_heal" | "add_mana" => Tier::Action,
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
@@ -571,6 +580,30 @@ impl Host for EngineHost<'_> {
                     super::combat::knock_down(w, n, rounds);
                 }
                 ().into_lua_multi(lua)
+            }
+            "spell_rounds" => {
+                let id = session_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                let rounds = i16::try_from(n).ok().and_then(|n| {
+                    let p = crate::combat::player(w, id)?;
+                    let i = p.spells.iter().position(|s| s.0 == n && n != 0)?;
+                    Some(i64::from(p.spellrnds[i]))
+                });
+                rounds.into_lua_multi(lua)
+            }
+            "add_mana" => {
+                let id = session_arg(lua, &args, op)?;
+                let amount: i64 = arg(lua, &args, 1, op)?;
+                let amount = amount.clamp(0, i64::from(i16::MAX)) as i16;
+                let Some(p) = crate::combat::player_mut(w, id) else {
+                    return 0.into_lua_multi(lua);
+                };
+                let before = p.mana;
+                let max = i16::try_from(p.maxmana).unwrap_or(i16::MAX);
+                if p.mana < max {
+                    p.mana = p.mana.saturating_add(amount).min(max);
+                }
+                i64::from(p.mana - before).into_lua_multi(lua)
             }
             "monster_heal" => {
                 let n = monster_arg(lua, &args, op)?;
