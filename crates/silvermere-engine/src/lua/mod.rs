@@ -287,6 +287,24 @@ pub fn on_monster_loot(
     });
 }
 
+/// An owned monster couldn't follow its owner: `pet_left_behind(pet, owner)` hooks, the
+/// owner nil when they aren't in the game. True when a hook returned true: keep it.
+pub fn on_pet_left_behind(
+    world: &mut World,
+    pet: silvermere_types::ids::ActiveMonsterId,
+    owner: Option<crate::SessionId>,
+) -> bool {
+    fire(world, "pet_left_behind", Tier::Event, |h, lua| {
+        let o = match owner {
+            Some(id) => h.player(id)?,
+            None => Value::Nil,
+        };
+        (h.monster(pet)?, o).into_lua_multi(lua)
+    })
+    .into_iter()
+    .any(|v| v == Value::Boolean(true))
+}
+
 /// A player entered the game: `login` hooks, with the player.
 pub fn on_login(world: &mut World, id: crate::SessionId) {
     fire(world, "login", Tier::Event, |h, lua| {

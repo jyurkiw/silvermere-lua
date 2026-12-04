@@ -244,7 +244,7 @@ pub fn move_monster(
 
 /// The departure line for the room left and the arrival line for the room entered, then
 /// the noise next door.
-fn announce(
+pub(crate) fn announce(
     world: &mut World,
     name: &str,
     from: RoomKey,

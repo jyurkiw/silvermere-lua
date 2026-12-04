@@ -877,6 +877,8 @@ impl<C: Clock, R: Rng> Engine<C, R> {
     /// outputs (echo, char mode, close, events, persistence). Sessions that logged off
     /// during the event leave last, after their final write and `Close`.
     pub fn flush(&mut self) {
+        // owned monsters catch up with owners moved during the event (`monsters::owned`)
+        crate::monsters::owned::catch_up(&mut self.world);
         for out in std::mem::take(&mut self.world.outbox_first) {
             let _ = self.outputs.send(out);
         }

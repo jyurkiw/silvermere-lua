@@ -3412,6 +3412,16 @@ perfect_stealth
   palette 1: \x1b[0;37;40mPERFECT STEALTH\r\n
   palette 2: \x1b[0;37;40mPERFECT STEALTH\r\n
   palette 3: \x1b[0;37;40mPERFECT STEALTH\r\n
+pet_follows_in
+  palette 0: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m follows Devin into the room.\r\n
+  palette 1: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m follows Devin into the room.\r\n
+  palette 2: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m follows Devin into the room.\r\n
+  palette 3: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m follows Devin into the room.\r\n
+pet_hurries_after
+  palette 0: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m hurries after Devin.\r\n
+  palette 1: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m hurries after Devin.\r\n
+  palette 2: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m hurries after Devin.\r\n
+  palette 3: \x1b[79D\x1b[K\x1b[1;33mgiant rat\x1b[0;32m hurries after Devin.\r\n
 picked_up_coins
   palette 0: \x1b[79D\x1b[K\x1b[0;37;40mYou picked up 9 copper farthings\r\n
   palette 1: \x1b[79D\x1b[K\x1b[0;37;40mYou picked up 9 copper farthings\r\n

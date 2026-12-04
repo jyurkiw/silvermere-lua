@@ -52,7 +52,7 @@ also stops the server's start, naming the file.
   |---|---|---|
   | Blow | 10,000 | `fighter`, `blow`, `monster_choice` |
   | Action | 100,000 | commands, `can_use`, `counter`, `cast`, `swing` |
-  | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `lua` clauses |
+  | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `lua` clauses |
   | Load | 10,000,000 | loading a file |
 
   Some operations need at least a given tier: reading and telling work everywhere, but dealing damage, giving items or saving a value can't happen inside a Blow hook (see [The game API](#the-game-api)).
@@ -156,6 +156,7 @@ silvermere scripts remove armsman
 | `cast` | player, target or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
 | `swing` | player, monster, blow number (1, 2, ...) | `false` ends the auto-combat round before this blow, with its energy spent |
 | `monster_loot` | monster, killer or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`) |
+| `pet_left_behind` | owned monster, owner or nil | `true` keeps it where it is; otherwise it's despawned ([owned monsters](#owned-monsters)) |
 
 - **The attacker and defender** are player or monster handles. `move` is the blow's kind in lower case (`"attack"`, `"backstab"`, `"kick"`, ...).
 - **`fighter`'s `a` and `d`** hold the numbers the blow is rolled from: `av`, `dv`, `defalign`, `dr`, `energy`, `mindmg`, `maxdmg`, `dodge`, `crit`, `defmod`, `hit_pct` (added to the hit chance, which stays within 10–99) and `fast_bonus`.
@@ -266,9 +267,14 @@ What owning changes:
 | Spawn counts | counts toward its kind's `maxalive` and its room's `maxmonsters` | counts toward neither, so the room spawns another wild one. Made wild again, it's counted in the room it's in |
 | Items, coins, experience | its own | none: a monster that becomes owned loses them, its limited items going back to the world |
 | Killed | drops, experience to the killer, `monster_loot` | nothing: no drops, no experience, no `monster_loot` |
-| Moving and fighting | wanders, hunts, picks fights | keeps still and picks no fights by the stock rules |
+| Moving | wanders, hunts, follows a group leader, through the exits monsters may take | only with its owner: through the exit they took, whatever its kind, or after any other move (a teleport, a room spell, a map change, a summons) at the end of the event |
+| Fighting | picks fights | picks no fights by the stock rules |
 | Stored | its row in `active_monsters` | never: its row is deleted, and rooms are written without it. A restart doesn't bring it back |
 | Owner leaves the game | — | despawned, after the `logout` hooks. A pack keeps what it needs in its store and brings the pet back with `sm.spawn` at `login` |
+
+A pet that follows through an exit leaves and arrives with the stock monster lines. One that catches up after another kind of move is announced with "giant rat hurries after Devin." in the room it leaves and "giant rat follows Devin into the room." where it arrives.
+
+An owned monster that can't follow (its owner's room has no free monster place, or its owner isn't in the game) is **left behind**: `pet_left_behind(pet, owner)` hooks run. If one returns `true` and the owner is in the game, the pet stays where it is and tries again once its owner moves somewhere else; otherwise it's despawned.
 
 ## Not covered yet
 
@@ -277,4 +283,4 @@ These are gaps in the first version, which was built for the War Mage and the Ar
 - Blows between players, and between monsters, don't run the `fighter` and `blow` hooks.
 - `monster_loot` can add drops but not take away the stock ones.
 - An admin world reload re-applies the definitions but not script help topics. TOPICS doesn't list script topics.
-- Pets are partly built: owned monsters are in, following their owner, fighting beside them and the rest of [design/pets.md](../design/pets.md) come next.
+- Pets are partly built: owned monsters and following are in; fighting beside their owner and the rest of [design/pets.md](../design/pets.md) come next.

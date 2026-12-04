@@ -459,6 +459,8 @@ fn perform_move(
     if !unseen {
         handle_following_monsters(world, id, from, dir);
     }
+    // owned monsters follow every move, seen or not (`monsters::owned`)
+    crate::monsters::owned::follow_through(world, id, from, dir);
 }
 
 /// A walk's line to the room: the line, then its end with each listener's prompt, two
