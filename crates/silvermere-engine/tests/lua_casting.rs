@@ -248,7 +248,8 @@ fn a_defined_spell_is_cast_and_ends_with_its_own_line() {
                duration = 5, mana = 2, minval = 0, maxval = 0,
                -- a lasting spell needs an effect to hold its slot: a dodge of nothing
                abilities = { { name = 'Dodge' }, { name = 'DescMsg', value = sm.id.message('glow_end') } },
-             }"
+             }
+             sm.on('which', function() return sm.id.spell('glow') end)"
             .into(),
         )],
         memory: 16 * 1024 * 1024,
@@ -263,6 +264,11 @@ fn a_defined_spell_is_cast_and_ends_with_its_own_line() {
         .find(|n| w.spells[n].shortnm == "glow")
         .expect("the spell is in the world");
     assert!(glow.0 >= 2000);
+    // the scripts running in the game name it by the same number
+    let which = lua::fire(&mut w, "which", Tier::Event, |_, lua| {
+        ().into_lua_multi(lua)
+    });
+    assert_eq!(which, vec![Value::Integer(i64::from(glow.0))]);
     let id = druid(&mut w, "Thornwyn", 1);
     plr(&mut w, id).spellbook[3] = glow;
     plr(&mut w, id).spellcast = 200;
