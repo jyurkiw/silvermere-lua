@@ -412,7 +412,8 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
              sm.on = sm.on or nothing
              sm.command = sm.command or nothing
              sm.clause = sm.clause or nothing
-             sm.loot = sm.loot or { table = nothing }",
+             sm.loot = sm.loot or { table = nothing }
+             sm.room = sm.room or { on = nothing }",
     )
     .set_name("=silvermere.define_stubs")
     .call::<()>(sm.clone())?;

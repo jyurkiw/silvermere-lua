@@ -667,6 +667,29 @@ mod hooks {
     }
 
     #[test]
+    fn a_top_level_sm_room_on_loads_with_the_definitions_and_hooks_when_running() {
+        let source = format!(
+            "{LOG}
+             sm.define.room{{ change = {{ map = 1, room = {ROOM} }}, light = 1 }}
+             sm.room.on('after_enter', {{ map = 1 }}, function() note('in') end)"
+        );
+        let mut w = world();
+        w.script_setup = Some(Arc::new(ScriptSetup {
+            sources: vec![("rooms.lua".into(), source)],
+            memory: 16 * 1024 * 1024,
+            budgets: Default::default(),
+            lock: IdLock::default(),
+        }));
+        lua::define_into_world(&mut w).expect("the definitions load");
+        lua::start(&mut w).expect("scripts start");
+        let id = druid(&mut w, "Ayla", 5);
+        set_user_location(&mut w, id, RoomKey::new(1, ROOM), false);
+        rooms::run_queued(&mut w);
+        assert_eq!(log(&mut w), "in");
+        lua::stop();
+    }
+
+    #[test]
     fn a_rooms_on_must_name_events_and_functions() {
         for (on, wanted) in [
             ("{ enter = function() end }", "`on` takes before_enter"),
