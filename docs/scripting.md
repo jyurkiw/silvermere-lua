@@ -210,6 +210,7 @@ A clause that returns `false` stops the line, as a failed check does.
     - `p:carries()`: a list of item numbers in the pack.
     - `p:give(item)`: to the pack, or to the floor when the pack is full. Returns `'pack'`, `'floor'`, or `'none'` for a limited item with no copy free.
     - `p:monsters_here()`: monster handles for the player's room.
+    - `p:pets()`: handles for the monsters the player owns ([below](#owned-monsters)).
     - `p:set_mod(name, value)` and `p:mod(name)`: standing changes, such as `'resist'`, the player's resistance to spell damage.
 - **Players in combat:**
   - `p:extra_blow{ target, weapon, hit_pct, damage_pct, crit_add }`: one blow outside the round. Returns `{ outcome, damage, killed }`.
@@ -222,6 +223,8 @@ A clause that returns `false` stops the line, as a failed check does.
     - `by` is the player who gets the kill.
     - Returns the damage dealt and whether it died.
   - `m:drop(item)`: leaves an item in the monster's room.
+  - `m:level_value()`: its kind's stock experience value, for packs that rank monsters.
+  - `m:owner()`, `m:set_owner(p)` and `m:despawn(reason)`: [owned monsters](#owned-monsters).
 - **Records:**
   - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.
   - `sm.spell(n)`: `name`, `short`, `energy`, `mana`, `diff`, `level`, `type`, `target`, `element`, `damages`.
@@ -244,6 +247,28 @@ A clause that returns `false` stops the line, as a failed check does.
 |---|---|
 | reading fields, `tell`, `say_room`, `carries`, `wearing`, `monsters_here`, `mod`, `knock_down`, `stun`, `counter` | Blow |
 | `give`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
+| `owner`, `pets`, `level_value` | Blow |
+| `set_owner`, `despawn`, `sm.spawn` | Action |
+
+### Owned monsters
+
+An owned monster is an ordinary active monster with a character as its owner. It's what a pack builds pets on; the engine has no pet rules of its own. The design is [design/pets.md](../design/pets.md).
+
+- `m:set_owner(p)` gives the monster to `p`, and `m:set_owner(nil)` makes it wild again. Returns whether anything changed.
+- `m:owner()` is the owner's handle, or nil. `p:pets()` lists what `p` owns.
+- `m:despawn(reason)` takes the monster out of the world with no death: no drops, no experience, no hooks. Players fighting it stop. The reason is a label for the log. Returns whether it was there.
+- `sm.spawn{ monster = n, owner = p, hp = 14 }` makes a monster of kind `n`, already owned by `p`, in `p`'s room (or `map = m, room = r`). `hp` is at most the kind's maximum, and the kind's maximum when left out. It arrives silently, so the pack says what it wants. Returns the handle, or nil when the kind, room or player isn't there, or the room has no free monster place.
+
+What owning changes:
+
+| | Wild monster | Owned monster |
+|---|---|---|
+| Spawn counts | counts toward its kind's `maxalive` and its room's `maxmonsters` | counts toward neither, so the room spawns another wild one. Made wild again, it's counted in the room it's in |
+| Items, coins, experience | its own | none: a monster that becomes owned loses them, its limited items going back to the world |
+| Killed | drops, experience to the killer, `monster_loot` | nothing: no drops, no experience, no `monster_loot` |
+| Moving and fighting | wanders, hunts, picks fights | keeps still and picks no fights by the stock rules |
+| Stored | its row in `active_monsters` | never: its row is deleted, and rooms are written without it. A restart doesn't bring it back |
+| Owner leaves the game | — | despawned, after the `logout` hooks. A pack keeps what it needs in its store and brings the pet back with `sm.spawn` at `login` |
 
 ## Not covered yet
 
@@ -252,4 +277,4 @@ These are gaps in the first version, which was built for the War Mage and the Ar
 - Blows between players, and between monsters, don't run the `fighter` and `blow` hooks.
 - `monster_loot` can add drops but not take away the stock ones.
 - An admin world reload re-applies the definitions but not script help topics. TOPICS doesn't list script topics.
-- Pets come next.
+- Pets are partly built: owned monsters are in, following their owner, fighting beside them and the rest of [design/pets.md](../design/pets.md) come next.

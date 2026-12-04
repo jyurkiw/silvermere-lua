@@ -942,8 +942,11 @@ impl<C: Clock, R: Rng> Engine<C, R> {
         for out in crate::gmcp::refresh(&mut self.world) {
             let _ = self.outputs.send(out);
         }
+        // owned monsters never reach the store (`monsters::owned`)
         for out in std::mem::take(&mut self.world.outbox) {
-            let _ = self.outputs.send(out);
+            if let Some(out) = crate::monsters::owned::strip_owned(&self.world, out) {
+                let _ = self.outputs.send(out);
+            }
         }
         for id in std::mem::take(&mut self.world.logoffs) {
             session::on_logoff(&mut self.world, id);
@@ -955,7 +958,9 @@ impl<C: Clock, R: Rng> Engine<C, R> {
                 out,
                 EngineOutput::Persist(PersistRequest::Character { .. })
             ));
-            let _ = self.outputs.send(out);
+            if let Some(out) = crate::monsters::owned::strip_owned(&self.world, out) {
+                let _ = self.outputs.send(out);
+            }
         }
         // Shutdown: the barrier follows the last save, then the order is answered.
         if let Some((reply, mut report)) = self.shutdown.take() {

@@ -85,6 +85,10 @@ fn monster_turn(world: &mut World, order: &[SessionId], room: RoomKey, n: Active
     let Some(mon) = monster(world, n).cloned() else {
         return;
     };
+    // an owned monster picks no fights by the stock rules (`owned`)
+    if super::owned::is_owned(world, n) {
+        return;
+    }
     if !mon.following.is_empty() {
         // the master, by exact name; offline: nothing
         let UserMatch::One(fnum) = get_user_number(world, &mon.following, true) else {

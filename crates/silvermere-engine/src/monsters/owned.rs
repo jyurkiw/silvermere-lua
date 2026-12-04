@@ -1,0 +1,311 @@
+//! Owned monsters (design/pets.md): an active monster a script gave an owner, a character.
+//! The engine has no pet rules; it keeps owned monsters apart from the wild ones in a few
+//! ways, and the packs build pets on that.
+//!
+//! - **Spawn counts.** An owned monster counts toward neither its kind's `maxalive` nor
+//!   its generating room's `maxmonsters` (nor an area's count), so the room spawns another
+//!   wild one. A monster that becomes owned is taken off those counts; one that becomes
+//!   wild again is counted in the room it's in, which becomes its generating room.
+//! - **Nothing to win.** It carries no items, no coins and no experience: a monster that
+//!   becomes owned loses them (its limited items go back to the world), so killing it gives
+//!   nothing, and no `monster_loot` hook runs for it.
+//! - **It keeps still.** It doesn't wander, hunt or pick fights by the stock rules.
+//! - **Never stored.** Its active-monster row is deleted when it becomes owned, and it's
+//!   left out of every row written while it's owned, rooms included, so a restart never
+//!   brings it back as a wild monster. Packs keep what they need in their own store.
+//! - **It leaves with its owner.** When the owner leaves the game, after the `logout`
+//!   hooks, any monster they still own is despawned.
+//!
+//! The owner is kept by user-id in [`World::owners`].
+
+use silvermere_types::flags::ActiveMonsterFlags;
+use silvermere_types::ids::{ActiveMonsterId, MonsterNo, RoomKey, SessionId};
+
+use super::active::{
+    add_monster_to_room, delete_active_record, remove_active_monster, save_active_monster,
+    save_known_monster, save_room, take_monster_from_room,
+};
+use crate::event_loop::{EngineOutput, PersistRequest};
+use crate::items::limited::{self, Holder};
+use crate::world::World;
+
+/// Whether monster `n` has an owner.
+pub fn is_owned(world: &World, n: ActiveMonsterId) -> bool {
+    world.owners.contains_key(&n)
+}
+
+/// The session of monster `n`'s owner, when the owner is in the game.
+pub fn owner_session(world: &World, n: ActiveMonsterId) -> Option<SessionId> {
+    let userid = world.owners.get(&n)?;
+    session_of(world, userid)
+}
+
+fn session_of(world: &World, userid: &str) -> Option<SessionId> {
+    world.session_ids().into_iter().find(|&id| {
+        world.is_in_game(id)
+            && world
+                .session(id)
+                .and_then(|s| s.player())
+                .is_some_and(|p| p.userid == userid)
+    })
+}
+
+fn userid_of(world: &World, id: SessionId) -> Option<String> {
+    world
+        .session(id)
+        .and_then(|s| s.player())
+        .map(|p| p.userid.clone())
+}
+
+/// The monsters the player on `id` owns, lowest number first.
+pub fn owned_by(world: &World, id: SessionId) -> Vec<ActiveMonsterId> {
+    let Some(userid) = userid_of(world, id) else {
+        return Vec::new();
+    };
+    owned_by_user(world, &userid)
+}
+
+fn owned_by_user(world: &World, userid: &str) -> Vec<ActiveMonsterId> {
+    world
+        .owners
+        .iter()
+        .filter(|(_, u)| u.as_str() == userid)
+        .map(|(n, _)| *n)
+        .collect()
+}
+
+/// Gives monster `n` to the player on `owner`, or with `None` makes it wild again. Returns
+/// whether it changed: false for a monster or player that isn't there, or a wild monster
+/// made wild.
+pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>) -> bool {
+    if world.active_monsters.peek(n).is_none() {
+        return false;
+    }
+    let was_owned = is_owned(world, n);
+    match owner {
+        Some(id) => {
+            let Some(userid) = userid_of(world, id) else {
+                return false;
+            };
+            if !was_owned {
+                uncount(world, n);
+                strip(world, n);
+                // the row goes; nothing of it is written while it's owned
+                world
+                    .outbox
+                    .push(EngineOutput::Persist(PersistRequest::ActiveMonsterDelete(
+                        n,
+                    )));
+            }
+            world.owners.insert(n, userid);
+            true
+        }
+        None => {
+            if !was_owned {
+                return false;
+            }
+            world.owners.remove(&n);
+            count_here(world, n);
+            save_active_monster(world, n);
+            if let Some(room) = room_of(world, n) {
+                save_room(world, room);
+            }
+            true
+        }
+    }
+}
+
+fn room_of(world: &World, n: ActiveMonsterId) -> Option<RoomKey> {
+    world.active_monsters.peek(n).map(|m| RoomKey {
+        map: m.map,
+        room: m.room,
+    })
+}
+
+/// Takes a wild monster off its generating room's, its area's and its kind's counts, as a
+/// kill would, without restarting any regeneration clock.
+fn uncount(world: &mut World, n: ActiveMonsterId) {
+    let Some(mon) = world.active_monsters.peek(n).cloned() else {
+        return;
+    };
+    let genkey = RoomKey {
+        map: mon.map,
+        room: mon.genroom,
+    };
+    if let Some(rm) = world.room(genkey).cloned() {
+        if rm.specmon == mon.knownnum {
+            if let Some(s) = world.room_state.get_mut(&genkey) {
+                s.specalive = false;
+            }
+        } else {
+            if let Some(s) = world.room_state.get_mut(&genkey) {
+                s.nummonsters = s.nummonsters.saturating_sub(1);
+            }
+            if rm.ctlroom.0 != 0 {
+                let ctl = RoomKey {
+                    map: mon.map,
+                    room: rm.ctlroom,
+                };
+                if let Some(s) = world.room_state.get_mut(&ctl)
+                    && s.areacount > 0
+                {
+                    s.areacount -= 1;
+                    if ctl != genkey {
+                        save_room(world, ctl);
+                    }
+                }
+            }
+        }
+        save_room(world, genkey);
+    }
+    if let Some(k) = world.monsters.get_mut(&mon.knownnum)
+        && k.curalive > 0
+    {
+        k.curalive -= 1;
+        save_known_monster(world, mon.knownnum);
+    }
+}
+
+/// Counts a monster that became wild again in the room it's in, now its generating room.
+fn count_here(world: &mut World, n: ActiveMonsterId) {
+    let Some(mon) = world.active_monsters.peek(n).cloned() else {
+        return;
+    };
+    let here = RoomKey {
+        map: mon.map,
+        room: mon.room,
+    };
+    let exp = world.monsters.get(&mon.knownnum).map(|k| k.exp);
+    if let Some(m) = world.active_monsters.peek_mut(n) {
+        m.genroom = mon.room;
+        if let Some(exp) = exp {
+            m.exp = exp;
+        }
+    }
+    if let Some(rm) = world.room(here).cloned() {
+        if let Some(s) = world.room_state.get_mut(&here) {
+            s.nummonsters = s.nummonsters.saturating_add(1);
+        }
+        if rm.ctlroom.0 != 0 {
+            let ctl = RoomKey {
+                map: mon.map,
+                room: rm.ctlroom,
+            };
+            if let Some(s) = world.room_state.get_mut(&ctl) {
+                s.areacount = s.areacount.saturating_add(1);
+                if ctl != here {
+                    save_room(world, ctl);
+                }
+            }
+        }
+    }
+    if let Some(k) = world.monsters.get_mut(&mon.knownnum) {
+        k.curalive = k.curalive.saturating_add(1);
+        save_known_monster(world, mon.knownnum);
+    }
+}
+
+/// Empties a monster that became owned: its items (limited ones go back to the world), its
+/// coins and its experience; and it stops following anyone by the stock charm rules.
+fn strip(world: &mut World, n: ActiveMonsterId) {
+    let Some(mon) = world.active_monsters.peek(n).cloned() else {
+        return;
+    };
+    for &(item, _) in &mon.items {
+        if item.0 != 0 && world.items.contains_key(&item) {
+            limited::release(world, item, Holder::Monster(n));
+        }
+    }
+    if let Some(m) = world.active_monsters.peek_mut(n) {
+        for slot in &mut m.items {
+            *slot = Default::default();
+        }
+        m.cash = Default::default();
+        m.exp = 0;
+        m.following.clear();
+        m.friendly = 0;
+        m.hunting = ActiveMonsterId(0);
+        m.flags.remove(ActiveMonsterFlags::CHARMED);
+    }
+}
+
+/// Takes monster `n` out of the world with no death: no drops, no experience, no hooks.
+/// Players fighting it stop. A wild monster leaves its counts as if it had wandered off.
+/// Returns whether it was there.
+pub fn despawn(world: &mut World, n: ActiveMonsterId) -> bool {
+    let Some(room) = room_of(world, n) else {
+        return false;
+    };
+    crate::combat::kill_autocombat_against_monster(world, n);
+    if world.owners.remove(&n).is_some() {
+        take_monster_from_room(world, room, n);
+        save_room(world, room);
+        delete_active_record(world, n);
+    } else {
+        remove_active_monster(world, n, false);
+    }
+    true
+}
+
+/// Despawns every monster the player with `userid` still owns: their owner is leaving.
+pub fn despawn_all_of(world: &mut World, userid: &str) {
+    for n in owned_by_user(world, userid) {
+        despawn(world, n);
+    }
+}
+
+/// A new monster of kind `kind` in `room`, owned by the player on `owner`, with `hp` hit
+/// points (at most its maximum; `None` for its maximum). It carries nothing, counts toward
+/// no limit and arrives silently: the script says what it wants. `None` when the kind,
+/// room or player isn't there, or the room has no free monster place.
+pub fn spawn_owned(
+    world: &mut World,
+    kind: MonsterNo,
+    room: RoomKey,
+    owner: SessionId,
+    hp: Option<i32>,
+) -> Option<ActiveMonsterId> {
+    let userid = userid_of(world, owner)?;
+    let kmon = world.monsters.get(&kind)?.clone();
+    let state = world.room_state.get(&room)?;
+    if !state.monsters.iter().any(|m| m.0 == 0) {
+        return None;
+    }
+    let number = world.active_monsters.numbers.take();
+    let mut m = super::generate::new_record(world, &kmon, number, room);
+    m.name = kmon.name.clone();
+    m.cash = Default::default();
+    m.exp = 0;
+    if let Some(hp) = hp {
+        m.hp = hp.min(i32::from(m.maxhp)).max(1) as _;
+    }
+    world.active_monsters.insert(m);
+    world.owners.insert(number, userid);
+    add_monster_to_room(world, room, number)?;
+    save_room(world, room);
+    Some(number)
+}
+
+/// An output with owned monsters left out: an owned monster's row is dropped, and a room's
+/// row lists an empty place where an owned monster stands. Everything else passes.
+pub fn strip_owned(world: &World, out: EngineOutput) -> Option<EngineOutput> {
+    if world.owners.is_empty() {
+        return Some(out);
+    }
+    match out {
+        EngineOutput::Persist(PersistRequest::ActiveMonster(m)) if is_owned(world, m.number) => {
+            None
+        }
+        EngineOutput::Persist(PersistRequest::RoomState(mut s))
+            if s.monsters.iter().any(|n| is_owned(world, *n)) =>
+        {
+            for n in &mut s.monsters {
+                if is_owned(world, *n) {
+                    *n = ActiveMonsterId(0);
+                }
+            }
+            Some(EngineOutput::Persist(PersistRequest::RoomState(s)))
+        }
+        other => Some(other),
+    }
+}

@@ -42,12 +42,14 @@ pub fn check_kill_monster(
         return false;
     }
     let now = kill_minute(world);
+    // an owned monster counts toward nothing and carries nothing (`monsters::owned`)
+    let owned = crate::monsters::owned::is_owned(world, monnum);
     // the room that generated it
     let genkey = RoomKey {
         map: mon.map,
         room: mon.genroom,
     };
-    if let Some(rm) = world.room(genkey).cloned() {
+    if let Some(rm) = world.room(genkey).cloned().filter(|_| !owned) {
         if mon.knownnum == rm.specmon {
             if let Some(rs) = world.room_state.get_mut(&genkey) {
                 rs.specalive = false;
@@ -84,7 +86,9 @@ pub fn check_kill_monster(
     };
     let room_known = world.room_state.contains_key(&here);
     if let Some(rs) = world.room_state.get_mut(&here) {
-        rs.lastkill = now;
+        if !owned {
+            rs.lastkill = now;
+        }
         for slot in rs.monsters.iter_mut() {
             if *slot == monnum {
                 *slot = ActiveMonsterId(0);
@@ -94,7 +98,7 @@ pub fn check_kill_monster(
         return false;
     }
     // the coins, one line a currency; the killer sees them
-    if room_known {
+    if room_known && !owned {
         let mut lines = vec![Msg::CoinsDropStart];
         let cash = mon.cash;
         let names = [
@@ -156,9 +160,12 @@ pub fn check_kill_monster(
             }
         }
         // scripts may leave more, while the monster is still there to read
-        crate::lua::on_monster_loot(world, monnum, killer);
+        if !owned {
+            crate::lua::on_monster_loot(world, monnum, killer);
+        }
         // one fewer alive
-        if let Some(k) = world.monsters.get_mut(&mon.knownnum)
+        if !owned
+            && let Some(k) = world.monsters.get_mut(&mon.knownnum)
             && k.curalive > 0
         {
             k.curalive -= 1;
