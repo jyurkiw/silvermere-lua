@@ -60,6 +60,31 @@ pub fn find_action_target(
     }
 }
 
+/// [`find_action_target`] for a target a player means harm to: owned monsters are passed
+/// over, and `Err(pet)` when only a pet matches (design/pets.md).
+pub fn find_hostile_target(
+    world: &mut World,
+    id: SessionId,
+    name: &str,
+    charmed_last: bool,
+) -> Result<Found, ActiveMonsterId> {
+    let kinds = MatchKinds {
+        users: true,
+        monsters: true,
+        not_self: true,
+        charmed_last,
+        ..MatchKinds::default()
+    };
+    Ok(
+        match super::cast::find_target_not_pet(world, id, name, kinds)? {
+            Searched::User(s) => Found::User(s),
+            Searched::Monster(m) => Found::Monster(m),
+            Searched::Multiple(_, names) => Found::Multiple(names),
+            _ => Found::None,
+        },
+    )
+}
+
 /// The shared attack command, with attack move `mv` and attack type `mtype`.
 pub fn cmd_any_attack(
     world: &mut World,
@@ -115,7 +140,13 @@ pub fn cmd_any_attack(
     // the encumbrance is brought up to date
     crate::movement::move_user::get_encumbrance_percent(world, id);
     let key = room_of(&plr);
-    let found = find_action_target(world, id, line.rest_from(1), true);
+    let found = match find_hostile_target(world, id, line.rest_from(1), true) {
+        Ok(f) => f,
+        Err(pet) => {
+            crate::monsters::owned::refuse(world, id, pet, "attack");
+            return Handled::Done;
+        }
+    };
     match found {
         Found::Multiple(options) => {
             show_options(world, id, &options);

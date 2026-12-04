@@ -1909,6 +1909,21 @@ text = "{@ANSI_CLRLINE}{@ANSI_YELLOW}{mon}{@ANSI_GREEN} just arrived from the {d
 pattern = "monster_arrives_generic"
 example = { mon = "giant rat", dir = "east" }
 
+[messages.pet_of_player]
+text = "{@ANSI_NORMAL}{mon} is {owner}'s pet.\r"
+example = { mon = "Giant rat", owner = "Devin" }
+note = "silvermere's own: a player names someone else's pet in an attack, a spell, ROB or USE, and nothing else matches (design/pets.md). A pet_refuses hook may replace it."
+
+[messages.pet_of_yours]
+text = "{@ANSI_NORMAL}{mon} is your pet.\r"
+example = { mon = "Giant rat" }
+note = "silvermere's own: a player names their own pet in an attack, a spell, ROB or USE, and nothing else matches (design/pets.md). A pet_refuses hook may replace it."
+
+[messages.pet_no_use]
+text = "{@ANSI_NORMAL}{mon} has no use for that.\r"
+example = { mon = "Giant rat" }
+note = "silvermere's own: a player tries to GIVE a pet something (design/pets.md). A pet_refuses hook may replace it."
+
 [messages.pet_hurries_after]
 text = "{@ANSI_CLRLINE}{@ANSI_YELLOW}{mon}{@ANSI_GREEN} hurries after {who}.\r"
 example = { mon = "giant rat", who = "Devin" }

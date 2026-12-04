@@ -25,6 +25,10 @@
 //!   on ([`set_target`]), a full round of blows each combat round
 //!   ([`crate::combat::attack::monster_round_on_monster`]); a wild monster it attacks may
 //!   fight back. Its kills are its owner's.
+//! - **Players leave it alone.** Attacks, harmful spells, ROB and USE pass over it, and
+//!   refuse when it's the only match; GIVE to it is refused; area spells don't reach it
+//!   ([`refuse`]). A helpful spell (a heal, a blessing) may be cast on it
+//!   ([`spell_harms`]).
 //! - **It leaves with its owner.** When the owner leaves the game, after the `logout`
 //!   hooks, any monster they still own is despawned.
 //!
@@ -104,6 +108,8 @@ pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>
             if !was_owned {
                 uncount(world, n);
                 strip(world, n);
+                // players can't attack pets: whoever was fighting it stops
+                crate::combat::kill_autocombat_against_monster(world, n);
                 // the row goes; nothing of it is written while it's owned
                 world
                     .outbox
@@ -532,4 +538,76 @@ pub fn attackers_of(world: &World, target: ActiveMonsterId) -> Vec<ActiveMonster
         .filter(|(a, t)| **t == target && target_of(world, **a) == Some(target))
         .map(|(a, _)| *a)
         .collect()
+}
+
+/// Tells the player on `id` they can't do `action` (`"attack"`, `"cast"`, `"rob"`, `"use"`
+/// or `"give"`) to the owned monster `pet`: the line a `pet_refuses` hook returned, else
+/// "Giant rat is Devin's pet." ("... is your pet." to its owner), or for GIVE "Giant rat has
+/// no use for that."
+pub fn refuse(world: &mut World, id: SessionId, pet: ActiveMonsterId, action: &str) {
+    let msg = match crate::lua::pet_refusal(world, id, pet, action) {
+        Some(text) => Msg::ScriptText { text },
+        None => {
+            let mon = crate::combat::messages::upper_first(
+                &world
+                    .active_monsters
+                    .peek(pet)
+                    .map(|m| m.name.clone())
+                    .unwrap_or_default(),
+            );
+            if action == "give" {
+                Msg::PetNoUse { mon }
+            } else if owner_session(world, pet) == Some(id) {
+                Msg::PetOfYours { mon }
+            } else {
+                let owner = owner_session(world, pet)
+                    .and_then(|o| world.session(o))
+                    .and_then(|s| s.player())
+                    .map(|p| p.firstname.clone())
+                    .unwrap_or_default();
+                Msg::PetOfPlayer { mon, owner }
+            }
+        }
+    };
+    crate::tell::tell_user(world, id, msg);
+}
+
+/// Whether the spell `spl` means its target harm, so it passes over owned monsters: an
+/// attack spell type (Auto-Combat, Poison), an attack area, an ability that hurts or
+/// hinders (damage, stolen hp, poison, enslaving, confusion, slowness, blinding, holding,
+/// paralysis, curses, dispelling, removing spells, a killblow), or any ability lowered by a
+/// negative value. Everything else (a heal, a blessing) is helpful and may be cast on a pet.
+pub fn spell_harms(spl: &silvermere_types::records::Spell) -> bool {
+    use silvermere_types::enums::{Ability as A, SpellTarget as T};
+    if silvermere_rules::spells::is_attack_type(spl.spell_type)
+        || matches!(spl.target, T::DivAttack | T::FullAttack)
+    {
+        return true;
+    }
+    spl.abilities.iter().any(|&(a, v)| {
+        a != A::None
+            && (v < 0
+                || matches!(
+                    a,
+                    A::DamageNoArmour
+                        | A::DamageArmour
+                        | A::StealHp
+                        | A::Poison
+                        | A::Enslave
+                        | A::Confusion
+                        | A::Slowness
+                        | A::BlindingLight
+                        | A::EvilInCombat
+                        | A::KillDead
+                        | A::Killblow
+                        | A::DispelMagic
+                        | A::HoldPerson
+                        | A::Paralyze
+                        | A::Cursed
+                        | A::MajorCurse
+                        | A::AvCurse
+                        | A::BlindUser
+                        | A::RemoveSpell
+                ))
+    })
 }

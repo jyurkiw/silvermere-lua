@@ -10,7 +10,7 @@ use silvermere_types::ids::SessionId;
 use silvermere_types::records::Character;
 use silvermere_types::sizes::NWORN;
 
-use super::cast::{ANYTHING, Found as Target, find_action_target};
+use super::cast::{ANYTHING, Found as Target};
 use super::dispatch::Handled;
 use super::parse::parse_command;
 use super::{Cmd, CommandLine};
@@ -128,7 +128,19 @@ pub fn cmd_use(world: &mut World, id: SessionId, cmd: Cmd, line: &CommandLine) -
             None => 0,
         }
     } else {
-        let target = find_action_target(world, id, line.rest_from(f.words + 1), ANYTHING);
+        // a pet is nothing to use an item on (design/pets.md)
+        let target = match crate::commands::cast::find_target_not_pet(
+            world,
+            id,
+            line.rest_from(f.words + 1),
+            ANYTHING,
+        ) {
+            Ok(t) => t,
+            Err(pet) => {
+                crate::monsters::owned::refuse(world, id, pet, "use");
+                return Handled::Done;
+            }
+        };
         if let Target::Multiple(_, options) = &target {
             show_options(world, id, options);
             return Handled::Done;

@@ -94,8 +94,9 @@ default is that the pet leaves the world.
 
 ## Players and pets
 
-For now, **players can't attack pets.** `attack`, spells and other targeting commands
-pass over a pet, as if it weren't a target. "Fang is Devin's pet." explains the refusal
+For now, **players can't attack pets.** `attack`, harmful spells and other targeting
+commands pass over a pet, as if it weren't a target. Helpful spells (a heal, a blessing)
+may be cast on a pet, even a Single heal that in stock may not be cast on a monster. "Fang is Devin's pet." explains the refusal
 when a player names one. Area attacks don't hit pets.
 
 Pets also refuse what doesn't fit a pet: `give` to a pet, and stealing or taking from one,

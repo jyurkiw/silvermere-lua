@@ -69,6 +69,60 @@ pub fn find_action_target(
     name: &str,
     flags: MatchKinds,
 ) -> Found {
+    search_targets(world, id, name, flags, false)
+}
+
+/// The search for a target a player means harm to (an attack, a spell, ROB, USE): owned
+/// monsters are passed over, as if they weren't there (design/pets.md). `Err(pet)` when
+/// nothing else matches and a pet does: the caller refuses
+/// ([`crate::monsters::owned::refuse`]).
+pub fn find_target_not_pet(
+    world: &mut World,
+    id: SessionId,
+    name: &str,
+    flags: MatchKinds,
+) -> Result<Found, ActiveMonsterId> {
+    let found = search_targets(world, id, name, flags, true);
+    if found != Found::None {
+        return Ok(found);
+    }
+    let pet = |world: &World, f: &Found| match f {
+        Found::Monster(m) if crate::monsters::owned::is_owned(world, *m) => Some(*m),
+        _ => None,
+    };
+    match search_targets(world, id, name, flags, false) {
+        Found::Multiple(c, names) => match pet(world, &c) {
+            Some(m) => Err(m),
+            None => Ok(Found::Multiple(c, names)),
+        },
+        other => pet(world, &other).map_or(Ok(other), Err),
+    }
+}
+
+/// The target of a spell: [`find_target_not_pet`] for one that `harms`, else
+/// [`find_action_target`], pets included.
+fn find_spell_target(
+    world: &mut World,
+    id: SessionId,
+    name: &str,
+    flags: MatchKinds,
+    harms: bool,
+) -> Result<Found, ActiveMonsterId> {
+    if harms {
+        find_target_not_pet(world, id, name, flags)
+    } else {
+        Ok(find_action_target(world, id, name, flags))
+    }
+}
+
+/// [`find_action_target`], passing over owned monsters with `skip_pets`.
+fn search_targets(
+    world: &mut World,
+    id: SessionId,
+    name: &str,
+    flags: MatchKinds,
+    skip_pets: bool,
+) -> Found {
     let Some(plr) = combat::player(world, id).cloned() else {
         return Found::None;
     };
@@ -93,6 +147,9 @@ pub fn find_action_target(
             for _ in 0..MAX_PASSES {
                 let typed = words.join(" ");
                 for &n in &mons {
+                    if skip_pets && crate::monsters::owned::is_owned(world, n) {
+                        continue;
+                    }
                     let Some(m) = combat::monster(world, n) else {
                         continue;
                     };
@@ -378,13 +435,28 @@ pub fn cast_command(
     }
     // the target, by the spell's kinds, then by anything
     let tname = line.rest_from(argbase + words).to_owned();
-    let mut found = find_action_target(world, id, &tname, match_kinds(&spl));
+    // a pet is no harmful spell's target; a helpful one may be cast on it (design/pets.md)
+    let harms = crate::monsters::owned::spell_harms(&spl);
+    let mut found = match find_spell_target(world, id, &tname, match_kinds(&spl), harms) {
+        Ok(f) => f,
+        Err(pet) => {
+            crate::monsters::owned::refuse(world, id, pet, "cast");
+            return Handled::Done;
+        }
+    };
     if let Found::Multiple(_, options) = found {
         show_options(world, id, &options);
         return Handled::Done;
     }
     if found == Found::None {
-        found = match find_action_target(world, id, &tname, ANYTHING) {
+        let second = match find_spell_target(world, id, &tname, ANYTHING, harms) {
+            Ok(f) => f,
+            Err(pet) => {
+                crate::monsters::owned::refuse(world, id, pet, "cast");
+                return Handled::Done;
+            }
+        };
+        found = match second {
             // the second search keeps its candidate and drops the "multiple" flag; the list is
             // thrown away
             Found::Multiple(candidate, _) => *candidate,

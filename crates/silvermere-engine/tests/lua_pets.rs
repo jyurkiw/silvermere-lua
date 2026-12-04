@@ -726,3 +726,188 @@ fn owners_hear_their_fights() {
     assert!(heard(&w).iter().any(|x| x == "owner_died:1"));
     lua::stop();
 }
+
+// ---- players and pets (step 5) ----
+
+use crate::combat_flow::QUARTERSTAFF;
+use silvermere_engine::combat::is_inside_autocombat;
+use silvermere_engine::commands::input::execute_input;
+
+/// Kasimir owns a rat; Bors stands beside him.
+fn pet_and_stranger(w: &mut World, script: &str) -> (SessionId, SessionId, ActiveMonsterId) {
+    scripted(w, script);
+    let k = kang(w, "Kasimir", MessageLevel::High);
+    let b = kang(w, "Bors", MessageLevel::High);
+    let pet = counted_rat(w);
+    call(w, "tame", Tier::Action, k, pet);
+    crate::combat_flow::lines(w, k);
+    crate::combat_flow::lines(w, b);
+    (k, b, pet)
+}
+
+fn said(w: &mut World, id: SessionId, line: &str) -> String {
+    execute_input(w, id, line, false);
+    crate::combat_flow::lines(w, id).join("\n")
+}
+
+#[test]
+fn players_cant_attack_a_pet() {
+    let mut w = world();
+    let (k, b, _pet) = pet_and_stranger(&mut w, SCRIPT);
+    let out = said(&mut w, b, "attack rat");
+    assert!(out.contains("Giant rat is Kasimir's pet."), "{out}");
+    assert!(!is_inside_autocombat(&w, b));
+    let out = said(&mut w, k, "attack rat");
+    assert!(out.contains("Giant rat is your pet."), "{out}");
+    assert!(!is_inside_autocombat(&w, k));
+    let out = said(&mut w, b, "rob rat");
+    assert!(out.contains("Giant rat is Kasimir's pet."), "{out}");
+    lua::stop();
+}
+
+#[test]
+fn an_attack_passes_over_a_pet_to_a_wild_monster() {
+    let mut w = world();
+    let (_k, b, pet) = pet_and_stranger(&mut w, SCRIPT);
+    let wild = spawn(&mut w, RAT, ARENA, 2);
+    said(&mut w, b, "attack rat");
+    assert!(is_inside_autocombat(&w, b));
+    assert_eq!(
+        w.autocombat.entry(b).target,
+        Some(silvermere_engine::combat::AutoTarget::Monster(wild))
+    );
+    assert_ne!(wild, pet);
+    lua::stop();
+}
+
+#[test]
+fn a_pet_takes_no_gifts() {
+    let mut w = world();
+    let (k, _b, _pet) = pet_and_stranger(&mut w, SCRIPT);
+    w.session_mut(k)
+        .unwrap()
+        .character
+        .as_mut()
+        .unwrap()
+        .items
+        .push(QUARTERSTAFF);
+    let out = said(&mut w, k, "give quarterstaff to rat");
+    assert!(out.contains("Giant rat has no use for that."), "{out}");
+    assert!(
+        w.session(k)
+            .unwrap()
+            .player()
+            .unwrap()
+            .items
+            .contains(&QUARTERSTAFF)
+    );
+    lua::stop();
+}
+
+#[test]
+fn a_pack_sets_the_refusal_lines() {
+    let mut w = world();
+    let (_k, b, _pet) = pet_and_stranger(
+        &mut w,
+        &format!(
+            "{SCRIPT}
+             sm.on('pet_refuses', function(p, pet, action)
+               return 'Fang bares its teeth at you (' .. action .. ').'
+             end)"
+        ),
+    );
+    let out = said(&mut w, b, "attack rat");
+    assert!(
+        out.contains("Fang bares its teeth at you (attack)."),
+        "{out}"
+    );
+    lua::stop();
+}
+
+#[test]
+fn taming_ends_fights_against_the_monster() {
+    let mut w = world();
+    scripted(&mut w, SCRIPT);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let b = kang(&mut w, "Bors", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    said(&mut w, b, "attack rat");
+    assert!(is_inside_autocombat(&w, b));
+    call(&mut w, "tame", Tier::Action, k, rat);
+    assert!(!is_inside_autocombat(&w, b));
+    lua::stop();
+}
+
+#[test]
+fn area_spells_never_reach_a_pet() {
+    use silvermere_types::enums::SpellTarget;
+    let mut w = world();
+    let (_k, b, pet) = pet_and_stranger(&mut w, SCRIPT);
+    let wild = spawn(&mut w, RAT, ARENA, 2);
+    let spell = crate::fixtures::casting::spells()
+        .into_iter()
+        .find(|s| s.target == SpellTarget::FullAttack)
+        .expect("the casting fixture has an area attack");
+    let valid = |w: &World, m| silvermere_engine::spells::area::valid_monster(w, b, m, &spell);
+    assert!(valid(&w, wild).is_some(), "a wild rat is in reach");
+    assert!(valid(&w, pet).is_none(), "the pet isn't");
+    lua::stop();
+}
+
+#[test]
+fn spells_pass_over_a_pet() {
+    use crate::fixtures::casting as c;
+    let mut w = c::world();
+    scripted(&mut w, SCRIPT);
+    let dana = c::druid(&mut w, "Dana", 5);
+    let rat = c::spawn(&mut w, c::RAT, 1);
+    call(&mut w, "tame", Tier::Action, dana, rat);
+    crate::combat_flow::lines(&mut w, dana);
+    let out = said(&mut w, dana, "cast vine rat");
+    assert!(out.contains("Giant rat is your pet."), "{out}");
+    // a wild rat beside it is the target instead
+    let wild = c::spawn(&mut w, c::RAT, 2);
+    let out = said(&mut w, dana, "cast vine rat");
+    assert!(!out.contains("is your pet"), "{out}");
+    let _ = wild;
+    lua::stop();
+}
+
+#[test]
+fn a_heal_reaches_a_pet() {
+    use crate::fixtures::casting as c;
+    let mut w = c::world();
+    scripted(&mut w, SCRIPT);
+    let dana = c::druid(&mut w, "Dana", 5);
+    let rat = c::spawn(&mut w, c::RAT, 1);
+    call(&mut w, "tame", Tier::Action, dana, rat);
+    w.active_monsters.by_number_mut(rat).unwrap().hp = 1;
+    // a sure caster
+    w.session_mut(dana)
+        .unwrap()
+        .character
+        .as_mut()
+        .unwrap()
+        .spellcast = 200;
+    crate::combat_flow::lines(&mut w, dana);
+    let out = said(&mut w, dana, "cast mend rat");
+    assert!(!out.contains("is your pet"), "{out}");
+    let m = w.active_monsters.by_number(rat).unwrap();
+    assert!(
+        m.hp > 1 && m.hp <= m.maxhp,
+        "the pet was healed: {} {out}",
+        m.hp
+    );
+    lua::stop();
+}
+
+#[test]
+fn only_harmful_spells_pass_over_pets() {
+    use crate::fixtures::casting as c;
+    let spells = c::spells();
+    let harms = |n| owned::spell_harms(spells.iter().find(|s| s.number == n).unwrap());
+    assert!(harms(c::VINE), "vine strike harms");
+    assert!(harms(c::FBAL), "fireball harms");
+    assert!(!harms(c::MEND), "mend heals");
+    assert!(!harms(c::BLESS), "bless helps");
+}
