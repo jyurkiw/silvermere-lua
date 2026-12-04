@@ -677,11 +677,8 @@ between monsters whenever a script starts one, whether or not players are in the
 logged on. A pack decides whether its monsters fight only with players around, all the
 time, or never on their own.
 
-**Not decided yet:** how a pet is kept across logoffs, and what a pet's death costs.
-[The script data store](script-store.md) is designed so a pack can keep a pet's details
-(a table) with its owner, and world-wide state beside it. These are
-choices for the pets pack, but the engine may need to offer a way to store and respawn a
-monster for a character.
+**Designed in [pets.md](pets.md):** a pet is a real monster with an owner and its own hit
+points, kept across logoffs by its pack in a store, and gone for good when it dies.
 
 The Warden, the other part of lua-point-one, is a class script on top of these pieces.
 
