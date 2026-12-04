@@ -756,7 +756,9 @@ mod hooks {
         rooms::run_queued(&mut w);
         assert_eq!(at(&w, big), HALL, "sent back");
         assert!(
-            lines(&mut w, big).iter().any(|l| l.contains("Hall of Returns")),
+            lines(&mut w, big)
+                .iter()
+                .any(|l| l.contains("Hall of Returns")),
             "and shown the room"
         );
         let l = log(&mut w);
