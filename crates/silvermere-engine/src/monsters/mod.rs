@@ -23,6 +23,7 @@
 
 pub mod active;
 pub mod area_cast;
+pub mod bonus;
 pub mod cache;
 pub mod cast;
 pub mod combat_ai;

@@ -480,7 +480,9 @@ pub fn monster_side(
         None
     };
     let abilities = monster_abilities(world, mon);
-    let fighter = monster_fighter(mon, kmon, slot, weapon, abilities, Blow::new(mv, style));
+    let mut fighter = monster_fighter(mon, kmon, slot, weapon, abilities, Blow::new(mv, style));
+    // a script's stat bonus (`m:set_bonus`)
+    crate::monsters::bonus::apply(world, mon.number, &mut fighter);
     let mut v = Verbs::default();
     let mut missmsg = None;
     if let Some(w) = weapon {

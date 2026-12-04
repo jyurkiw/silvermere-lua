@@ -289,6 +289,9 @@ pub struct World {
     /// The monster each monster a script set on another is attacking (`m:attack`): an
     /// owned monster on a wild one, or a wild one on an owned one ([`crate::monsters::owned`]).
     pub monster_targets: BTreeMap<ActiveMonsterId, ActiveMonsterId>,
+    /// Stat bonuses scripts gave monsters (`m:set_bonus`, [`crate::monsters::bonus`]). Lost
+    /// at a restart.
+    pub monster_bonuses: BTreeMap<ActiveMonsterId, crate::monsters::bonus::Bonused>,
     /// Monsters a script stunned, and the attacks each still loses.
     pub script_stuns: BTreeMap<ActiveMonsterId, i16>,
     /// Counters queued by scripts during a monster's attack, made when it ends.
@@ -432,6 +435,7 @@ impl World {
             owners: BTreeMap::new(),
             owned_left_behind: BTreeMap::new(),
             monster_targets: BTreeMap::new(),
+            monster_bonuses: BTreeMap::new(),
             script_stuns: BTreeMap::new(),
             script_counters: Vec::new(),
             script_round: false,
@@ -617,6 +621,7 @@ impl World {
         // The monsters in play copied their known monsters when they were made: each takes
         // what an edit to its known monster changed (and is written).
         crate::monsters::active::refresh_from_known(self, &known);
+        crate::monsters::bonus::after_reload(self, &known);
         // A room new to the content gets a fresh live record; stale ones are kept so a
         // room taken out of the content and put back keeps its floor.
         for r in &snapshot.rooms {
