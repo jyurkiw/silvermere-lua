@@ -197,6 +197,7 @@ These two hooks change the round the game makes. They don't replace it.
 - **`cast_done`** fires after a player's own cast went off, by hand or in auto-combat: a success, a failed roll or a resist. It doesn't fire for a cast that was refused or cancelled, for a hand cast that only started auto-combat (the cast comes in its round), or for item and chained casts.
   - `r.outcome`: `"success"` (the full mana was spent) or `"failed"`.
   - `r.damage`: the hit points a monster target lost; `r.killed`: whether the target died (its handle can't be read then); `r.auto`: an auto-combat cast.
+  - `r.rolled`: the strength a cast at one monster rolled, before the monster's resistance, the caster's spell damage bonus and the monster's hit points cut it (0 for any other cast, and for a failure or a resist).
 - **`swing`** fires before each weapon blow of a player's auto-combat round at a monster. Returning `false` ends the round there, with its energy spent: a script makes blows of its own (`p:extra_blow`) and returns `false` to have them be the round.
 
 The War Mage's Spellstrike is a `cast` hook: it prices the cast from `c.blow_energy`, moves the speed bonus to the cast chance and sets `c.then_melee`. The Armsman's Sweep is a `swing` hook on blow 1.

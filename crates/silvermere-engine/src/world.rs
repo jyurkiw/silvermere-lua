@@ -244,6 +244,9 @@ pub struct World {
     /// The move of the attack in progress, kept between attacks: the last attack (or round)
     /// left it, and a spell's engage takes it for its entry.
     pub atkmove: Move,
+    /// The strength a player's cast at one monster rolled, before the monster's resistance and the
+    /// caster's spell damage bonus: what a script's `cast_done` reads as `r.rolled`.
+    pub cast_roll: Option<i32>,
     /// Bank books by account and bank.
     pub bank_books: BTreeMap<(AccountId, ShopNo), BankBook>,
     /// Limited-item ownership by row id.
@@ -459,6 +462,7 @@ impl World {
             gangs: BTreeMap::new(),
             gang_order: BTreeMap::new(),
             atkmove: Move::Attack,
+            cast_roll: None,
             bank_books: BTreeMap::new(),
             item_ownership: BTreeMap::new(),
             profiles: BTreeMap::new(),

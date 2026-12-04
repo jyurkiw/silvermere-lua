@@ -600,7 +600,9 @@ pub fn hooked_cast(
         CastTarget::Monster(m) => world.active_monsters.peek(m).map(|m| m.hp),
         _ => None,
     };
+    world.cast_roll = None;
     let mut r = cast(world, id, spell, target, opts);
+    let rolled = world.cast_roll.take().unwrap_or(0);
     if let Some(p) = crate::combat::player_mut(world, id) {
         p.spellcast = plr.spellcast;
         if priced {
@@ -633,6 +635,7 @@ pub fn hooked_cast(
             &spl,
             &plr,
             hp_before,
+            rolled,
             &r,
             opts.autocombat,
         );
@@ -643,7 +646,8 @@ pub fn hooked_cast(
 /// `cast_done(player, target, spell, r)`: after a player's own cast went off, as a success
 /// or a failure (a failed roll or a resist). `r.outcome` is "success" (the full mana spent)
 /// or "failed"; `r.damage` is the hit points a monster target lost; `r.killed` whether it
-/// died; `r.auto` whether auto-combat cast it. A killed target's handle can't be read.
+/// died; `r.rolled` the strength the spell rolled, before resistance; `r.auto` whether
+/// auto-combat cast it. A killed target's handle can't be read.
 #[allow(clippy::too_many_arguments)]
 fn cast_done(
     world: &mut World,
@@ -653,6 +657,7 @@ fn cast_done(
     spl: &silvermere_types::records::Spell,
     before: &silvermere_types::records::Character,
     hp_before: Option<i16>,
+    rolled: i32,
     r: &CastResult,
     auto: bool,
 ) {
@@ -681,6 +686,7 @@ fn cast_done(
         res.set("outcome", if success { "success" } else { "failed" })?;
         res.set("damage", damage)?;
         res.set("killed", killed)?;
+        res.set("rolled", rolled)?;
         res.set("auto", auto)?;
         (h.player(id)?, t, i64::from(spell.0), res).into_lua_multi(lua)
     });

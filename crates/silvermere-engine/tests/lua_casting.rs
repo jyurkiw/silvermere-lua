@@ -323,6 +323,65 @@ fn cast_done_hears_a_cast_and_the_damage_it_did() {
     lua::stop();
 }
 
+/// `r.rolled` is the strength the spell rolled, before anything changed it: a fixed roll
+/// comes through whole however few hit points the monster had, and a failure after it
+/// rolls none.
+#[test]
+fn cast_done_hears_the_strength_rolled() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "log = {}
+         sm.on('cast_done', function(p, t, spell, r)
+           log[#log + 1] = r.outcome .. ' ' .. r.rolled
+         end)",
+    );
+    let (id, kob) = fighting(&mut w);
+    {
+        let s = w.spells.get_mut(&VINE).unwrap();
+        s.minval = 40;
+        s.maxval = 40;
+        s.maxinc = 0;
+        s.mininc = 0;
+    }
+    w.active_monsters.peek_mut(kob).unwrap().hp = 30;
+    plr(&mut w, id).spellcast = 200;
+    assert!(do_autocombat_for_user(&mut w, id));
+    assert_eq!(
+        log(&w),
+        vec!["success 40".to_owned()],
+        "the roll, not the 30 it dealt"
+    );
+    lua::stop();
+
+    let mut w = world();
+    scripted(
+        &mut w,
+        "log = {}
+         sm.on('cast_done', function(p, t, spell, r)
+           log[#log + 1] = r.outcome .. ' ' .. r.rolled
+         end)",
+    );
+    let (id, kob) = fighting(&mut w);
+    w.active_monsters.peek_mut(kob).unwrap().hp = 1000;
+    plr(&mut w, id).spellcast = 200;
+    assert!(do_autocombat_for_user(&mut w, id));
+    plr(&mut w, id).spellcast = -200;
+    energy_round(&mut w, id);
+    assert!(do_autocombat_for_user(&mut w, id));
+    let log = log(&w);
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert!(
+        log[0].starts_with("success ") && log[0] != "success 0",
+        "{log:?}"
+    );
+    assert_eq!(
+        log[1], "failed 0",
+        "a failure after a success rolls nothing"
+    );
+    lua::stop();
+}
+
 /// A failed roll is heard as "failed"; a cast a `cast` hook cancelled isn't heard at all.
 #[test]
 fn cast_done_hears_a_failure_but_not_a_cancelled_cast() {
