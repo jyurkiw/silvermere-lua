@@ -1177,3 +1177,84 @@ fn only_a_wild_monster_here_can_be_angered() {
     assert!(w.active_monsters.peek(near).unwrap().following.is_empty());
     lua::stop();
 }
+
+// ---- resting (a Warden's pet heals as its owner rests) ----
+
+const REST: &str = "
+    sm.on('tame', function(p, m) return m:set_owner(p) end)
+    rests, healed = 0, {}
+    sm.on('rested', function(p)
+      rests = rests + 1
+      local pet = p:pets()[1]
+      if pet then healed[#healed + 1] = pet:heal(pet.hpregen * 3) end
+    end)
+";
+
+fn rests() -> i64 {
+    lua::host().unwrap().global("rests").unwrap()
+}
+
+// `rested(p)` fires on a resting player's heal tick, every 21st fast tick, whether or not
+// they're hurt; m:heal heals up to the maximum and says how much.
+#[test]
+fn a_rest_tick_fires_rested_and_a_pet_can_be_healed() {
+    use silvermere_engine::cycles::fast::fast_update_character;
+    use silvermere_types::flags::PlayerStatus;
+    let mut w = world();
+    scripted(&mut w, REST);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    call(&mut w, "tame", Tier::Action, k, rat);
+    {
+        let m = w.active_monsters.peek_mut(rat).unwrap();
+        (m.maxhp, m.hp, m.hpregen) = (20, 10, 2);
+    }
+    // not resting: nothing
+    for _ in 0..42 {
+        fast_update_character(&mut w, k);
+    }
+    assert_eq!(rests(), 0);
+    w.session_mut(k)
+        .unwrap()
+        .character
+        .as_mut()
+        .unwrap()
+        .status
+        .insert(PlayerStatus::RESTING);
+    for _ in 0..42 {
+        fast_update_character(&mut w, k);
+    }
+    assert_eq!(rests(), 2, "two rest ticks in 42 fast ticks");
+    assert_eq!(
+        w.active_monsters.peek(rat).unwrap().hp,
+        20,
+        "6 and 4: up to its maximum"
+    );
+    let healed: Vec<i64> = lua::host().unwrap().global("healed").unwrap();
+    assert_eq!(healed, [6, 4]);
+    lua::stop();
+}
+
+#[test]
+fn heal_needs_a_whole_number_and_the_action_tier() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('heal', function(p, m) return m:heal(5) end)
+         sm.on('bad', function(p, m) return pcall(m.heal, m, 1.5) end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    w.active_monsters.peek_mut(rat).unwrap().hp = 1;
+    assert_eq!(call(&mut w, "heal", Tier::Blow, k, rat), Value::Nil);
+    assert_eq!(w.active_monsters.peek(rat).unwrap().hp, 1);
+    assert_eq!(
+        call(&mut w, "heal", Tier::Action, k, rat),
+        Value::Integer(5)
+    );
+    assert_eq!(
+        call(&mut w, "bad", Tier::Action, k, rat),
+        Value::Boolean(false)
+    );
+    lua::stop();
+}

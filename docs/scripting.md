@@ -52,7 +52,7 @@ also stops the server's start, naming the file.
   |---|---|---|
   | Blow | 10,000 | `fighter`, `blow`, `monster_choice` |
   | Action | 100,000 | commands, `can_use`, `counter`, `cast`, `swing` |
-  | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `level_changed`, `lua` clauses |
+  | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `level_changed`, `rested`, `lua` clauses |
   | Load | 10,000,000 | loading a file |
 
   Some operations need at least a given tier: reading and telling work everywhere, but dealing damage, giving items or saving a value can't happen inside a Blow hook (see [The game API](#the-game-api)).
@@ -169,6 +169,7 @@ silvermere scripts remove armsman
 | `owner_died` | player who owns monsters, a list of their monsters | — (before they wake elsewhere) |
 | `pet_refuses` | player, owned monster, `"attack"`, `"cast"`, `"rob"`, `"use"` or `"give"` | a string: the line the player is told instead of the engine's ([players and pets](#players-and-pets)) |
 | `pet_left_behind` | owned monster, owner or nil | `true` keeps it where it is; otherwise it's despawned ([owned monsters](#owned-monsters)) |
+| `rested` | resting player, on each rest heal tick (every 21 seconds while resting, hurt or not) | — |
 | `level_changed` | player, old level, new level | — (after training to a new level, or a sysop's `tweak level`; a pack can change what the player's pets get with the level. Levels lost on entry, for experience a character no longer has, happen before `login`, which sees the new level) |
 
 - **The attacker and defender** are player or monster handles. `move` is the blow's kind in lower case (`"attack"`, `"backstab"`, `"kick"`, ...).
@@ -231,7 +232,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `p:extra_blow{ target, weapon, hit_pct, damage_pct, crit_add }`: one blow outside the round. Returns `{ outcome, damage, killed }`.
   - `p:counter{ ... }`: the same blow, made after the monster's attack ends.
 - **Monsters:** `sm.monster(id)`.
-  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `ac`, `dr`, `map`, `room`, `down`, `pinned`, `charm_level` (the level a player needs to charm its kind; 999 and above is never). A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
+  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `ac`, `dr`, `map`, `room`, `down`, `pinned`, `hpregen` (hit points it heals every 30 seconds), `charm_level` (the level a player needs to charm its kind; 999 and above is never). A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
   - `m:knock_down(rounds)` and `m:stun(rounds)`: a stunned monster loses its rounds.
   - `m:damage{ amount, element, by }`:
     - `element` is one of `cold`, `fire`, `stone`, `poison`, `water` or `lightning`, cut by the monster's resistance.
@@ -241,6 +242,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `m:level_value()`: its kind's stock experience value, for packs that rank monsters.
   - `m:owner()`, `m:set_owner(p)` and `m:despawn(reason)`: [owned monsters](#owned-monsters).
   - `m:attack(target)`, `m:stop()` and `m:target()`: set a monster on another, [below](#fighting).
+  - `m:heal(amount)`: heals the monster, never above its maximum. Returns the hit points healed. An Action-tier call.
   - `m:anger(p)`: a wild monster in the player's room turns on them, as one they attacked would: it follows them, unfriendly, and attacks them in the monsters' rounds. False for an owned monster or one in another room. An Action-tier call.
   - `m:set_display_name(name)`: the name a monster is shown by, in the room line, arrivals and departures and combat lines, and matched by `attack`, `cast` and the other targeting commands: `m:set_display_name('Fang')`. `nil` gives back its kind's name. Control characters are dropped, and the name is cut to 29 characters. Returns false for an empty name. The kind's record is unchanged, and any monster can be named, owned or not. An owned monster's name isn't saved: a pack that brings a pet back names it again.
   - `m:set_bonus{ ... }` and `m:bonus()`: a monster's [stat bonus](#stat-bonuses).
@@ -268,7 +270,7 @@ A clause that returns `false` stops the line, as a failed check does.
 | reading fields, `tell`, `say_room`, `carries`, `wearing`, `monsters_here`, `mod`, `knock_down`, `stun`, `counter` | Blow |
 | `give`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
 | `owner`, `pets`, `level_value`, `target`, `bonus` | Blow |
-| `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop`, `anger`, `set_display_name`, `set_bonus` | Action |
+| `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop`, `anger`, `heal`, `set_display_name`, `set_bonus` | Action |
 
 ### Owned monsters
 
