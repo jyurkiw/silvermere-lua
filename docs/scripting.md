@@ -272,6 +272,12 @@ A clause that returns `false` stops the line, as a failed check does.
   - `m:set_display_name(name)`: the name a monster is shown by, in the room line, arrivals and departures and combat lines, and matched by `attack`, `cast` and the other targeting commands: `m:set_display_name('Fang')`. `nil` gives back its kind's name. Control characters are dropped, and the name is cut to 29 characters. Returns false for an empty name. The kind's record is unchanged, and any monster can be named, owned or not. An owned monster's name isn't saved: a pack that brings a pet back names it again.
   - `m:set_bonus{ ... }` and `m:bonus()`: a monster's [stat bonus](#stat-bonuses).
   - `m:pin()` and `m:unpin()`: keep a monster in the active-monster cache, so it goes on acting with no player near, a trade caravan say. Returns whether the monster is there. [Below](#staying-active).
+- **Rooms**, by map and room number ([design/rooms.md](../design/rooms.md)):
+  - `sm.room.players(map, room)`: handles for the players in the room.
+  - `sm.room.monsters(map, room)`: handles for the room's **wild** monsters. Pets are their owners', so they're left out.
+  - `sm.room.spawn(map, room, { group = n, minlevel = n, maxlevel = n })` spawns a wild monster from the area type `group` (left out: any) and the level band, as a room's own spawn does; `{ monster = n }` names one kind instead. It goes through the game's generator, so the room's `maxmonsters`, its controlling room's area limit and the kind's alive limit still apply, and so does the room's regeneration delay unless `no_delay = true` (as an Arena room spawns). Returns the monster's handle, or nil when nothing was made. A spec with neither `monster` nor a `maxlevel` above 0 is an error. An Action-tier call.
+  - `sm.room.cast(map, room, spell, target)`: the room casts spell `spell` on a player or monster in it, as a stock room spell does: the target's resistance, items that negate the spell, the strength rolled between the spell's minimum and maximum, the messages and the effects. Returns false when the target isn't in that room or there's no such spell or room. An Action-tier call.
+  - A room the world doesn't have has nobody in it, and nothing spawns or casts there.
 - **Records:**
   - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.
   - `sm.spell(n)`: `name`, `short`, `energy`, `mana`, `diff`, `level`, `type`, `target`, `element`, `damages`.
@@ -296,6 +302,8 @@ A clause that returns `false` stops the line, as a failed check does.
 | `give`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
 | `owner`, `pets`, `level_value`, `target`, `bonus` | Blow |
 | `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop`, `anger`, `heal`, `set_display_name`, `set_bonus` | Action |
+| `sm.room.players`, `sm.room.monsters` | Blow |
+| `sm.room.spawn`, `sm.room.cast` | Action |
 
 ### Owned monsters
 

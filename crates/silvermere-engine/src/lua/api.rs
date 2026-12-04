@@ -363,6 +363,51 @@ function sm.spawn(spec)
 end
 function Player.give(p, item) return op('give_item', rawget(p, 'id'), item) end
 
+-- rooms by map and room number (design/rooms.md)
+sm.room = {}
+local function room_key(map, room, usage)
+  if math.type(map) ~= 'integer' or math.type(room) ~= 'integer' then error(usage, 3) end
+end
+function sm.room.players(map, room)
+  room_key(map, room, 'sm.room.players(map, room)')
+  local out = {}
+  for i, id in ipairs(op('room_players', map, room)) do out[i] = player(id) end
+  return out
+end
+-- the wild monsters: pets are their owners', not the room's
+function sm.room.monsters(map, room)
+  room_key(map, room, 'sm.room.monsters(map, room)')
+  local out = {}
+  for i, n in ipairs(op('room_wild_monsters', map, room)) do out[i] = monster(n) end
+  return out
+end
+local spawn_usage = 'sm.room.spawn(map, room, { group = n, minlevel = n, maxlevel = n, no_delay = true } or { monster = n })'
+function sm.room.spawn(map, room, spec)
+  room_key(map, room, spawn_usage)
+  if type(spec) ~= 'table' then error(spawn_usage, 2) end
+  for _, k in ipairs({ 'group', 'minlevel', 'maxlevel', 'monster' }) do
+    if spec[k] ~= nil and math.type(spec[k]) ~= 'integer' then
+      error('sm.room.spawn: ' .. k .. ' must be a whole number', 2)
+    end
+  end
+  if (spec.monster or 0) == 0 and (spec.maxlevel or 0) <= 0 then
+    error('sm.room.spawn: give monster = n, or a level band with maxlevel above 0', 2)
+  end
+  local n = op('room_spawn', map, room, spec.group or -1, spec.minlevel or 0, spec.maxlevel or 0,
+               spec.monster or 0, spec.no_delay and true or false)
+  if n == nil then return nil end
+  return monster(n)
+end
+function sm.room.cast(map, room, spell, target)
+  local usage = 'sm.room.cast(map, room, spell number, player or monster)'
+  room_key(map, room, usage)
+  if math.type(spell) ~= 'integer' or type(target) ~= 'table' then error(usage, 2) end
+  local mt = getmetatable(target)
+  local kind = (mt == player_mt and 'player') or (mt == monster_mt and 'monster') or nil
+  if kind == nil then error(usage, 2) end
+  return op('room_cast', map, room, spell, kind, rawget(target, 'id'))
+end
+
 local sessions = {}
 function sm.session(p)
   local id = type(p) == 'table' and rawget(p, 'id') or p
@@ -416,6 +461,146 @@ fn monster_arg(
         .map_err(|_| silvermere_script::mlua::Error::runtime(format!("{op}: no monster {n}")))
 }
 
+/// The room a `sm.room` call names (its first two arguments); `None` when the numbers can't
+/// be a room.
+fn room_arg(
+    lua: &Lua,
+    args: &MultiValue,
+    op: &str,
+) -> silvermere_script::mlua::Result<Option<silvermere_types::ids::RoomKey>> {
+    let map: i64 = arg(lua, args, 0, op)?;
+    let room: i64 = arg(lua, args, 1, op)?;
+    Ok(match (u32::try_from(map), u32::try_from(room)) {
+        (Ok(m), Ok(r)) => Some(silvermere_types::ids::RoomKey::new(m, r)),
+        _ => None,
+    })
+}
+
+/// The `sm.room` operations on the room `key` (`None`: numbers that can't be a room). A room
+/// the world doesn't have has nobody in it, and nothing spawns or casts there.
+fn room_op(
+    w: &mut World,
+    lua: &Lua,
+    op: &str,
+    key: Option<silvermere_types::ids::RoomKey>,
+    args: &MultiValue,
+) -> silvermere_script::mlua::Result<MultiValue> {
+    use silvermere_types::ids::{ActiveMonsterId, MonsterNo, SpellNo};
+    let none = || -> silvermere_script::mlua::Result<MultiValue> {
+        match op {
+            "room_players" | "room_wild_monsters" => Vec::<i64>::new().into_lua_multi(lua),
+            "room_cast" => false.into_lua_multi(lua),
+            _ => ().into_lua_multi(lua),
+        }
+    };
+    let Some(key) = key else {
+        return none();
+    };
+    match op {
+        "room_players" => {
+            let ids: Vec<i64> = w
+                .session_ids()
+                .into_iter()
+                .filter(|&id| w.is_in_game(id))
+                .filter(|&id| {
+                    w.session(id)
+                        .and_then(|s| s.player())
+                        .is_some_and(|p| p.map == key.map && p.room == key.room)
+                })
+                .map(|id| i64::from(id.0))
+                .collect();
+            ids.into_lua_multi(lua)
+        }
+        "room_wild_monsters" => {
+            let ids: Vec<i64> = w
+                .room_state
+                .get(&key)
+                .map(|st| {
+                    st.monsters
+                        .iter()
+                        .filter(|n| n.0 != 0 && !crate::monsters::owned::is_owned(w, **n))
+                        .map(|n| i64::from(n.0))
+                        .collect()
+                })
+                .unwrap_or_default();
+            ids.into_lua_multi(lua)
+        }
+        "room_spawn" => {
+            let group: i64 = arg(lua, args, 2, op)?;
+            let minlevel: i64 = arg(lua, args, 3, op)?;
+            let maxlevel: i64 = arg(lua, args, 4, op)?;
+            let monster: i64 = arg(lua, args, 5, op)?;
+            let no_delay: bool = arg(lua, args, 6, op)?;
+            let small = |v: i64| i16::try_from(v).ok();
+            let (Some(areatype), Some(minlevel), Some(maxlevel), Ok(monnum)) = (
+                small(group),
+                small(minlevel),
+                small(maxlevel),
+                i32::try_from(monster),
+            ) else {
+                return none();
+            };
+            let req = crate::monsters::generate::Request {
+                areatype,
+                monnum: MonsterNo(monnum),
+                minlevel,
+                maxlevel,
+                owner: None,
+                ally: false,
+                force: false,
+            };
+            let made = if no_delay {
+                crate::monsters::generate::generate_monster_no_delay(w, key, req)
+            } else {
+                crate::monsters::generate::generate_monster(w, key, req)
+            };
+            made.map(|n| i64::from(n.0)).into_lua_multi(lua)
+        }
+        "room_cast" => {
+            let spell: i64 = arg(lua, args, 2, op)?;
+            let kind: String = arg(lua, args, 3, op)?;
+            let id: i64 = arg(lua, args, 4, op)?;
+            let Some(spell) = i16::try_from(spell)
+                .ok()
+                .map(SpellNo)
+                .filter(|s| w.spells.contains_key(s))
+            else {
+                return none();
+            };
+            match kind.as_str() {
+                "player" => {
+                    let Some(sid) = u16::try_from(id).ok().map(SessionId) else {
+                        return none();
+                    };
+                    let here = w.is_in_game(sid)
+                        && w.session(sid)
+                            .and_then(|s| s.player())
+                            .is_some_and(|p| p.map == key.map && p.room == key.room);
+                    if !here {
+                        return none();
+                    }
+                    crate::spells::room::room_cast_on_user(w, sid, spell);
+                }
+                _ => {
+                    let Some(mon) = i32::try_from(id).ok().map(ActiveMonsterId) else {
+                        return none();
+                    };
+                    let here = w
+                        .room_state
+                        .get(&key)
+                        .is_some_and(|st| st.monsters.contains(&mon));
+                    if !here {
+                        return none();
+                    }
+                    crate::spells::room::room_cast_on_monster(w, mon, spell);
+                }
+            }
+            true.into_lua_multi(lua)
+        }
+        _ => none(),
+    }
+}
+
 /// The lowest tier an operation may run at: reading and telling are allowed in any hook.
 /// A script's line in `colour` (`p:tell(text, colour)`): none, or red, yellow, green, cyan
 /// or white. Any other name is an error, so a misspelt colour is found at once.
@@ -441,6 +626,7 @@ fn tier_needed(op: &str) -> Tier {
         | "saved_world_get" | "saved_world_keys" | "wearing" | "carried"
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
         | "monster_owner" | "player_pets" | "monster_target" | "monster_bonus"
+        | "room_players" | "room_wild_monsters"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" => Tier::Blow,
         "spell_get" | "item_available" | "spell_rounds" | "monster_resist" => Tier::Blow,
@@ -450,7 +636,7 @@ fn tier_needed(op: &str) -> Tier {
         "set_mod" => Tier::Action,
         // owned monsters come and go
         "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "anger" | "set_display_name"
-        | "set_bonus" => {
+        | "set_bonus" | "room_spawn" | "room_cast" => {
             Tier::Action
         }
         // a saved value is a database write: not on every blow
@@ -797,6 +983,10 @@ impl Host for EngineHost<'_> {
                     })
                     .unwrap_or_default();
                 ids.into_lua_multi(lua)
+            }
+            "room_players" | "room_wild_monsters" | "room_spawn" | "room_cast" => {
+                let key = room_arg(lua, &args, op)?;
+                room_op(w, lua, op, key, &args)
             }
             "monster_get" => {
                 let n: i64 = arg(lua, &args, 0, op)?;
