@@ -63,7 +63,7 @@ function Monster.damage(m, spec)
   if type(spec) == 'number' then spec = { amount = spec } end
   local by = spec.by
   if type(by) == 'table' then by = rawget(by, 'id') end
-  return op('damage', rawget(m, 'id'), spec.amount or 0, spec.element, by)
+  return op('damage', rawget(m, 'id'), spec.amount or 0, spec.element, by, spec.armour and true or false)
 end
 
 function Player.has_spell(p, n)
@@ -675,10 +675,17 @@ impl Host for EngineHost<'_> {
                 let element: Option<String> = arg(lua, &args, 2, op)?;
                 let by: Option<i64> = arg(lua, &args, 3, op)?;
                 let by = by.and_then(|b| u16::try_from(b).ok()).map(SessionId);
+                let armour: Option<bool> = arg(lua, &args, 4, op)?;
                 let amount = amount.clamp(0, i64::from(i16::MAX)) as i32;
-                let (dealt, killed) =
-                    super::combat::damage_monster(w, n, amount, element.as_deref(), by)
-                        .map_err(silvermere_script::mlua::Error::runtime)?;
+                let (dealt, killed) = super::combat::damage_monster(
+                    w,
+                    n,
+                    amount,
+                    element.as_deref(),
+                    by,
+                    armour.unwrap_or(false),
+                )
+                .map_err(silvermere_script::mlua::Error::runtime)?;
                 (dealt, killed).into_lua_multi(lua)
             }
             "extra_blow" | "queue_counter" => {

@@ -279,6 +279,38 @@ fn elemental_damage_can_kill_and_gives_the_experience() {
 }
 
 #[test]
+fn armoured_damage_is_cut_as_a_blow_is() {
+    let mut w = world();
+    w.monsters.get_mut(&RAT).unwrap().dr = 3;
+    scripted(
+        &mut w,
+        "sm.on('pummel', function(p, m) return { m:damage{ amount = 10, armour = true, by = p } } end)
+         sm.on('graze', function(p, m) return { m:damage{ amount = 2, armour = true, by = p } } end)
+         sm.on('bare', function(p, m) return { m:damage{ amount = 10, by = p } } end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    w.active_monsters.peek_mut(rat).unwrap().hp = 500;
+    let dealt = |w: &mut World, name: &str| -> i64 {
+        let out = fire_with(w, name, Tier::Action, k, rat);
+        let Value::Table(t) = &out[0] else {
+            panic!("{out:?}")
+        };
+        t.get::<i64>(1).unwrap()
+    };
+    let before = rat_hp(&w, rat);
+    assert_eq!(
+        dealt(&mut w, "pummel"),
+        7,
+        "the rat's 3 damage resistance comes off"
+    );
+    assert_eq!(rat_hp(&w, rat), before - 7);
+    assert_eq!(dealt(&mut w, "graze"), 0, "never below nothing");
+    assert_eq!(dealt(&mut w, "bare"), 10, "without armour, all of it");
+    lua::stop();
+}
+
+#[test]
 fn an_extra_blow_hits_outside_the_round() {
     let mut w = world();
     scripted(

@@ -225,7 +225,8 @@ fn killing_an_owned_monster_gives_nothing() {
     call(&mut w, "tame", Tier::Action, other, rat);
     let exp_before = w.session(k).unwrap().player().unwrap().exp;
     let (_, killed) =
-        silvermere_engine::lua::combat::damage_monster(&mut w, rat, 30000, None, Some(k)).unwrap();
+        silvermere_engine::lua::combat::damage_monster(&mut w, rat, 30000, None, Some(k), false)
+            .unwrap();
     assert!(killed && !alive(&w, rat));
     assert!(!owned::is_owned(&w, rat));
     let looted: bool = lua::host().unwrap().global("looted").unwrap();
