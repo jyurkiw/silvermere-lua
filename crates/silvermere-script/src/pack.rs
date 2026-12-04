@@ -12,6 +12,9 @@
 //! description = "The Armsman: tactics and maneuvers"
 //! requires = ">=1"
 //! depends = ["armsman-weapons"]
+//!
+//! [settings]                      # the pack's own settings, read with sm.settings()
+//! change_rounds = 5
 //! ```
 
 use std::path::Path;
@@ -44,7 +47,7 @@ pub fn valid_pack_name(name: &str) -> bool {
 }
 
 /// A pack's `pack.toml`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Manifest {
     pub name: String,
     pub version: String,
@@ -53,6 +56,9 @@ pub struct Manifest {
     pub requires: Requires,
     /// The packs it needs.
     pub depends: Vec<Depend>,
+    /// `[settings]`: the pack's own settings, which its scripts read with `sm.settings()`
+    /// and a sysop may change.
+    pub settings: toml::Table,
 }
 
 /// A pack another one needs.
@@ -130,6 +136,8 @@ struct RawManifest {
     requires: String,
     #[serde(default)]
     depends: Vec<Depend>,
+    #[serde(default)]
+    settings: toml::Table,
 }
 
 impl Manifest {
@@ -153,6 +161,7 @@ impl Manifest {
             version: raw.version,
             description: raw.description,
             depends: raw.depends,
+            settings: raw.settings,
         })
     }
 }
@@ -220,4 +229,37 @@ pub fn read_packs(dir: &Path) -> Result<Vec<Manifest>, Vec<String>> {
     } else {
         Err(problems)
     }
+}
+
+/// Each pack's `pack.toml` under `<dir>/packs/`, as a source (`packs/<name>/pack.toml`, its
+/// text), so the loader has the packs' settings before any script runs
+/// ([`crate::load_sources`]). Folders without one are left out ([`read_packs`] reports them).
+pub fn manifest_sources(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir.join(PACKS_DIR)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let folder = e.file_name().to_string_lossy().into_owned();
+            if folder.starts_with('.') {
+                return None;
+            }
+            let text = std::fs::read_to_string(e.path().join(MANIFEST)).ok()?;
+            Some((format!("{PACKS_DIR}/{folder}/{MANIFEST}"), text))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The manifest's file name.
+pub const MANIFEST: &str = "pack.toml";
+
+/// The pack whose manifest `path` is (`packs/<name>/pack.toml`), if it is one.
+pub fn manifest_of(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix(PACKS_DIR)?.strip_prefix('/')?;
+    let name = rest.strip_suffix(MANIFEST)?.strip_suffix('/')?;
+    (!name.is_empty() && !name.contains('/')).then_some(name)
 }

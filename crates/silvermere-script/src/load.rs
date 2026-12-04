@@ -90,7 +90,7 @@ pub fn load_dir(
     rng: &mut dyn Rng,
 ) -> Result<Result<Loaded, LoadErrors>, DirError> {
     let files = script_files(dir)?;
-    let mut sources = Vec::with_capacity(files.len());
+    let mut sources = crate::pack::manifest_sources(dir);
     for f in &files {
         let text = std::fs::read_to_string(dir.join(f)).map_err(|source| DirError {
             dir: dir.join(f),
@@ -118,7 +118,31 @@ pub fn load_sources(
     };
     let mut loaded = Loaded::default();
     let mut errors = LoadErrors::default();
+    // the packs' manifests first: their settings are there before any script runs
+    let mut settings = PackSettings::default();
+    for (path, text) in sources {
+        let Some(pack) = crate::pack::manifest_of(path) else {
+            continue;
+        };
+        match crate::pack::Manifest::parse(text) {
+            Ok(m) => {
+                settings.0.insert(pack.to_string(), m.settings);
+            }
+            Err(e) => errors.0.push((
+                path.clone(),
+                ScriptError::from_lua(&mlua::Error::runtime(e), 0),
+            )),
+        }
+    }
+    if let Err(e) = install_settings(vm, settings) {
+        errors
+            .0
+            .push(("(loader)".into(), ScriptError::from_lua(&e, 0)));
+    }
     for (path, _) in sources {
+        if crate::pack::manifest_of(path).is_some() {
+            continue;
+        }
         match vm.call::<Value>(&runner, path.as_str(), vm.budget(Tier::Load), rng) {
             Ok(_) => loaded.files.push(path.clone()),
             Err(e) => errors.0.push((path.clone(), e)),
@@ -186,4 +210,55 @@ fn install_require(vm: &Vm, sources: &[(String, String)]) -> mlua::Result<Functi
         .call((src, compile))?;
     sm.raw_set("require", require)?;
     Ok(run)
+}
+
+/// Each pack's `[settings]`, by pack name, from the manifests among the sources.
+#[derive(Default)]
+struct PackSettings(std::collections::BTreeMap<String, toml::Table>);
+
+/// `sm.settings([pack])`: a copy of the calling pack's `[settings]` (another pack's when
+/// named), an empty table for a loose script or a pack without any. Kept on the Rust side,
+/// so no script can change what another reads.
+fn install_settings(vm: &Vm, settings: PackSettings) -> mlua::Result<()> {
+    let lua = vm.lua();
+    lua.set_app_data(settings);
+    let f = lua.create_function(|lua, pack: Option<String>| {
+        let pack = pack.or_else(|| crate::define::script_pack(lua));
+        let table = pack.and_then(|p| {
+            lua.app_data_ref::<PackSettings>()
+                .and_then(|s| s.0.get(&p).cloned())
+        });
+        match table {
+            Some(t) => toml_to_lua(lua, &toml::Value::Table(t)),
+            None => lua.create_table().map(Value::Table),
+        }
+    })?;
+    let sm: Table = lua.globals().raw_get("sm")?;
+    sm.raw_set("settings", f)
+}
+
+/// A TOML value as Lua: strings, integers, floats and booleans as themselves, a date as its
+/// text, an array as a list and a table as a table.
+fn toml_to_lua(lua: &mlua::Lua, v: &toml::Value) -> mlua::Result<Value> {
+    Ok(match v {
+        toml::Value::String(s) => Value::String(lua.create_string(s)?),
+        toml::Value::Integer(n) => Value::Integer(*n),
+        toml::Value::Float(f) => Value::Number(*f),
+        toml::Value::Boolean(b) => Value::Boolean(*b),
+        toml::Value::Datetime(d) => Value::String(lua.create_string(d.to_string())?),
+        toml::Value::Array(a) => {
+            let t = lua.create_table()?;
+            for (i, x) in a.iter().enumerate() {
+                t.raw_set(i + 1, toml_to_lua(lua, x)?)?;
+            }
+            Value::Table(t)
+        }
+        toml::Value::Table(m) => {
+            let t = lua.create_table()?;
+            for (k, x) in m {
+                t.raw_set(k.as_str(), toml_to_lua(lua, x)?)?;
+            }
+            Value::Table(t)
+        }
+    })
 }

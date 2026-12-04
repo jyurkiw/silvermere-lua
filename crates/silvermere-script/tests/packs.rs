@@ -289,3 +289,110 @@ fn a_bare_name_still_in_use_stays_with_the_loose_script() {
     .to_string();
     assert!(e.contains("z.lua") && e.contains("took over"), "{e}");
 }
+
+const PETS_MANIFEST: &str = r#"
+name = "pets"
+version = "0.1.0"
+requires = ">=1"
+
+[settings]
+name_max = 7
+title = "Companion"
+fast = true
+odds = 0.5
+levels = [[0, 1], [15, 2]]
+
+[settings.bonus]
+per_level_pct = 4
+"#;
+
+/// Loads `sources` and returns the VM, its lua globals readable.
+fn loaded(sources: &[(&str, &str)]) -> silvermere_script::Vm {
+    let vm = vm();
+    let _col = install(vm.lua(), IdLock::default(), StockNames::default()).unwrap();
+    let sources: Vec<(String, String)> = sources
+        .iter()
+        .map(|(p, t)| (p.to_string(), t.to_string()))
+        .collect();
+    load_sources(&vm, &sources, &mut rng()).unwrap();
+    vm
+}
+
+#[test]
+fn a_manifest_carries_its_settings() {
+    let m = Manifest::parse(PETS_MANIFEST).unwrap();
+    assert_eq!(m.settings["name_max"].as_integer(), Some(7));
+    assert_eq!(m.settings["bonus"]["per_level_pct"].as_integer(), Some(4));
+    // no settings is an empty table
+    let m = Manifest::parse("name = \"a\"\nversion = \"1\"\nrequires = \">=1\"").unwrap();
+    assert!(m.settings.is_empty());
+}
+
+#[test]
+fn a_pack_reads_its_settings_at_load_and_at_run_time() {
+    let vm = loaded(&[
+        ("packs/pets/pack.toml", PETS_MANIFEST),
+        (
+            "packs/pets/pets.lua",
+            "local s = sm.settings()
+             at_load = { s.name_max, s.title, s.fast, s.odds, s.levels[2][1], s.bonus.per_level_pct }
+             s.name_max = 99
+             function later() return sm.settings().name_max end",
+        ),
+        (
+            "loose.lua",
+            "loose_count = 0
+             for _ in pairs(sm.settings()) do loose_count = loose_count + 1 end
+             others = sm.settings('pets').title",
+        ),
+    ]);
+    let g = vm.lua().globals();
+    let at_load: silvermere_script::mlua::Table = g.get("at_load").unwrap();
+    assert_eq!(at_load.get::<i64>(1).unwrap(), 7);
+    assert_eq!(at_load.get::<String>(2).unwrap(), "Companion");
+    assert!(at_load.get::<bool>(3).unwrap());
+    assert_eq!(at_load.get::<f64>(4).unwrap(), 0.5);
+    assert_eq!(at_load.get::<i64>(5).unwrap(), 15);
+    assert_eq!(at_load.get::<i64>(6).unwrap(), 4);
+    // each call is a fresh copy: changing one changes nothing
+    let later: silvermere_script::mlua::Function = g.get("later").unwrap();
+    assert_eq!(later.call::<i64>(()).unwrap(), 7);
+    // a loose script has none of its own, and may read a pack's by name
+    assert_eq!(g.get::<i64>("loose_count").unwrap(), 0);
+    assert_eq!(g.get::<String>("others").unwrap(), "Companion");
+}
+
+#[test]
+fn a_bad_manifest_among_the_sources_is_a_load_error() {
+    let vm = vm();
+    let _col = install(vm.lua(), IdLock::default(), StockNames::default()).unwrap();
+    let sources = vec![
+        (
+            "packs/pets/pack.toml".to_string(),
+            "name = \"pets\"\nsettings = 3".to_string(),
+        ),
+        ("packs/pets/pets.lua".to_string(), "x = 1".to_string()),
+    ];
+    let e = load_sources(&vm, &sources, &mut rng()).unwrap_err();
+    assert!(e.to_string().contains("packs/pets/pack.toml"), "{e}");
+}
+
+#[test]
+fn the_manifests_of_a_folder_are_sources() {
+    use silvermere_script::pack::{manifest_of, manifest_sources};
+    assert_eq!(manifest_of("packs/pets/pack.toml"), Some("pets"));
+    assert_eq!(manifest_of("packs/pets/lib/pack.toml"), None);
+    assert_eq!(manifest_of("pack.toml"), None);
+    let d = TempDir::new("manifests");
+    d.pack("weapons", Some(&manifest("weapons", ">=1", "")))
+        .pack("armsman", Some(&manifest("armsman", ">=1", "")))
+        .pack("empty", None);
+    let paths: Vec<String> = manifest_sources(d.path())
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+    assert_eq!(
+        paths,
+        ["packs/armsman/pack.toml", "packs/weapons/pack.toml"]
+    );
+}

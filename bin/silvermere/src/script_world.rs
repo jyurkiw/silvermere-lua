@@ -95,7 +95,8 @@ pub fn read_sources(dir: &Path) -> anyhow::Result<Vec<(String, String)>> {
             )
         );
     }
-    let mut out = Vec::new();
+    // the packs' manifests ride along, for their settings (`sm.settings`)
+    let mut out = silvermere_script::pack::manifest_sources(dir);
     for f in script_files(dir)? {
         let text = std::fs::read_to_string(dir.join(&f)).with_context(|| f.clone())?;
         out.push((f, text));
