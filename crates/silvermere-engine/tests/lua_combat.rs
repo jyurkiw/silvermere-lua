@@ -453,6 +453,14 @@ fn a_player_handle_reads_the_target_and_the_pronoun() {
     assert!(["his", "her", "its"].contains(&his.as_str()), "{his}");
     silvermere_engine::commands::input::execute_input(&mut w, k, "a rat", false);
     assert_eq!(look(&mut w).0, i64::from(rat.0));
+    // the fight over, its entry keeps the rat: the handle doesn't, as the rat's number may
+    // be a later monster's
+    silvermere_engine::combat::kill_autocombat(&mut w, k);
+    assert_eq!(
+        w.autocombat.entry(k).target,
+        Some(silvermere_engine::combat::AutoTarget::Monster(rat))
+    );
+    assert_eq!(look(&mut w).0, 0, "no fight, no target");
     lua::stop();
 }
 
