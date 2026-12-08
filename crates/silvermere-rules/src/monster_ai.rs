@@ -23,7 +23,8 @@ pub struct Candidate {
     /// `is_combatting_monster`: the player's auto-combat is against this monster.
     pub fighting_me: bool,
     /// Points a script adds to the roll's threshold for this player (a taunt draws the
-    /// monster's attacks); 0 for the game's own odds. It changes no roll's order.
+    /// monster's attacks); 0 for the game's own odds. Candidates with a higher draw are
+    /// rolled first ([`choose`]).
     pub draw: i32,
 }
 
@@ -51,14 +52,22 @@ fn roll(rng: &mut dyn Rng, base: i32, attackers: i32) -> bool {
 ///   `lastseen` and rolled `< 50 - 5*attackers`, except that a Lawful Evil monster skips
 ///   (without a roll) a candidate with 40 or more evil points who is not fighting it. When
 ///   no roll succeeds, the last candidate remembered is attacked.
+///
+/// A script's draw (`monster_choice`) adds to a candidate's threshold, and the candidates
+/// are taken highest draw first, in the session order among equals: a taunting player is
+/// rolled before the others, so its draw can't be lost to an earlier player's roll. With
+/// no draws (the stock game) the order is the session order.
 pub fn choose(
     montype: MonsterType,
     alignment: Alignment,
     candidates: &[Candidate],
     rng: &mut dyn Rng,
 ) -> Option<usize> {
+    // highest draw first; a stable sort keeps the session order among equals
+    let mut order: Vec<(usize, &Candidate)> = candidates.iter().enumerate().collect();
+    order.sort_by_key(|(_, c)| std::cmp::Reverse(c.draw));
     if montype == MonsterType::Guard {
-        for (i, c) in candidates.iter().enumerate() {
+        for (i, c) in order {
             let ok = if c.fighting_me {
                 true
             } else if alignment == Alignment::LawfulEvil {
@@ -77,7 +86,7 @@ pub fn choose(
         return None;
     }
     let mut lastseen = None;
-    for (i, c) in candidates.iter().enumerate() {
+    for (i, c) in order {
         if alignment == Alignment::LawfulEvil && c.evil >= OUTLAW_POINTS && !c.fighting_me {
             continue;
         }
@@ -133,6 +142,49 @@ mod tests {
         let mut r = Fixed(vec![35, 10], 0);
         assert_eq!(
             choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_drawing_candidate_is_rolled_first() {
+        // the taunter is third in the session order; a roll of 10 would take anyone
+        let mut cands = [c(0, 0, false), c(0, 0, false), c(0, 0, false)];
+        cands[2].draw = 20;
+        let mut r = Fixed(vec![10], 0);
+        assert_eq!(
+            choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
+            Some(2)
+        );
+        assert_eq!(r.1, 1, "the taunter's roll is the first");
+        // its roll failing passes on to the others in session order
+        let mut r = Fixed(vec![90, 10], 0);
+        assert_eq!(
+            choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
+            Some(0)
+        );
+        // equal draws keep the session order; the last taken is the fallback
+        cands[0].draw = 20;
+        let mut r = Fixed(vec![10], 0);
+        assert_eq!(
+            choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
+            Some(0)
+        );
+        let mut r = Fixed(vec![99, 99, 99], 0);
+        assert_eq!(
+            choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
+            Some(1),
+            "no roll passed: the last one rolled, the undrawn candidate"
+        );
+    }
+
+    #[test]
+    fn a_guard_rolls_a_drawing_outlaw_first() {
+        let mut cands = [c(OUTLAW_POINTS, 0, false), c(OUTLAW_POINTS, 0, false)];
+        cands[1].draw = 10;
+        let mut r = Fixed(vec![50], 0);
+        assert_eq!(
+            choose(MonsterType::Guard, Alignment::Good, &cands, &mut r),
             Some(1)
         );
     }
