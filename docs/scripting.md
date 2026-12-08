@@ -278,7 +278,7 @@ sm.command{ word = 'tactic', min = 3, allow = function(p) return p.class == 21 e
   end }
 ```
 
-Script commands are tried before the stock commands, so a script can take over a stock word for one class (`allow`) and leave it for everyone else.
+Script commands are tried before the stock commands, so a script can take over a stock word for one class (`allow`) and leave it for everyone else. A word is letters, digits and `_`, starting with a letter, `/` or `#`; `allow = function(p) return p.sysop end` makes a command for operators only (`#room`, say).
 
 ### The `lua` clause in text scripts
 
@@ -295,7 +295,7 @@ A clause that returns `false` stops the line, as a failed check does.
 ## The game API
 
 - **Players:** `sm.player(id)`, `sm.players()` (everyone in the game), and the handles hooks are given.
-  - **Fields (read-only):** `name`, `full_name`, `level`, `class`, `class_name`, `race`, `hp`, `maxhp`, `mana`, `maxmana`, `energy`, `maxenergy`, `map`, `room`, `str`, `int`, `wil`, `agi`, `hea`, `cha`, `evil`, `exp`, `weapon`, `spellcast`, `his`, `target` (the monster number of their auto-combat while it goes on, else nil). A player who left reads `nil`.
+  - **Fields (read-only):** `name`, `full_name`, `level`, `class`, `class_name`, `race`, `hp`, `maxhp`, `mana`, `maxmana`, `energy`, `maxenergy`, `map`, `room`, `str`, `int`, `wil`, `agi`, `hea`, `cha`, `evil`, `exp`, `weapon`, `spellcast`, `his`, `target` (the monster number of their auto-combat while it goes on, else nil), `sysop` (true for the sysop or a game operator, as the SYSOP command allows). A player who left reads `nil`.
   - **Methods:**
     - `p:tell(text)` and `p:say_room(text)`: one line to the player, or to the others in the room.
     - `p:tell(text, colour)`: the line in `'red'` (as the game's refusals are), `'yellow'`, `'green'`, `'cyan'` or `'white'`. The colour ends with the line. Any other colour is an error.
