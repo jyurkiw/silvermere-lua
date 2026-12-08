@@ -1792,9 +1792,14 @@ fn player_field(
         "spellcast" => int(i64::from(p.spellcast)),
         // the possessive pronoun combat lines use: his, her or its
         "his" => crate::combat::possessive_pronoun(Some(p)).into_lua(lua),
-        // the monster the player's auto-combat is against, if any
+        // the monster the player's auto-combat is against, while it goes on: an ended fight
+        // keeps its entry's target, a number a later monster may be given
         "target" => match w.autocombat.entry(id).target {
-            Some(crate::combat::AutoTarget::Monster(m)) if w.is_in_game(id) => int(i64::from(m.0)),
+            Some(crate::combat::AutoTarget::Monster(m))
+                if w.is_in_game(id) && crate::combat::is_inside_autocombat(w, id) =>
+            {
+                int(i64::from(m.0))
+            }
             _ => Ok(Value::Nil),
         },
         "exp" => int(i64::from(p.exp)),
