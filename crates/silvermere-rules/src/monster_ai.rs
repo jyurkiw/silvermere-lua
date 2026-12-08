@@ -23,8 +23,8 @@ pub struct Candidate {
     /// `is_combatting_monster`: the player's auto-combat is against this monster.
     pub fighting_me: bool,
     /// Points a script adds to the roll's threshold for this player (a taunt draws the
-    /// monster's attacks); 0 for the game's own odds. Candidates with a higher draw are
-    /// rolled first ([`choose`]).
+    /// monster's attacks, a negative one turns them away); 0 for the game's own odds.
+    /// Candidates with a positive draw are rolled first ([`choose`]).
     pub draw: i32,
 }
 
@@ -53,19 +53,22 @@ fn roll(rng: &mut dyn Rng, base: i32, attackers: i32) -> bool {
 ///   (without a roll) a candidate with 40 or more evil points who is not fighting it. When
 ///   no roll succeeds, the last candidate remembered is attacked.
 ///
-/// A script's draw (`monster_choice`) adds to a candidate's threshold, and the candidates
-/// are taken highest draw first, in the session order among equals: a taunting player is
-/// rolled before the others, so its draw can't be lost to an earlier player's roll. With
-/// no draws (the stock game) the order is the session order.
+/// A script's draw (`monster_choice`) adds to a candidate's threshold, and candidates with a
+/// positive draw are taken first, highest first: a taunting player is rolled before the
+/// others, so its draw can't be lost to an earlier player's roll. The rest keep the session
+/// order, so a negative draw (invisibility) still leaves its player wherever the shuffle
+/// put them, and not always last, the fallback. With no draws (the stock game) the order is
+/// the session order.
 pub fn choose(
     montype: MonsterType,
     alignment: Alignment,
     candidates: &[Candidate],
     rng: &mut dyn Rng,
 ) -> Option<usize> {
-    // highest draw first; a stable sort keeps the session order among equals
+    // positive draws first, highest first; a stable sort keeps the session order among
+    // equals and for everyone else
     let mut order: Vec<(usize, &Candidate)> = candidates.iter().enumerate().collect();
-    order.sort_by_key(|(_, c)| std::cmp::Reverse(c.draw));
+    order.sort_by_key(|(_, c)| std::cmp::Reverse(c.draw.max(0)));
     if montype == MonsterType::Guard {
         for (i, c) in order {
             let ok = if c.fighting_me {
@@ -175,6 +178,24 @@ mod tests {
             choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
             Some(1),
             "no roll passed: the last one rolled, the undrawn candidate"
+        );
+    }
+
+    #[test]
+    fn a_negative_draw_keeps_the_session_order() {
+        // turned away (invisibility), the first player is still rolled first, at 50 - 25
+        let mut cands = [c(0, 0, false), c(0, 0, false)];
+        cands[0].draw = -25;
+        let mut r = Fixed(vec![20], 0);
+        assert_eq!(
+            choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
+            Some(0)
+        );
+        // and isn't moved last, to be the fallback
+        let mut r = Fixed(vec![99, 99], 0);
+        assert_eq!(
+            choose(MonsterType::Wanderer, Alignment::Evil, &cands, &mut r),
+            Some(1)
         );
     }
 
