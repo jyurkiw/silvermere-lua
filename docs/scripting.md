@@ -200,7 +200,7 @@ silvermere scripts remove armsman
 | `fighter` | attacker, defender, `a`, `d`, move | change `a` and `d` in place (below) |
 | `blow` | attacker, defender, `b`, move | set `b.damage` to change a hit's damage. A hit brought to 0 becomes one the armour stopped |
 | `struck` | player, monster, `b`, move | — (a blow of the player's round landed, was told and left the monster alive; Action tier, so `m:damage` may follow it with a line of its own) |
-| `monster_choice` | monster, player | a number added to the odds of the monster attacking that player |
+| `monster_choice` | monster, player | a number added to the odds of the monster attacking that player. Players with a positive number are rolled first (highest first), so a taunt isn't lost to another player's earlier roll; the rest keep the shuffled order |
 | `counter` | player, monster, outcome, damage, killed | — (a counter queued with `p:counter{}` was made) |
 | `cast` | player, target or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
 | `cast_done` | player, target or nil, spell number, `r` | — (after the cast went off, below; Action tier) |
