@@ -158,7 +158,9 @@ function sm.command(spec)
     error('sm.command: allow is a function(player) returning true or false', 2)
   end
   local word = spec.word:lower()
-  if not word:match('^[%a/][%w_]*$') then error('sm.command: a word is letters and digits', 2) end
+  if not word:match('^[%a/#][%w_]*$') then
+    error('sm.command: a word is letters and digits, after a letter, / or #', 2)
+  end
   local min = spec.min or #word
   if type(min) ~= 'number' or min < 1 or min > #word then
     error('sm.command: min is 1 to the length of the word', 2)
@@ -1792,6 +1794,11 @@ fn player_field(
         "spellcast" => int(i64::from(p.spellcast)),
         // the possessive pronoun combat lines use: his, her or its
         "his" => crate::combat::possessive_pronoun(Some(p)).into_lua(lua),
+        // an operator: the sysop or a game operator, as the SYSOP command allows
+        "sysop" => w
+            .session(id)
+            .is_some_and(|s| s.flags.sysop || s.flags.gameop)
+            .into_lua(lua),
         // the monster the player's auto-combat is against, while it goes on: an ended fight
         // keeps its entry's target, a number a later monster may be given
         "target" => match w.autocombat.entry(id).target {

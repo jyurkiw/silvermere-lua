@@ -146,6 +146,8 @@ fn bad_command_specs_fail_the_load() {
     for bad in [
         "sm.command{ word = 'x' }",
         "sm.command{ word = 'two words', run = function() end }",
+        "sm.command{ word = '##', run = function() end }",
+        "sm.command{ word = 'a#', run = function() end }",
         "sm.command{ word = 'x', min = 5, run = function() end }",
         "sm.command{ word = 'x', allow = 3, run = function() end }",
     ] {
@@ -175,6 +177,37 @@ fn scripts_lists_counts_for_sysops_only() {
     assert!(out.contains("No script is switched off."), "{out}");
     let out = typed(&mut w, a, "/scripts on stomp.lua");
     assert!(out.contains("stomp.lua was not switched off."), "{out}");
+    lua::stop();
+}
+
+/// A word may start with `#`, and `p.sysop` lets a command answer operators only: the
+/// sysop or a game operator.
+#[test]
+fn a_hash_word_for_operators_only() {
+    let mut w = tiny_world(4);
+    scripted(
+        &mut w,
+        &[(
+            "where.lua",
+            r##"sm.command{ word = "#where", min = 2, allow = function(p) return p.sysop end,
+                 run = function(p) p:tell("Map " .. p.map .. " Room " .. p.room) end }"##,
+        )],
+    );
+    let a = enter(&mut w, "Aldric", ROOM, MessageLevel::High);
+    let out = typed(&mut w, a, "#where");
+    assert!(!out.contains("Map 1"), "not an operator: {out}");
+    w.session_mut(a).unwrap().flags.sysop = true;
+    assert!(typed(&mut w, a, "#where").contains("Map 1 Room 1"));
+    assert!(
+        typed(&mut w, a, "#w").contains("Map 1 Room 1"),
+        "by abbreviation"
+    );
+    w.session_mut(a).unwrap().flags.sysop = false;
+    w.session_mut(a).unwrap().flags.gameop = true;
+    assert!(
+        typed(&mut w, a, "#where").contains("Map 1 Room 1"),
+        "a game operator too"
+    );
     lua::stop();
 }
 
