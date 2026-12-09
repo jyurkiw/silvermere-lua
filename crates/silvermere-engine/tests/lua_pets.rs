@@ -1164,6 +1164,26 @@ fn a_script_reads_a_monsters_armour() {
     lua::stop();
 }
 
+// m.attack_accuracy: the first attack slot's accuracy, which a pet's blows on monsters
+// start from.
+#[test]
+fn a_monster_handle_reads_its_first_attack_accuracy() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('acc', function(p, m) return m.attack_accuracy end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = counted_rat(&mut w);
+    {
+        let attacks = &mut w.monsters.get_mut(&RAT).unwrap().attacks;
+        attacks[0].accuracy = 17;
+        attacks[1].accuracy = 90;
+    }
+    assert_eq!(call(&mut w, "acc", Tier::Blow, k, rat), Value::Integer(17));
+    lua::stop();
+}
+
 // ---- anger (the Warden's failed taming) ----
 
 const ANGER: &str = "

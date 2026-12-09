@@ -2081,6 +2081,13 @@ fn monster_field(
             .map_or(0, |k| i64::from(k.regenhrs))),
         // the kind's stock experience value, for packs that rank monsters
         "level_value" => int(w.monsters.get(&m.knownnum).map_or(0, |k| i64::from(k.exp))),
+        // its kind's first attack slot's accuracy: the attack value of a blow on a monster
+        // (a pet's), before any bonus
+        "attack_accuracy" => int(w
+            .monsters
+            .get(&m.knownnum)
+            .and_then(|k| k.attacks.first())
+            .map_or(0, |a| i64::from(a.accuracy))),
         // the level a player needs to charm its kind; 999 and above: never
         "charm_level" => int(w
             .monsters

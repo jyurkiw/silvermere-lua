@@ -350,7 +350,7 @@ A clause that returns `false` stops the line, as a failed check does.
     - `damage` is what the monster took, held to the hit points it had left; `critical` says whether the blow was a critical hit.
   - `p:counter{ ... }`: the same blow, made after the monster's attack ends.
 - **Monsters:** `sm.monster(id)`.
-  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `ac`, `dr`, `map`, `room`, `down`, `pinned`, `hpregen` (hit points it heals every 30 seconds), `regenhrs` (the hours its kind waits to come back after a kill, 0 for none: a pack can treat a monster with a long wait as a boss), `charm_level` (the level a player needs to charm its kind; 999 and above is never). A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
+  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `ac`, `dr`, `map`, `room`, `down`, `pinned`, `hpregen` (hit points it heals every 30 seconds), `regenhrs` (the hours its kind waits to come back after a kill, 0 for none: a pack can treat a monster with a long wait as a boss), `charm_level` (the level a player needs to charm its kind; 999 and above is never), `attack_accuracy` (its kind's first attack's accuracy: the attack value its blows on monsters start from, before `m:set_bonus`). A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
   - `m:knock_down(rounds)` and `m:stun(rounds)`: a stunned monster loses its rounds.
   - `m:damage{ amount, element, by }`:
     - `element` is one of `cold`, `fire`, `stone`, `poison`, `water` or `lightning`, cut by the monster's resistance.
