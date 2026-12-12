@@ -320,6 +320,10 @@ pub fn damage_monster(
     let Some(m) = world.active_monsters.peek(mon).cloned() else {
         return Ok((0, false));
     };
+    // already down, its kill waiting for the script call to return
+    if m.hp <= 0 {
+        return Ok((0, false));
+    }
     let mut dealt = amount.max(0);
     if armour {
         dealt = (dealt - monster_dr(world, &m) / 10).max(0);
@@ -350,9 +354,51 @@ fn monster_dr(world: &World, m: &ActiveMonster) -> i32 {
         .map_or(0, |(f, _)| f.dr)
 }
 
+/// A kill a script dealt, waiting for the script call to return (`World::script_kills`).
+#[derive(Debug, Clone)]
+pub struct PendingKill {
+    mon: ActiveMonsterId,
+    before: ActiveMonster,
+    by: Option<SessionId>,
+}
+
 /// The game's end of a monster brought to 0 hit points: experience to the killer and the
-/// fights against it over.
+/// fights against it over. Inside a script call it waits for the call to return (the
+/// script tells its blow first, then the game the death, as a round's blow does), and the
+/// answer is whether the monster is down.
 fn finish_kill(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    before: &ActiveMonster,
+    by: Option<SessionId>,
+) -> bool {
+    let alive = world.active_monsters.peek(mon).is_some_and(|m| m.hp > 0);
+    if alive {
+        return false;
+    }
+    if world.script_depth > 0 {
+        if !world.script_kills.iter().any(|k| k.mon == mon) {
+            world.script_kills.push(PendingKill {
+                mon,
+                before: before.clone(),
+                by,
+            });
+        }
+        return world.active_monsters.peek(mon).is_some();
+    }
+    finish_kill_now(world, mon, before, by)
+}
+
+/// Finishes the kills scripts dealt during the script call that just returned.
+pub(crate) fn finish_pending_kills(world: &mut World) {
+    while !world.script_kills.is_empty() {
+        for k in std::mem::take(&mut world.script_kills) {
+            finish_kill_now(world, k.mon, &k.before, k.by);
+        }
+    }
+}
+
+fn finish_kill_now(
     world: &mut World,
     mon: ActiveMonsterId,
     before: &ActiveMonster,
@@ -399,7 +445,7 @@ pub fn extra_blow(
 ) -> Option<BlowDone> {
     let mut plr = crate::combat::player(world, id)?.clone();
     let m = world.active_monsters.peek(mon)?.clone();
-    if m.room != plr.room || m.map != plr.map {
+    if m.room != plr.room || m.map != plr.map || m.hp <= 0 {
         return None;
     }
     if let Some(w) = opts.weapon {
@@ -453,11 +499,15 @@ pub fn queue_counter(world: &mut World, id: SessionId, mon: ActiveMonsterId, opt
 }
 
 /// Makes the counters queued during a monster's attack, then fires `counter` hooks with
-/// what each did so scripts can tell the room.
+/// what each did so scripts can tell the room. A counter's kill is finished after its hooks,
+/// as a script's own blow's is.
 pub fn run_counters(world: &mut World) {
     let queued = std::mem::take(&mut world.script_counters);
     for (id, mon, opts) in queued {
-        if let Some(done) = extra_blow(world, id, mon, opts) {
+        world.script_depth += 1;
+        let done = extra_blow(world, id, mon, opts);
+        world.script_depth -= 1;
+        if let Some(done) = done {
             fire(world, "counter", Tier::Action, |h, lua| {
                 (
                     h.player(id)?,
@@ -468,6 +518,9 @@ pub fn run_counters(world: &mut World) {
                 )
                     .into_lua_multi(lua)
             });
+        }
+        if world.script_depth == 0 {
+            finish_pending_kills(world);
         }
     }
 }

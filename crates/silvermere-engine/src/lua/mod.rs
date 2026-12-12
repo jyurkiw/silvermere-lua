@@ -322,10 +322,17 @@ pub(crate) fn call_one(
         return None;
     }
     let a = args(&host, host.vm.lua()).ok()?;
+    world.script_depth += 1;
     let mut api = api::EngineHost { world, tier };
     let result = host
         .vm
         .call_host::<Value>(f, a, host.vm.budget(tier), &mut api);
+    let world = api.world;
+    world.script_depth -= 1;
+    // the kills the call dealt, after its own lines
+    if world.script_depth == 0 {
+        combat::finish_pending_kills(world);
+    }
     let tripped = host.stats.borrow_mut().record(file, event, &result);
     if tripped {
         tracing::error!(
