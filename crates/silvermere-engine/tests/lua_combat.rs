@@ -340,6 +340,79 @@ fn an_extra_blow_hits_outside_the_round() {
     lua::stop();
 }
 
+/// A script's kill is finished when its call returns: its own line for the blow comes
+/// before the drops, the death line and the experience, as a round's blow's does.
+#[test]
+fn a_scripts_kill_is_told_after_its_own_line() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('smite', function(p, m)
+           local name = m.name
+           local d, dead = m:damage{ amount = 9999, by = p }
+           p:tell('Your smite hits ' .. name .. ' for ' .. d .. ' damage!')
+           -- down already: no more blows or damage
+           local again = p:extra_blow{ target = m, hit_pct = 1000 }
+           local d2 = m:damage{ amount = 5, by = p }
+           p:tell('dead ' .. tostring(dead) .. ' again ' .. again.outcome .. ' ' .. d2)
+         end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    lines(&mut w, k);
+    fire_with(&mut w, "smite", Tier::Action, k, rat);
+    let out = lines(&mut w, k);
+    let at = |pre: &str| {
+        out.iter()
+            .position(|l| l.starts_with(pre))
+            .unwrap_or_else(|| panic!("no {pre:?} in {out:?}"))
+    };
+    assert!(at("Your smite hits") < at("You gain"), "{out:?}");
+    assert!(
+        out.contains(&"dead true again none 0".to_owned()),
+        "{out:?}"
+    );
+    assert_eq!(
+        out.iter().filter(|l| l.starts_with("You gain")).count(),
+        1,
+        "{out:?}"
+    );
+    assert!(!alive(&w, rat));
+    assert!(w.script_kills.is_empty() && w.script_depth == 0);
+    lua::stop();
+}
+
+#[test]
+fn an_extra_blows_kill_is_told_after_the_scripts_line() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('throw', function(p, m)
+           local name = m.name
+           local r = p:extra_blow{ target = m, hit_pct = 1000, damage_pct = 10000 }
+           if r.killed then p:tell('Your throw kills ' .. name .. '!') end
+         end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    for i in 0..50 {
+        let rat = spawn(&mut w, RAT, ARENA, 1 + i);
+        lines(&mut w, k);
+        fire_with(&mut w, "throw", Tier::Action, k, rat);
+        let out = lines(&mut w, k);
+        if let Some(said) = out.iter().position(|l| l.starts_with("Your throw kills")) {
+            let gain = out
+                .iter()
+                .position(|l| l.starts_with("You gain"))
+                .expect("experience");
+            assert!(said < gain, "{out:?}");
+            assert!(!alive(&w, rat));
+            lua::stop();
+            return;
+        }
+    }
+    panic!("no throw killed");
+}
+
 #[test]
 fn a_counter_is_made_after_the_monsters_attack() {
     let mut w = world();
@@ -369,6 +442,47 @@ fn a_counter_is_made_after_the_monsters_attack() {
     );
     assert!(w.script_counters.is_empty());
     lua::stop();
+}
+
+#[test]
+fn a_counters_kill_is_told_after_the_counter_hooks_line() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('blow', function(att, def, b)
+           if def.name == 'Kasimir' and b.outcome == 'hit' then
+             def:counter{ target = att, hit_pct = 1000, damage_pct = 10000 }
+           end
+         end)
+         sm.on('counter', function(p, m, outcome, damage, killed)
+           if killed then p:tell('You strike back at ' .. m.name .. ' and fell it!') end
+         end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    for i in 0..50 {
+        let rat = spawn(&mut w, RAT, ARENA, 1 + i);
+        lines(&mut w, k);
+        for _ in 0..10 {
+            if !alive(&w, rat) {
+                break;
+            }
+            let c = w.session_mut(k).unwrap().character.as_mut().unwrap();
+            c.hp = c.maxhp;
+            monster_round(&mut w, rat, k);
+        }
+        let out = lines(&mut w, k);
+        if let Some(said) = out.iter().position(|l| l.starts_with("You strike back at")) {
+            let gain = out
+                .iter()
+                .position(|l| l.starts_with("You gain"))
+                .expect("experience");
+            assert!(said < gain, "{out:?}");
+            assert!(w.script_kills.is_empty() && w.script_depth == 0);
+            lua::stop();
+            return;
+        }
+    }
+    panic!("no counter killed");
 }
 
 #[test]

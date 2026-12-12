@@ -306,6 +306,12 @@ pub struct World {
     pub script_stuns: BTreeMap<ActiveMonsterId, i16>,
     /// Counters queued by scripts during a monster's attack, made when it ends.
     pub script_counters: Vec<(SessionId, ActiveMonsterId, crate::lua::combat::BlowOpts)>,
+    /// How many script calls are running (nested hooks count each). While any is, a kill a
+    /// script deals (`p:extra_blow`, `m:damage`) waits in `script_kills`.
+    pub script_depth: u32,
+    /// Kills scripts dealt, finished (drops, death line, experience, fights over) when the
+    /// outermost script call returns, so the script's own line for the blow comes first.
+    pub script_kills: Vec<crate::lua::combat::PendingKill>,
     /// Blows a `cast` hook asked for after an auto-combat cast are being made: they start
     /// from the energy the cast left, not only from a full pool.
     pub script_round: bool,
@@ -450,6 +456,8 @@ impl World {
             monster_bonuses: BTreeMap::new(),
             script_stuns: BTreeMap::new(),
             script_counters: Vec::new(),
+            script_depth: 0,
+            script_kills: Vec::new(),
             script_round: false,
             config,
             compat: Compat::default(),
