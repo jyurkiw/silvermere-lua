@@ -1433,6 +1433,16 @@ impl Collector {
             talktext: self.monster_ref(t, w, "talktext", Kind::Text)?,
             namelist: self.monster_ref(t, w, "namelist", Kind::Text)?,
         };
+        // the game's own hit line takes its verb from the weapon: without one, it has none
+        if def.weapon == 0
+            && let Some(i) = def.attacks.iter().position(|a| a.hitmsg == 0)
+        {
+            return Err(err(
+                &format!("{w} attack {}", i + 1),
+                "a monster without a `weapon` needs a `hitmsg` on each attack: \
+                 the game's own hit line takes its verb from the weapon",
+            ));
+        }
         self.tags(t, w, Kind::Monster, number)?;
         self.0.borrow_mut().defs.monsters.push(def);
         Ok(())

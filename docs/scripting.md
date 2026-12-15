@@ -177,17 +177,19 @@ sm.define.room{ change = { map = 1, room = 47 }, exits = { west = 'road_1' } }
 ```lua
 sm.define.message{ id = 'stab',
   texts = { '%s stabs you for %d damage!', '%s stabs %s for %s damage!', '' } }
+sm.define.message{ id = 'kick',
+  texts = { '%s kicks you for %d damage!', '%s kicks %s for %s damage!', '' } }
 sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, maxhp = 38,
   attacks = {
     { pct = 70, accuracy = 20, min = 2, max = 7, energy = 300, hitmsg = sm.id.message('stab') },
-    { pct = 30, min = 1, max = 3, energy = 200 },
+    { pct = 30, min = 1, max = 3, energy = 200, hitmsg = sm.id.message('kick') },
   } }
 ```
 
 - **`pct`** (required) is the attack's own percent chance of being the one used for a blow. The attacks' `pct` must add up to 100.
 - **`energy`** (required) is what one blow costs, out of the monster's `energy` a round.
 - **`min`, `max`** are the damage range (0 by default), and **`accuracy`** its accuracy (0).
-- **`hitmsg`, `defmsg`, `missmsg`** name messages (`sm.define.message`, or stock ones) for a hit, a blow armour deflects or the player dodges, and a miss. Without them the game uses its own wording. A hit message's first text goes to the player (`%s` the monster, `%d` the damage), its second to the room (`%s` the monster, `%s` the player, `%s` the damage).
+- **`hitmsg`, `defmsg`, `missmsg`** name messages (`sm.define.message`, or stock ones) for a hit, a blow armour deflects or the player dodges, and a miss. Without them the game uses its own wording, which takes its verb from the monster's `weapon`. So a monster without a `weapon` must give every attack a `hitmsg`: one that doesn't is refused (its hits would read "Orc thief  you for 4 damage!"). The game's own miss and dodge lines take the verb from the weapon too, so give such a monster `missmsg` and `defmsg` as well. A hit message's first text goes to the player (`%s` the monster, `%d` the damage), its second to the room (`%s` the monster, `%s` the player, `%s` the damage).
 - **`kind`** is `normal`, the default and the only kind for now: spell and rob attacks are refused until monster spells are planned.
 
 Spells, random-event text and groups aren't supported yet: a definition that gives them (`spells`, `createspell`, `deathspell`, `randtext`, `group`, `grouprole`, `maxfollow`) is refused with a clear error, not silently cut down. `arrivemsg`, `deathmsg`, `talktext` and `namelist` name records a script defines (`sm.id.message('...')`, `sm.id.text('...')`), before or after their definitions, or stock ones.
