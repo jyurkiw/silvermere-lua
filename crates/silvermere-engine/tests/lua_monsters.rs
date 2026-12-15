@@ -24,10 +24,15 @@ const PACK: &str = "
       gender = 'he', alignment = 'chaotic evil',
       level = 4, exp = 30, maxhp = 38, energy = 900, ac = 12, dr = 2,
       attacks = { { pct = 100, accuracy = 200, min = 4, max = 4, energy = 300,
-                    hitmsg = sm.id.message('stab') } },
+                    hitmsg = sm.id.message('stab'), defmsg = sm.id.message('turned'),
+                    missmsg = sm.id.message('missed') } },
     }
     sm.define.message{ id = 'stab',
       texts = { '%s stabs you for %d damage!', '%s stabs %s for %s damage!', '' } }
+    sm.define.message{ id = 'turned', texts = { '%s stabs, but your armour turns it.',
+      '%s stabs at %s%s, but the blade turns.', '%s stabs at you, but you dodge!' } }
+    sm.define.message{ id = 'missed', texts = { '%s stabs at %s%s, who dodges.',
+      '%s stabs at you and misses.', '%s stabs at %s%s and misses.' } }
     sm.on('spawn_thief', function(map, room)
       local m = sm.room.spawn(map, room, { monster = sm.id.monster('orc_thief') })
       return m and m.id or false

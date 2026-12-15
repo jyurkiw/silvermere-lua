@@ -1348,15 +1348,28 @@ impl Collector {
             abilities: abilities(t, w, silvermere_types::NRECABILS)?,
             attacks: self.monster_attacks(t, w)?,
         };
-        // the game's own hit line takes its verb from the weapon: without one, it has none
-        if def.weapon == 0
-            && let Some(i) = def.attacks.iter().position(|a| a.hitmsg == 0)
-        {
-            return Err(err(
-                &format!("{w} attack {}", i + 1),
-                "a monster without a `weapon` needs a `hitmsg` on each attack: \
-                 the game's own hit line takes its verb from the weapon",
-            ));
+        // the game's own combat lines take their verb from the weapon: without one, they have
+        // none ("Orc thief  you for 4 damage!"), so a weaponless monster words each blow itself
+        if def.weapon == 0 {
+            for (i, a) in def.attacks.iter().enumerate() {
+                let missing = [
+                    ("hitmsg", a.hitmsg),
+                    ("defmsg", a.defmsg),
+                    ("missmsg", a.missmsg),
+                ]
+                .into_iter()
+                .find(|&(_, n)| n == 0);
+                if let Some((key, _)) = missing {
+                    return Err(err(
+                        &format!("{w} attack {}", i + 1),
+                        format!(
+                            "a monster without a `weapon` needs `hitmsg`, `defmsg` and \
+                             `missmsg` on each attack, and this one has no `{key}`: the game's \
+                             own combat lines take their verb from the weapon"
+                        ),
+                    ));
+                }
+            }
         }
         self.tags(t, w, Kind::Monster, number)?;
         self.0.borrow_mut().defs.monsters.push(def);
