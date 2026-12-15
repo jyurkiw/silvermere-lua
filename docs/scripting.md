@@ -154,18 +154,18 @@ sm.define.room{ change = { map = 1, room = 47 }, exits = { west = 'road_1' } }
 | `gender` | `It` | `It`, `He` or `She`. |
 | `alignment` | `Neutral` | `Good`, `Evil`, `Chaotic Evil`, `Neutral`, `Lawful Good`, `Neutral Evil`, `Lawful Evil`. |
 | `montype` | `Lair` | How it generates and where it may wander: a name (`Lair`, `Wanderer`, `NPC`, `Living`, `Random`, `Guard`, `Group1` to `Group30`, `Arena`, `Angel`, `Quest`) or its number. It wanders only into rooms whose `mongroup` is its type's number. |
-| `genindex` | 0 | Its place in its group's generation. |
+| `genindex` | 0 | What a room's `minlevel` and `maxlevel` are compared with when it spawns a random monster of its group (not `level`). A monster at 0 spawns only in rooms with no `minlevel`. |
 | `energy` | 1000 | Energy a combat round. |
 | `hpregen` | 0 | Hit points regained a slow tick. |
 | `ac`, `dr`, `magicres` | 0 | Armour, damage resistance and magic resistance. |
 | `bsdefense` | 0 | Defence against backstab, 0 to 255. |
-| `followpct` | 0 | Percent chance it follows a player, 0 to 100. |
+| `followpct` | 0 | Percent chance, in a fight, that it starts following the player (neutral and good monsters always do), 0 to 100. A wanderer also steps with a `(100 - followpct) / 2` percent chance each medium tick. |
 | `charmlvl`, `charmres` | 0 | The player level needed to charm it, and its resistance to charming. |
 | `undead` | `false` | Whether "Kill Dead" affects it. |
-| `maxalive`, `regenhrs` | 0 | The most alive at once (0: no limit), and hours before it regenerates. |
+| `maxalive`, `regenhrs` | 0 | The most alive at once (0: no limit). With `maxalive = 1`, the hours it stays dead after a kill, give or take an eighth; other monsters ignore `regenhrs`. |
 | `weapon`, `wornitem` | 0 | Items, from the world or defined by a script: its weapon, and an item whose abilities it has. |
 | `abilities` | none | Up to 10, as for classes. |
-| `tags` | none | Script-only labels. |
+| `tags` | none | Script-only labels, kept; hooks have no `has_tag` for monsters yet. |
 | `attacks` | none | Up to 5 attacks, below. |
 | `items` | none | Up to 10 items it may carry: `{ item = n, pct = 50, uses = 3 }`. Each is carried by its own percent chance when it spawns, and dropped when it dies. `item` is a world item or one a script defines. |
 | `cash` | none | The most coins it carries: `{ silver = 20, gold = 2 }` (`copper`, `silver`, `gold`, `platinum`, `runic`). Each spawn carries from 0 to that many of each, dropped when it dies. |
