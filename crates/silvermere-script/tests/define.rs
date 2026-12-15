@@ -863,6 +863,7 @@ fn a_monsters_attacks_hold_their_running_chance() {
         IdLock::default(),
         "sm.define.message{ id = 'stab', texts = { '%s stabs you for %d damage!', '%s stabs %s for %s damage!', '' } }
          sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, maxhp = 38,
+           weapon = 68,
            attacks = {
              { pct = 70, accuracy = 20, min = 2, max = 7, energy = 300,
                hitmsg = sm.id.message('stab') },
@@ -917,6 +918,10 @@ fn bad_attacks_are_refused_with_the_reason() {
         (
             "{ { pct = 100, energy = 300, hitmsg = 4444 } }",
             "hitmsg = 4444: no such message",
+        ),
+        (
+            "{ { pct = 50, energy = 300, hitmsg = sm.id.message('m') }, { pct = 50, energy = 200 } }",
+            "monster attack 2: a monster without a `weapon` needs a `hitmsg` on each attack",
         ),
         (
             "{ { pct = 20, energy = 1 }, { pct = 20, energy = 1 }, { pct = 20, energy = 1 },
