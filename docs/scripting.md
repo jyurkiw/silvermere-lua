@@ -153,7 +153,7 @@ sm.define.room{ change = { map = 1, room = 47 }, exits = { west = 'road_1' } }
 | `desc` | empty | One paragraph, broken into lines of up to 70 characters, at most 4; or a list of up to 4 lines. |
 | `gender` | `It` | `It`, `He` or `She`. |
 | `alignment` | `Neutral` | `Good`, `Evil`, `Chaotic Evil`, `Neutral`, `Lawful Good`, `Neutral Evil`, `Lawful Evil`. |
-| `montype` | `Lair` | How it generates and where it may wander: a name (`Lair`, `Wanderer`, `NPC`, `Living`, `Random`, `Guard`, `Group1` to `Group32`, `Quest`, ...) or its number. It wanders only into rooms whose `mongroup` is its type's number. |
+| `montype` | `Lair` | How it generates and where it may wander: a name (`Lair`, `Wanderer`, `NPC`, `Living`, `Random`, `Guard`, `Group1` to `Group30`, `Arena`, `Angel`, `Quest`) or its number. It wanders only into rooms whose `mongroup` is its type's number. |
 | `genindex` | 0 | Its place in its group's generation. |
 | `energy` | 1000 | Energy a combat round. |
 | `hpregen` | 0 | Hit points regained a slow tick. |
