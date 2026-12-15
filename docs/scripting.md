@@ -136,7 +136,13 @@ sm.define.room{ change = { map = 1, room = 47 }, exits = { west = 'road_1' } }
   - `false`: no exit there.
 
   An exit to a room on the same map is a plain exit. One to another map is a Map Change exit. Exits name only the way out of this room: give the other room its way back. Locked doors, keys and the other exit types are not covered yet.
-- **Descriptions:** a string `desc` is one paragraph. The definition breaks it into lines of up to 70 characters at the spaces, and a paragraph that needs more than 7 lines is an error. Don't indent: the game indents a description 4 spaces when it shows it, and joins its lines into one paragraph. A list of lines is kept as it is.
+- **Descriptions:** a string `desc` is one paragraph. The definition breaks it into lines of up to 70 characters at the spaces, and a paragraph that needs more than 7 lines is an error. The game indents a description 4 spaces when it shows it, and joins its lines into one paragraph. A list of lines is kept as it is, one entry a line. The game puts a space between lines when it joins them, so they needn't end with one.
+- **Long paragraphs:** write them as a Lua long string, `[[ ... ]]`. Any run of spaces and line breaks counts as one space, so the script's lines needn't match the room's. Don't build a paragraph from pieces with `..`: Lua joins them with nothing between, so a piece without a trailing space runs into the next.
+
+  ```lua
+  desc = [[Before you stands the Western Gates of Silvermere. Smaller than the Main gates
+    across the city, they stand over ten feet high.]],
+  ```
 - **Live state:** a new room's monsters, floor items and last kill last until the server stops. They aren't saved, since the database has no such room.
 - **Removing the pack:** its rooms are gone at the next start, and its changes to the world's rooms with them.
 
@@ -150,7 +156,7 @@ sm.define.room{ change = { map = 1, room = 47 }, exits = { west = 'road_1' } }
 | `level` | required | 1 to 1000. Experience for a kill is `exp` × `level`. |
 | `maxhp` | required | Hit points, 1 to 32767. |
 | `exp` | 0 | Experience per level (above). |
-| `desc` | empty | One paragraph, broken into lines of up to 70 characters, at most 4; or a list of up to 4 lines. |
+| `desc` | empty | One paragraph, broken into lines of up to 70 characters, at most 4 (a long string `[[ ... ]]` suits it, as for rooms); or a list of up to 4 lines. |
 | `gender` | `It` | `It`, `He` or `She`. |
 | `alignment` | `Neutral` | `Good`, `Evil`, `Chaotic Evil`, `Neutral`, `Lawful Good`, `Neutral Evil`, `Lawful Evil`. |
 | `montype` | `Lair` | How it generates and where it may wander: a name (`Lair`, `Wanderer`, `NPC`, `Living`, `Random`, `Guard`, `Group1` to `Group30`, `Arena`, `Angel`, `Quest`) or its number. It wanders only into rooms whose `mongroup` is its type's number. |
