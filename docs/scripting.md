@@ -175,17 +175,34 @@ sm.define.message{ id = 'stab',
   texts = { '%s stabs you for %d damage!', '%s stabs %s for %s damage!', '' } }
 sm.define.message{ id = 'kick',
   texts = { '%s kicks you for %d damage!', '%s kicks %s for %s damage!', '' } }
+sm.define.message{ id = 'turned', texts = { '%s strikes, but your armour turns it.',
+  '%s strikes at %s%s, but the blow turns.', '%s strikes at you, but you dodge!' } }
+sm.define.message{ id = 'missed', texts = { '%s strikes at %s%s, who dodges.',
+  '%s strikes at you and misses.', '%s strikes at %s%s and misses.' } }
+local blows = { defmsg = sm.id.message('turned'), missmsg = sm.id.message('missed') }
 sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, maxhp = 38,
   attacks = {
-    { pct = 70, accuracy = 20, min = 2, max = 7, energy = 300, hitmsg = sm.id.message('stab') },
-    { pct = 30, min = 1, max = 3, energy = 200, hitmsg = sm.id.message('kick') },
+    { pct = 70, accuracy = 20, min = 2, max = 7, energy = 300, hitmsg = sm.id.message('stab'),
+      defmsg = blows.defmsg, missmsg = blows.missmsg },
+    { pct = 30, min = 1, max = 3, energy = 200, hitmsg = sm.id.message('kick'),
+      defmsg = blows.defmsg, missmsg = blows.missmsg },
   } }
 ```
 
 - **`pct`** (required) is the attack's own percent chance of being the one used for a blow. The attacks' `pct` must add up to 100.
 - **`energy`** (required) is what one blow costs, out of the monster's `energy` a round.
 - **`min`, `max`** are the damage range (0 by default), and **`accuracy`** its accuracy (0).
-- **`hitmsg`, `defmsg`, `missmsg`** name messages (`sm.define.message`, or stock ones) for a hit, a blow armour deflects or the player dodges, and a miss. Without them the game uses its own wording, which takes its verb from the monster's `weapon`. So a monster without a `weapon` must give every attack a `hitmsg`: one that doesn't is refused (its hits would read "Orc thief  you for 4 damage!"). The game's own miss and dodge lines take the verb from the weapon too, so give such a monster `missmsg` and `defmsg` as well. A hit message's first text goes to the player (`%s` the monster, `%d` the damage), its second to the room (`%s` the monster, `%s` the player, `%s` the damage).
+- **`hitmsg`, `defmsg`, `missmsg`** name messages (`sm.define.message`, or stock ones) for a blow's lines. Several attacks may share one. Without them the game uses its own wording, which takes its verb from the monster's `weapon`. So a monster without a `weapon` must give every attack all three; an attack that lacks one is refused, naming it (its lines would read "Orc thief  you for 4 damage!").
+- **Which text is shown when**, and the values each `%s`/`%d` takes in order:
+
+  | The blow | To the player | To the room (players at message level High, but hits go to everyone) |
+  |---|---|---|
+  | a hit | `hitmsg` 1: monster, damage | `hitmsg` 2: monster, player, damage |
+  | armour turns it (no damage) | `defmsg` 1: monster, verb | `defmsg` 2: monster, verb, player, his/her/its |
+  | a dodge | `defmsg` 3: monster, verb, weapon | `missmsg` 1: monster, verb, player, weapon, he/she/it |
+  | a miss | `missmsg` 2: monster, verb, weapon | `missmsg` 3: monster, verb, player, weapon |
+
+  `hitmsg` 3 isn't used. The verb and weapon come from the monster's `weapon`, and are empty without one: pass over them with a `%s` that prints nothing (`'%s strikes at %s%s and misses.'` is the monster, the empty verb, then the player).
 - **`kind`** is `normal`, the default and the only kind for now: spell and rob attacks are refused until monster spells are planned.
 
 Arrival and death messages, ASK text, random names, spells and groups aren't supported yet: a definition that gives them (`arrivemsg`, `deathmsg`, `talktext`, `namelist`, `spells`, `group`, ...) is refused with a clear error, not silently cut down.

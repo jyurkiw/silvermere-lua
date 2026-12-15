@@ -920,8 +920,19 @@ fn bad_attacks_are_refused_with_the_reason() {
             "hitmsg = 4444: no such message",
         ),
         (
-            "{ { pct = 50, energy = 300, hitmsg = sm.id.message('m') }, { pct = 50, energy = 200 } }",
-            "monster attack 2: a monster without a `weapon` needs a `hitmsg` on each attack",
+            "{ { pct = 50, energy = 300, hitmsg = sm.id.message('m'), defmsg = sm.id.message('m'),
+                 missmsg = sm.id.message('m') }, { pct = 50, energy = 200 } }",
+            "monster attack 2: a monster without a `weapon` needs `hitmsg`, `defmsg` and `missmsg` \
+             on each attack, and this one has no `hitmsg`",
+        ),
+        (
+            "{ { pct = 100, energy = 300, hitmsg = sm.id.message('m') } }",
+            "monster attack 1: a monster without a `weapon` needs `hitmsg`, `defmsg` and `missmsg` \
+             on each attack, and this one has no `defmsg`",
+        ),
+        (
+            "{ { pct = 100, energy = 300, hitmsg = sm.id.message('m'), defmsg = sm.id.message('m') } }",
+            "this one has no `missmsg`",
         ),
         (
             "{ { pct = 20, energy = 1 }, { pct = 20, energy = 1 }, { pct = 20, energy = 1 },
