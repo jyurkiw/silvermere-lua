@@ -85,7 +85,7 @@ Left out on purpose: `spells`, `createspell`, `deathspell`, `hitspell`, `group`/
 
 ## Phase 7: pack files (text-file storage for packs)
 
-After M5. Scripts have no `io`; this gives each pack a file area of its own without SQL (design/mod-tables.md stays
+After M5. Scripts have no `io`; this gives each pack a file area of its own without SQL ([pack tables](https://github.com/jyurkiw/silvermere-modules/blob/main/systems/pack_tables/design/pack_tables.md) stays
 on the shelf). Grows out of E3's checked, capped append.
 
 | # | PR | What |
