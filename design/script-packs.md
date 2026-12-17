@@ -1,6 +1,6 @@
 # Script packs: installing Lua scripts from a git host
 
-Status: design, for review. Nothing here is built yet, except the classes repo (see [Moving the classes out](#moving-the-classes-out-of-silvermere-lua)).
+Status: **built** (Lua 22 to 26): the pack format, `scripts install`, `list`, `update` and `remove`, and the classes repo (see [Order of work](#order-of-work)), with `scripts search` since. Installing by name from a registry isn't built yet ([Decisions](#decisions)).
 
 Packs named by their origin, so two authors' packs with the same name can be installed together, are designed in [pack-namespaces.md](pack-namespaces.md).
 
