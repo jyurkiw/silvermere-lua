@@ -2,7 +2,7 @@
 
 Status: **shelved** (2026-12-02). Possible, and worth keeping, but too much scope for now.
 For now mods have no database calls in their scripts: they use only the data they keep in
-their stores ([mod-tables.md](mod-tables.md#keeping-data-in-memory)). This records how
+their stores ([pack tables](https://github.com/jyurkiw/silvermere-modules/blob/main/systems/pack_tables/design/pack_tables.md#keeping-data-in-memory), in silvermere-modules). This records how
 script queries could work if a mod ever needs more, and what was found when it was
 looked at.
 

@@ -126,7 +126,7 @@ with many pets in the game may want a bigger `monsbuf`.
 ## Saving and coming back
 
 The engine doesn't keep pets across logoffs. The pack does, in a store
-([mod-tables.md](mod-tables.md#load-levels)), at the `character` level: rows load when the
+([pack tables](https://github.com/jyurkiw/silvermere-modules/blob/main/systems/pack_tables/design/pack_tables.md#load-levels), in silvermere-modules), at the `character` level: rows load when the
 character enters and are saved when they leave. What the engine adds:
 
 - **Despawn with a reason** (`m:despawn('logout')`): the pet leaves the world, with no
