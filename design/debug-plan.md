@@ -90,18 +90,47 @@ on the shelf). Grows out of E3's checked, capped append.
 
 | # | PR | What |
 |---|---|---|
-| F1 | `scripts/pack-files` | A per-pack folder under the server's data dir (`packs-data/<pack>/`). `sm.file.append(name, text)`, `sm.file.write(name, text)`, `sm.file.read(name)`, `sm.file.list()`, `sm.file.remove(name)`. Names checked (no paths, no `..`), per-file and per-pack size caps from `[scripts.files]` config, writes done behind like the store. A pack sees only its own folder |
+| F1 | `scripts/pack-files` | A per-pack folder under the server's data dir (`data/packs/<pack>/`, shared with [pack tables](#phase-9-pack-tables): a pack's SQLite file sits beside its files). `sm.file.append(name, text)`, `sm.file.write(name, text)`, `sm.file.read(name)`, `sm.file.list()`, `sm.file.remove(name)`. Names checked (no paths, no `..`), per-file and per-pack size caps from `[scripts.files]` config, writes done behind like the store. A pack sees only its own folder |
 | F2 | `scripts/pack-files-formats` | Helpers for line and key=value text (read into tables, write from tables), so packs keep data as plain text files a person can edit |
 | F3 | tests + docs | Caps, refused names, two packs kept apart, a restart keeps the files. `docs/scripting.md` and a book page |
 
 ## Phase 8: the debugger on pack files
 
-E3's debug sink becomes a use of pack files: each debug-enabled pack logs to its own folder (`packs-data/<pack>/debug/`),
+E3's debug sink becomes a use of pack files: each debug-enabled pack logs to its own folder (`data/packs/<pack>/debug/`),
 or the debugger to one shared log. **File output is the default** for a pack in development: a pack that registers
 with the debugger logs to its server-side file with no command typed; on-screen output stays opt-in per character.
 Markers go into the same file and the `.markers` export sits beside it. Update D6's docs and the debugger book chapter.
+
+## Phase 9: pack tables
+
+Designed in silvermere-modules' [pack_tables.md](https://github.com/jyurkiw/silvermere-modules/blob/main/systems/pack_tables/design/pack_tables.md): a database space of its own for each
+pack that asks for one, PostgreSQL first, SQLite second. Its own track, not behind the
+chain above. The steps are that doc's parts.
+
+| # | PR | What |
+|---|---|---|
+| T0 | `docs/anchor-test` | The docs-anchor test: every `docs/<file>.md#<anchor>` in the source must name a real heading |
+| T1 | `tables/settings` | `[scripts.tables]` in silvermere.toml, `[data]` / `[db]` in pack.toml, read and checked at start. Nothing acts on them yet |
+| T2 | `tables/pg-space` | PostgreSQL: the pack's schema and no-login role, silvermere's user a member with `INHERIT`, the grants; `--admin-url` / `--print-sql` on `scripts install` and `update` |
+| T3 | `tables/pg-collisions` | A schema or role that exists stops the install; `silvermere scripts db init <pack>` sets the space up once it's resolved |
+| T4 | `tables/pg-migrations` | The migration runner: `migrations/postgres/`, the applied table with checksums, run in `install` (rolled back with a failed check) and `update`; the start refuses a pack whose migrations don't match |
+| T5 | `tables/pg-echo` | `[db] echo`: the content tables it names (or `"all"`), columns only, no foreign keys or `id` sequences |
+| T6 | `tables/pg-checks` | The install checks, each with its `docs/pack-tables.md` section; `silvermere backup` / `restore` keep the pack schemas |
+| T7 | `tables/pg-store` | `sm.store` at the memory level, written behind under `SET LOCAL ROLE`, with size limits. In silvermere-modules, `mock_sm` gets `sm.store` |
+| T8 | `tables/sqlite` | SQLite: `data/packs/<pack>/<pack>.db`, silvermere's database attached read-only for the pack's work, the same runner, echo and store; `database = "postgres"` refused; backups copy `data/packs/` |
+| T9 | `tables/character-level` | The `character` load level, and `max_load` |
+| T10 | `tables/sharing` | `depends` with `tables = "read"` / `"write"`, shared stores, the grants, `between_packs`. After packs load in dependency order ([#88](https://github.com/jyurkiw/silvermere-lua/issues/88)) |
+| T11 | `hooks/character-deleted` and on | `character_deleted`, then `character_saving` / `character_saved`, then room events, one PR each |
+| T12 | docs | `docs/pack-tables.md` finished; in silvermere-modules, the book chapter (the term is "pack tables", not "mods") and the skills |
+
+**Lairs for tools** (the doc's part 9) needs no pack tables and can go any time:
+**T-L1** in silvermere-modules, `commons.spawns` keeps each room's spec and returns them
+from `spawns.list()`; **T-L2** in silvermere-tools, `smt mudplay-set` and `smt serve`
+read it after the definition pass.
 
 ## Order
 
 E1 → E2 → D1 → D2 → E4 → D3 (screen) → E3 → D3 (file) → D4 → verify in game → D6 docs → War Mage feeds (merged and working: blocks everything after) → B1 → B2 →
 Armsman feeds → M1 → M2 → M3 → M4 → M5 → F1 → F2 → F3 → phase 8 (debug log on pack files, file output by default) → the survey's gaps one at a time (D5 once the spawn hooks exist).
+
+Pack tables (phase 9) runs on its own: T-L1 → T-L2 any time; T0 → T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 (after #88) → T11 → T12.
