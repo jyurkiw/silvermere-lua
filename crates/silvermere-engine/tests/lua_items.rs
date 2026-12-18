@@ -231,3 +231,99 @@ fn tags_from_definitions_are_readable_at_run_time() {
     assert!(!t.get::<bool>(2).unwrap());
     lua::stop();
 }
+
+const REWARDS: &str = r#"
+sm.on('coins', function(p, t) return p:give(t) end)
+sm.on('bad_coins', function(p) return pcall(p.give, p, { gems = 1 }) end)
+sm.on('exp', function(p, n) return p:add_exp(n) end)
+sm.on('bad_exp', function(p) return pcall(p.add_exp, p, -1) end)
+"#;
+
+fn fire_with(w: &mut World, id: SessionId, event: &str, tier: Tier, arg: &str) -> Value {
+    let arg = arg.to_owned();
+    lua::fire(w, event, tier, move |h, lua| {
+        let v: Value = lua.load(arg.as_str()).eval()?;
+        (h.player(id)?, v).into_lua_multi(lua)
+    })
+    .into_iter()
+    .next()
+    .unwrap_or(Value::Nil)
+}
+
+fn word(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.to_str().unwrap().to_owned(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `p:give{ gold = 5 }` puts coins in the purse at the action tier; what the player can't
+/// carry, the dearest coins kept first, is left on their room's floor.
+#[test]
+fn give_coins_fills_the_purse_and_leaves_the_rest_on_the_floor() {
+    let mut w = world();
+    scripted(&mut w, REWARDS);
+    let id = carrying(&mut w, "Ann");
+    // a room that is there, for the floor
+    let here = *w.room_state.keys().min().unwrap();
+    w.session_mut(id).unwrap().character.as_mut().unwrap().room = here.room;
+    let before = w.session(id).unwrap().player().unwrap().coins;
+    assert_eq!(
+        fire_with(&mut w, id, "coins", Tier::Blow, "{ gold = 5 }"),
+        Value::Nil
+    );
+    let got = fire_with(
+        &mut w,
+        id,
+        "coins",
+        Tier::Action,
+        "{ gold = 5, silver = 2 }",
+    );
+    assert_eq!(word(&got), "pack");
+    let p = w.session(id).unwrap().player().unwrap();
+    assert_eq!(p.coins.gold, before.gold + 5);
+    assert_eq!(p.coins.silver, before.silver + 2);
+    let (map, room) = (p.map, p.room);
+    // room for 2 units more: 8 gold (two weigh nothing), then the 2 silver that weigh nothing
+    let c = w.session_mut(id).unwrap().character.as_mut().unwrap();
+    c.coins = Default::default();
+    c.maxwgt = c.wgt as i16 + 2;
+    let got = fire_with(
+        &mut w,
+        id,
+        "coins",
+        Tier::Action,
+        "{ gold = 10, silver = 4 }",
+    );
+    assert_eq!(word(&got), "floor");
+    let p = w.session(id).unwrap().player().unwrap();
+    assert_eq!((p.coins.gold, p.coins.silver), (8, 2));
+    let rs = &w.room_state[&silvermere_types::ids::RoomKey { map, room }];
+    assert_eq!((rs.coins.gold, rs.coins.silver), (2, 2));
+    assert_eq!(
+        fire_with(&mut w, id, "bad_coins", Tier::Action, "nil"),
+        Value::Boolean(false)
+    );
+    lua::stop();
+}
+
+/// `p:add_exp(n)` gives experience as a kill does, with the gain line, at the action tier.
+#[test]
+fn add_exp_gives_experience_with_the_gain_line() {
+    let mut w = world();
+    scripted(&mut w, REWARDS);
+    let id = carrying(&mut w, "Ann");
+    let before = w.session(id).unwrap().player().unwrap().exp;
+    assert_eq!(fire_with(&mut w, id, "exp", Tier::Blow, "250"), Value::Nil);
+    assert_eq!(
+        fire_with(&mut w, id, "exp", Tier::Action, "250"),
+        Value::Boolean(true)
+    );
+    assert_eq!(w.session(id).unwrap().player().unwrap().exp, before + 250);
+    assert!(text_of(&mut w, id).contains("You gain 250 experience"));
+    assert_eq!(
+        fire_with(&mut w, id, "bad_exp", Tier::Action, "nil"),
+        Value::Boolean(false)
+    );
+    lua::stop();
+}

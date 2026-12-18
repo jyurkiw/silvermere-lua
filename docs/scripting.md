@@ -495,7 +495,9 @@ A clause that returns `false` stops the line, as a failed check does.
     - `p:tell(text, { tag = 'dbg', colour = 'cyan' })`: a tagged line, which starts with `[dbg] ` exactly, for a client trigger to match (to hide it, or log it apart). A tag is 1-16 lower-case letters, digits and `_`; `colour` is as above and may be left out.
     - `p:wearing(location)`: the item worn there (`'OffHand'`, `'Head'`, ...) or nil.
     - `p:carries()`: a list of item numbers in the pack.
-    - `p:give(item)`: to the pack, or to the floor when the pack is full. Returns `'pack'`, `'floor'`, or `'none'` for a limited item with no copy free.
+    - `p:give(item)`: to the pack, or to the floor when the pack is full. Returns `'pack'`, `'floor'`, or `'none'` for a limited item with no copy free. An Action-tier call.
+    - `p:give{ gold = 5, silver = 2 }`: coins, any of `copper`, `silver`, `gold`, `platinum` and `runic`. The purse takes what the player can carry, the dearest coins first, as GET would let them pick up; the rest is left on the floor of their room. Returns `'pack'` when all of it went in the purse, `'floor'` when some is on the floor. Nothing is said to the player: the script tells them. An Action-tier call.
+    - `p:add_exp(n)`: experience, as a kill gives it: the `You gain N experience.` line, the gang's share, and the training cap (a player who must train first gets nothing, and the stock line saying so). Returns `true` if it was given. An Action-tier call.
     - `p:monsters_here()`: monster handles for the player's room.
     - `p:pets()`: handles for the monsters the player owns ([below](#owned-monsters)).
     - `p:has_spell(n)`: the rounds lasting spell `n` has left on the player, or nil.
