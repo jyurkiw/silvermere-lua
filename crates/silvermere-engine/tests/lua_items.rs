@@ -327,3 +327,57 @@ fn add_exp_gives_experience_with_the_gain_line() {
     );
     lua::stop();
 }
+
+/// `p:take(item, n)` takes up to n carried copies, at the action tier, and says how many.
+#[test]
+fn take_removes_carried_copies_and_counts_them() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('take', function(p, t) return p:take(t[1], t[2]) end)
+         sm.on('take1', function(p, n) return p:take(n) end)
+         sm.on('bad_take', function(p) return pcall(p.take, p, 12, -1) end)",
+    );
+    let id = carrying(&mut w, "Ann");
+    for _ in 0..2 {
+        assert!(add_item_to_inventory(&mut w, id, ItemNo(DAGGER), -2));
+    }
+    let daggers = |w: &World| {
+        let p = w.session(id).unwrap().player().unwrap();
+        p.items.iter().filter(|n| n.0 == DAGGER).count()
+    };
+    assert_eq!(daggers(&w), 3);
+    let wgt = w.session(id).unwrap().player().unwrap().wgt;
+    assert_eq!(
+        fire_with(&mut w, id, "take", Tier::Blow, "{ 12, 2 }"),
+        Value::Nil
+    );
+    assert_eq!(
+        fire_with(&mut w, id, "take", Tier::Action, "{ 12, 2 }"),
+        Value::Integer(2)
+    );
+    assert_eq!(daggers(&w), 1);
+    let dagger_wgt = w.items[&ItemNo(DAGGER)].weight as u16;
+    assert_eq!(
+        w.session(id).unwrap().player().unwrap().wgt,
+        wgt - 2 * dagger_wgt
+    );
+    // more than are there: what there is
+    assert_eq!(
+        fire_with(&mut w, id, "take", Tier::Action, "{ 12, 5 }"),
+        Value::Integer(1)
+    );
+    assert_eq!(
+        fire_with(&mut w, id, "take1", Tier::Action, "12"),
+        Value::Integer(0)
+    );
+    assert_eq!(
+        fire_with(&mut w, id, "take1", Tier::Action, "10"),
+        Value::Integer(1)
+    );
+    assert_eq!(
+        fire_with(&mut w, id, "bad_take", Tier::Action, "nil"),
+        Value::Boolean(false)
+    );
+    lua::stop();
+}

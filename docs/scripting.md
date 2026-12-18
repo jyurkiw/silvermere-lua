@@ -497,6 +497,7 @@ A clause that returns `false` stops the line, as a failed check does.
     - `p:carries()`: a list of item numbers in the pack.
     - `p:give(item)`: to the pack, or to the floor when the pack is full. Returns `'pack'`, `'floor'`, or `'none'` for a limited item with no copy free. An Action-tier call.
     - `p:give{ gold = 5, silver = 2 }`: coins, any of `copper`, `silver`, `gold`, `platinum` and `runic`. The purse takes what the player can carry, the dearest coins first, as GET would let them pick up; the rest is left on the floor of their room. Returns `'pack'` when all of it went in the purse, `'floor'` when some is on the floor. Nothing is said to the player: the script tells them. An Action-tier call.
+    - `p:take(item, n)`: takes up to `n` copies (1 when left out) of an item the player carries, from the pack, then the key ring, as dropping it would: a worn or wielded item with no copy left comes off. Returns how many it took. An Action-tier call.
     - `p:add_exp(n)`: experience, as a kill gives it: the `You gain N experience.` line, the gang's share, and the training cap (a player who must train first gets nothing, and the stock line saying so). Returns `true` if it was given. An Action-tier call.
     - `p:monsters_here()`: monster handles for the player's room.
     - `p:pets()`: handles for the monsters the player owns ([below](#owned-monsters)).
@@ -515,7 +516,7 @@ A clause that returns `false` stops the line, as a failed check does.
     - `damage` is what the monster took, held to the hit points it had left; `critical` says whether the blow was a critical hit.
   - `p:counter{ ... }`: the same blow, made after the monster's attack ends.
 - **Monsters:** `sm.monster(id)`.
-  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `ac`, `dr`, `map`, `room`, `down`, `pinned`, `hpregen` (hit points it heals every 30 seconds), `regenhrs` (the hours its kind waits to come back after a kill, 0 for none: a pack can treat a monster with a long wait as a boss), `charm_level` (the level a player needs to charm its kind; 999 and above is never). A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
+  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `ac`, `dr`, `map`, `room`, `down`, `pinned`, `spawn_room` (the room on its map it was generated in, wherever it is now; for a pet made wild again, the room it was let go in), `hpregen` (hit points it heals every 30 seconds), `regenhrs` (the hours its kind waits to come back after a kill, 0 for none: a pack can treat a monster with a long wait as a boss), `charm_level` (the level a player needs to charm its kind; 999 and above is never). A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
   - `m:knock_down(rounds)` and `m:stun(rounds)`: a stunned monster loses its rounds.
   - `m:damage{ amount, element, by }`:
     - `element` is one of `cold`, `fire`, `stone`, `poison`, `water` or `lightning`, cut by the monster's resistance.

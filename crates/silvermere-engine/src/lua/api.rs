@@ -574,6 +574,14 @@ function Player.give(p, what)
   end
   return op('give_coins', rawget(p, 'id'), n[1], n[2], n[3], n[4], n[5])
 end
+-- takes up to `count` copies (1 if left out) of an item the player carries: how many it took
+function Player.take(p, item, count)
+  count = count or 1
+  if math.type(item) ~= 'integer' or math.type(count) ~= 'integer' or count < 0 then
+    error('p:take(item number, count: whole number, 0 or more)', 2)
+  end
+  return op('take_item', rawget(p, 'id'), item, count)
+end
 -- experience, as a kill gives it: the gain line, the gang's share and the training cap
 function Player.add_exp(p, amount)
   if math.type(amount) ~= 'integer' or amount < 0 then error('p:add_exp(whole number, 0 or more)', 2) end
@@ -1199,7 +1207,7 @@ fn tier_needed(op: &str) -> Tier {
         | "knock_down" | "stun" | "queue_counter" | "script_tier" | "after_blow"
         | "script_warn" | "debug_write" | "now" | "store_get" | "store_rows" => Tier::Blow,
         "spell_get" | "item_available" | "spell_rounds" | "monster_resist" | "book" => Tier::Blow,
-        "give_item" | "give_coins" | "drop_item" | "add_exp" => Tier::Action,
+        "give_item" | "give_coins" | "take_item" | "drop_item" | "add_exp" => Tier::Action,
         "monster_heal" | "monster_walk" | "player_walk" | "player_heal" | "add_mana" | "spend_mana"
         | "monster_add_spell" => Tier::Action,
         "damage" | "extra_blow" => Tier::Action,
@@ -1657,6 +1665,25 @@ impl Host for EngineHost<'_> {
                     crate::items::room_items::add_item_to_room(w, r, item, false, charges).is_some()
                 });
                 if placed { "floor" } else { "none" }.into_lua_multi(lua)
+            }
+            "take_item" => {
+                let id = session_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                let count: i64 = arg(lua, &args, 2, op)?;
+                let Ok(item) = i32::try_from(n).map(silvermere_types::ids::ItemNo) else {
+                    return 0.into_lua_multi(lua);
+                };
+                let mut taken = 0i64;
+                while taken < count
+                    && crate::items::inventory::remove_item_from_inventory(w, id, item).is_some()
+                {
+                    taken += 1;
+                }
+                if taken > 0 {
+                    crate::items::inventory::update_encumbrance(w, id);
+                    crate::items::equip::recalc(w, id);
+                }
+                taken.into_lua_multi(lua)
             }
             "give_coins" => {
                 let id = session_arg(lua, &args, op)?;
@@ -2433,6 +2460,7 @@ fn monster_field(
         "dr" => int(i64::from(m.dr)),
         "map" => int(i64::from(m.map.0)),
         "room" => int(i64::from(m.room.0)),
+        "spawn_room" => int(i64::from(m.genroom.0)),
         "pinned" => w.active_monsters.is_pinned(m.number).into_lua(lua),
         // the hours its kind waits to come back after a kill (0: no wait), for packs that
         // treat a boss apart
