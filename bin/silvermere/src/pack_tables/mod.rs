@@ -113,7 +113,29 @@ async fn make_missing(
                     m.name, t.schema_name
                 );
             }
-            postgres::State::Missing => missing.push((*m, t)),
+            postgres::State::Missing => missing.push(Work {
+                pack: m.name.as_str(),
+                sql: postgres::space_sql(t, &game),
+                what: "the space",
+                done: format!(
+                    "pack `{}`: made its space, schema `{}` owned by role `{}`",
+                    m.name, t.schema_name, t.username
+                ),
+            }),
+            postgres::State::Restored { role_exists } => missing.push(Work {
+                pack: m.name.as_str(),
+                sql: postgres::repair_sql(
+                    t,
+                    &game,
+                    role_exists,
+                    &postgres::owned(db, &t.schema_name).await?,
+                ),
+                what: "the repair of the restored space",
+                done: format!(
+                    "pack `{}`: its restored space `{}` is owned by role `{}` again",
+                    m.name, t.schema_name, t.username
+                ),
+            }),
             postgres::State::InTheWay(why) => blocked.push(Blocked {
                 pack: m.name.clone(),
                 why,
@@ -125,33 +147,39 @@ async fn make_missing(
         return Ok(blocked);
     }
     if args.print_sql {
-        for (m, t) in &missing {
-            let _ = write!(out, "{}", postgres::space_script(&m.name, t, &game));
+        for w in &missing {
+            let _ = write!(out, "{}", postgres::script(w.pack, w.what, &w.sql));
         }
         anyhow::bail!(
             "run the SQL above as a database admin, then run this again; nothing was changed"
         );
     }
     let Some(admin) = &args.admin_url else {
-        let names: Vec<&str> = missing.iter().map(|(m, _)| m.name.as_str()).collect();
+        let names: Vec<&str> = missing.iter().map(|w| w.pack).collect();
         anyhow::bail!(
             "{} {} a database space, and making one needs an admin connection: run this again with --admin-url <url> (used for this run only, never stored), or with --print-sql to get the SQL to run yourself. See docs/pack-tables.md#making-a-space",
             names.join(", "),
             if names.len() == 1 { "needs" } else { "need" }
         );
     };
-    for (m, t) in &missing {
-        postgres::make(admin, &postgres::space_sql(t, &game))
+    for w in &missing {
+        postgres::make(admin, &w.sql)
             .await
-            .map_err(|e| anyhow::anyhow!("pack `{}`: making its space failed: {e:#}", m.name))?;
-        let _ = writeln!(
-            out,
-            "pack `{}`: made its space, schema `{}` owned by role `{}`",
-            m.name, t.schema_name, t.username
-        );
+            .map_err(|e| anyhow::anyhow!("pack `{}`: {} failed: {e:#}", w.pack, w.what))?;
+        let _ = writeln!(out, "{}", w.done);
     }
     migrate(db, &game, packs, &blocked, args, out).await?;
     Ok(blocked)
+}
+
+/// SQL an admin has to run for one pack: a new space, or a restored one handed back.
+struct Work<'a> {
+    pack: &'a str,
+    sql: Vec<String>,
+    /// For the printed script's comment.
+    what: &'static str,
+    /// What to say once it's run.
+    done: String,
 }
 
 /// Each pack's migrations, read from its folder; an error names the pack.
@@ -238,6 +266,10 @@ pub async fn check_spaces(
             }
             postgres::State::Missing => problems.push(format!(
                 "pack `{}` has no database space (schema `{}`): run `silvermere scripts db init {}`",
+                m.name, t.schema_name, m.name
+            )),
+            postgres::State::Restored { .. } => problems.push(format!(
+                "pack `{}`'s space `{}` came back from a backup owned by silvermere's user: run `silvermere scripts db init {}` (with --admin-url or --print-sql) to give it back to its role. See docs/pack-tables.md#backups-and-restore",
                 m.name, t.schema_name, m.name
             )),
             postgres::State::InTheWay(why) => problems.push(format!(

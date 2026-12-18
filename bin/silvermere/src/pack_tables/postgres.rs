@@ -20,8 +20,20 @@ pub enum State {
     Missing,
     /// The schema is owned by the role and silvermere's user can use the role's rights.
     Ready,
+    /// The pack's space came back from a backup (`pg_restore --no-owner`): the schema, with
+    /// the pack's `pack_migrations` in it, belongs to silvermere's user, and the role may be
+    /// gone (roles aren't in a database's dump). [`repair_sql`] gives it back.
+    Restored { role_exists: bool },
     /// Something is there that isn't this pack's finished space; why.
     InTheWay(String),
+}
+
+/// Something in a pack's schema that has an owner: its kind for `ALTER ... OWNER TO`
+/// (`TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`) and its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owned {
+    pub kind: &'static str,
+    pub name: String,
 }
 
 /// `name` as a quoted PostgreSQL identifier.
@@ -54,12 +66,68 @@ pub fn space_sql(t: &Tables, game: &Game) -> Vec<String> {
     sql
 }
 
-/// [`space_sql`] as a script to print: a comment naming the pack, then each statement, in a
-/// transaction.
-pub fn space_script(pack: &str, t: &Tables, game: &Game) -> String {
-    let mut s = format!("-- pack tables: the space of pack `{pack}`\nBEGIN;\n");
-    for line in space_sql(t, game) {
-        s.push_str(&line);
+/// The statements that give a restored space back to its pack: the role made again if it's
+/// gone, silvermere's user its member, the schema and everything in it owned by the role,
+/// and the role's read grants on silvermere's schema.
+pub fn repair_sql(t: &Tables, game: &Game, role_exists: bool, objects: &[Owned]) -> Vec<String> {
+    let (role, schema) = (ident(&t.username), ident(&t.schema_name));
+    let (user, base) = (ident(&game.user), ident(&game.schema));
+    let mut sql = Vec::new();
+    if !role_exists {
+        sql.push(format!("CREATE ROLE {role} NOLOGIN"));
+    }
+    sql.push(format!("GRANT {role} TO {user}"));
+    sql.push(format!("ALTER SCHEMA {schema} OWNER TO {role}"));
+    for o in objects {
+        sql.push(format!(
+            "ALTER {} {schema}.{} OWNER TO {role}",
+            o.kind,
+            ident(&o.name)
+        ));
+    }
+    sql.push(format!("GRANT USAGE ON SCHEMA {base} TO {role}"));
+    sql.push(format!(
+        "GRANT SELECT, REFERENCES ON ALL TABLES IN SCHEMA {base} TO {role}"
+    ));
+    sql.push(format!(
+        "ALTER DEFAULT PRIVILEGES FOR ROLE {user} IN SCHEMA {base} GRANT SELECT, REFERENCES ON TABLES TO {role}"
+    ));
+    sql
+}
+
+/// What in `schema` has an owner to hand back: tables, views, materialized views, and
+/// sequences not owned by a table's column (those follow their table).
+pub async fn owned(db: &Db, schema: &str) -> anyhow::Result<Vec<Owned>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT c.relkind::text, c.relname::text FROM pg_class c \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'S') \
+         AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i'))) \
+         ORDER BY c.relname",
+    )
+    .bind(schema)
+    .fetch_all(&db.pool())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(kind, name)| Owned {
+            kind: match kind.as_str() {
+                "v" => "VIEW",
+                "m" => "MATERIALIZED VIEW",
+                "S" => "SEQUENCE",
+                _ => "TABLE",
+            },
+            name,
+        })
+        .collect())
+}
+
+/// `sql` as a script to print: a comment naming the pack and what it does, then each
+/// statement, in a transaction.
+pub fn script(pack: &str, what: &str, sql: &[String]) -> String {
+    let mut s = format!("-- pack tables: {what} of pack `{pack}`\nBEGIN;\n");
+    for line in sql {
+        s.push_str(line);
         s.push_str(";\n");
     }
     s.push_str("COMMIT;\n");
@@ -92,6 +160,26 @@ pub async fn state(db: &Db, t: &Tables) -> anyhow::Result<State> {
     .bind(&t.schema_name)
     .fetch_optional(&pool)
     .await?;
+    if let Some(o) = &owner
+        && o != &t.username
+    {
+        let me: String = sqlx::query_scalar("SELECT current_user::text")
+            .fetch_one(&pool)
+            .await?;
+        let marker: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
+            .bind(format!(
+                "{}.{}",
+                ident(&t.schema_name),
+                ident(super::migrations::APPLIED)
+            ))
+            .fetch_one(&pool)
+            .await?;
+        if *o == me && marker.is_some() {
+            return Ok(State::Restored {
+                role_exists: role.is_some(),
+            });
+        }
+    }
     Ok(match (role.is_some(), owner) {
         (false, None) => State::Missing,
         (true, None) => State::InTheWay(format!(
@@ -181,8 +269,11 @@ mod tests {
         let sql = space_sql(&t, &other);
         assert_eq!(sql.len(), 6);
         assert_eq!(sql[2], "GRANT \"war_core_db_user\" TO \"Game\"\"User\"");
-        let script = space_script("war-core", &t, &other);
-        assert!(script.starts_with("-- pack tables: the space of pack `war-core`\nBEGIN;\n"));
+        let script = script("war-core", "the space", &space_sql(&t, &other));
+        assert!(
+            script.starts_with("-- pack tables: the space of pack `war-core`\nBEGIN;\n"),
+            "{script}"
+        );
         assert!(script.ends_with(";\nCOMMIT;\n"), "{script}");
     }
 }
