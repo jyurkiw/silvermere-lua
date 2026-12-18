@@ -75,6 +75,7 @@ mod lua_pets;
 mod lua_rolls;
 mod lua_rooms;
 mod lua_saved;
+mod lua_store;
 mod m2_fight;
 mod make_character;
 mod monster_casting;

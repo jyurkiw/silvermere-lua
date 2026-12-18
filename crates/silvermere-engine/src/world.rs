@@ -278,6 +278,8 @@ pub struct World {
     pub script_world_state: BTreeMap<String, String>,
     /// How much the scripts may save (`[scripts.store]`).
     pub script_store_limits: silvermere_script::saved::Limits,
+    /// The packs' stores (`sm.store`), loaded from their pack tables at start.
+    pub pack_stores: crate::pack_store::PackStores,
     /// Where `sm.debug_write` appends (`[scripts.debug]`); `None`: off.
     pub script_debug: Option<crate::lua::DebugSink>,
     /// The monster kinds scripts defined (`sm.define.monster`): in `monsters` but not in
@@ -462,6 +464,7 @@ impl World {
             script_saved_loose: Default::default(),
             script_world_state: BTreeMap::new(),
             script_store_limits: Default::default(),
+            pack_stores: Default::default(),
             script_debug: None,
             script_monsters: Default::default(),
             exit_search_bonus: Default::default(),

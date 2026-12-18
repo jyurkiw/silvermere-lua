@@ -5,6 +5,7 @@
 pub mod login;
 pub mod migrations;
 pub mod postgres;
+pub mod stores;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -492,7 +493,7 @@ mod tests {
         database = "postgres"
         [data.stores]
         cargo = { key = "id" }
-        journals = { key = "id", load = "character" }
+        journals = { key = "id", load = "character", character = "character_id" }
     "#;
 
     const WAR: &str = r#"

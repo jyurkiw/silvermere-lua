@@ -23,6 +23,7 @@ pub mod items;
 pub mod messages;
 pub mod moderation;
 pub mod monsters;
+pub mod pack_rows;
 pub mod profiles;
 pub mod races;
 pub mod registries;

@@ -25,7 +25,8 @@
 //!
 //! [data.stores]
 //! cargo = { key = "id" }                          # load = "memory", the default
-//! journals = { key = "id", load = "character" }
+//! quests = { key = ["pack_id", "quest_key"] }     # a key of several columns
+//! journals = { key = "entry", load = "character", character = "character_id" }
 //!
 //! [db]
 //! echo = ["rooms", "room_exits"]  # or "all": copies of silvermere's content tables
@@ -156,12 +157,16 @@ pub enum LoadLevel {
     Character,
 }
 
-/// One `[data.stores]` entry.
+/// One `[data.stores]` entry: the store is the table of the same name in the pack's schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreSpec {
-    /// The column rows are keyed by.
-    pub key: String,
+    /// The columns a row is keyed by, in order (`key = "id"` or `key = ["a", "b"]`). For a
+    /// character-level store, within the character.
+    pub key: Vec<String>,
     pub load: LoadLevel,
+    /// A character-level store's column holding the character (`characters.id`), filled
+    /// in by silvermere; `None` at the memory level.
+    pub character: Option<String>,
 }
 
 /// `[db] echo`: which of silvermere's content tables the pack gets copies of.
@@ -346,9 +351,18 @@ struct RawData {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawStore {
-    key: String,
+    key: RawKey,
     #[serde(default)]
     load: Option<String>,
+    #[serde(default)]
+    character: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawKey {
+    One(String),
+    Many(Vec<String>),
 }
 
 #[derive(Deserialize)]
@@ -427,11 +441,24 @@ fn tables(pack: &str, data: Option<RawData>, db: Option<RawDb>) -> Result<Option
                 "[data.stores] `{name}`: a store name is lower-case letters, digits and _, starting with a letter"
             ));
         }
-        if !valid_sql_name(&s.key) {
+        let key = match s.key {
+            RawKey::One(k) => vec![k],
+            RawKey::Many(ks) => ks,
+        };
+        if key.is_empty() {
             return Err(format!(
-                "[data.stores] {name}: key = \"{}\" isn't a column name",
-                s.key
+                "[data.stores] {name}: key names at least one column"
             ));
+        }
+        for (i, k) in key.iter().enumerate() {
+            if !valid_sql_name(k) {
+                return Err(format!(
+                    "[data.stores] {name}: key: \"{k}\" isn't a column name"
+                ));
+            }
+            if key[..i].contains(k) {
+                return Err(format!("[data.stores] {name}: key: \"{k}\" is there twice"));
+            }
         }
         let load = match s.load.as_deref() {
             None | Some("memory") => LoadLevel::Memory,
@@ -442,7 +469,40 @@ fn tables(pack: &str, data: Option<RawData>, db: Option<RawDb>) -> Result<Option
                 ));
             }
         };
-        stores.insert(name, StoreSpec { key: s.key, load });
+        let character = match (load, s.character) {
+            (LoadLevel::Memory, None) => None,
+            (LoadLevel::Memory, Some(_)) => {
+                return Err(format!(
+                    "[data.stores] {name}: character = only goes with load = \"character\""
+                ));
+            }
+            (LoadLevel::Character, None) => {
+                return Err(format!(
+                    "[data.stores] {name}: a character-level store names the column holding the character: character = \"character_id\""
+                ));
+            }
+            (LoadLevel::Character, Some(c)) => {
+                if !valid_sql_name(&c) {
+                    return Err(format!(
+                        "[data.stores] {name}: character = \"{c}\" isn't a column name"
+                    ));
+                }
+                if key.contains(&c) {
+                    return Err(format!(
+                        "[data.stores] {name}: \"{c}\" is the character column, so it isn't part of key (silvermere adds it)"
+                    ));
+                }
+                Some(c)
+            }
+        };
+        stores.insert(
+            name,
+            StoreSpec {
+                key,
+                load,
+                character,
+            },
+        );
     }
     let echo = match db.and_then(|d| d.echo) {
         None => Echo::None,

@@ -36,7 +36,8 @@ database = "any"                # or "postgres": the pack's SQL is PostgreSQL on
 
 [data.stores]
 cargo = { key = "id" }                          # load = "memory", the default
-journals = { key = "id", load = "character" }
+routes = { key = ["from_room", "to_room"] }     # a key of more than one column
+journals = { key = "entry", load = "character", character = "character_id" }
 
 [db]
 echo = ["rooms", "room_exits"]  # copies of silvermere's content tables; or "all"
@@ -48,7 +49,8 @@ echo = ["rooms", "room_exits"]  # copies of silvermere's content tables; or "all
   starting with a letter, at most 63, not starting `pg_`. A `-` in the pack's name becomes
   `_` in the defaults. Two packs can't have the same of either.
 - **`database = "postgres"`** stops the start on a SQLite server.
-- **`[data.stores]`**: the pack's stores, each keyed by a column, with its load level.
+- **`[data.stores]`**: the pack's stores, each keyed by one column or a list of them, with
+  its load level; see [Stores](#stores).
 - **`[db] echo`**: silvermere's content tables to copy, columns only. Accounts, characters
   and live state can't be copied.
 
@@ -178,6 +180,64 @@ packs/caravans/
   what's pending.
 - A pack with a `migrations/` folder needs a folder for the server's database
   (`migrations/postgres/`); a pack with none has no migrations.
+
+## Stores
+
+A store is one of the pack's tables, held in memory so a script reads it without waiting
+for the database. Each `[data.stores]` entry names a table the pack's migrations make, in
+the pack's schema, and the columns its rows are kept by:
+
+```lua
+local cargo = sm.store('cargo')
+local crate = cargo:get(17)              -- a copy of the row, or nil
+crate.qty = crate.qty - 1
+cargo:put(crate)                          -- saves it
+cargo:delete(17)                          -- true if there was a row
+for id, row in cargo:rows() do ... end    -- every row, in key order
+
+local routes = sm.store('routes')
+routes:get(1001, 1002)                    -- one value per key column, in the key's order
+for key, row in routes:rows() do          -- key is { from_room, to_room } here
+  print(key[1], key[2], row.toll)
+end
+```
+
+- **A row** is a table by column name. Copies go both ways: changing a row you got changes
+  nothing until you `put` it. `put` adds the row or replaces the one with the same key.
+- **The table decides what a row may hold.** At start silvermere reads the table's columns,
+  and `put` checks a row against them: the type (integers, `real`, `double precision`,
+  `text`, `varchar(n)`, `boolean`, `json`, `jsonb`), `NOT NULL`, a `varchar`'s length and
+  an integer column's range. A name that isn't a column is an error, so a misspelling is
+  found at once. A column the row leaves out takes its default when that's a plain value
+  (`DEFAULT 0`, `DEFAULT 'none'`), or null; a default like `now()` can't be copied, so a row
+  must give that column. A refused `put` is an error naming the store and the column, and
+  changes nothing.
+- **`json` and `jsonb` columns** hold Lua tables, with the rules of `sm.saved` values
+  ([scripting.md](scripting.md)): strings, numbers, booleans, lists and string-keyed tables.
+- **Written behind.** A `put` or `delete` changes memory at once; the database is written in
+  the background by silvermere's persistence worker, an upsert on the key (`INSERT ... ON
+  CONFLICT ... DO UPDATE`) or a delete. A write the database refuses (a `CHECK`, a foreign
+  key) is logged and skipped; memory keeps the change.
+- **Tiers.** `get` and `rows` can be called anywhere; `put` and `delete` are Action-tier, so
+  not in hooks that run on every blow.
+- **Limits.** `scripts.tables.row_kb` per row and `scripts.tables.store_mb` per store, both
+  in [config.md](config.md). A `put` past one is an error; a table already bigger than
+  `store_mb` stops the start.
+- **A store is its own pack's.** `sm.store('cargo')` in pack `caravans` is caravans' `cargo`;
+  a script outside a pack has no stores. Keep the table changed only through the store
+  while the server is up: a row written another way isn't seen until the next start, and may
+  be overwritten.
+
+At start each store is checked, and the server doesn't start if:
+
+- the table isn't in the pack's schema;
+- a column has a type a store can't hold;
+- a key column isn't in the table, or is a float or JSON;
+- the table has no primary key or unique constraint on exactly the key's columns (and the
+  character column, for a character-level store), which the upsert needs.
+
+`load = "character"` stores, rows kept per character and loaded when the character logs in,
+come next; for now a pack naming one doesn't start.
 
 ## The echo
 

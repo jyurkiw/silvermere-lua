@@ -454,6 +454,13 @@ pub enum PersistRequest {
     /// A Lua script's saved value for the whole world (`sm.saved_world`): set, or deleted
     /// (`None`). The key has the pack's name before it.
     ScriptWorldState { key: String, value: Option<String> },
+    /// A change to a pack's store (`sm.store`): a row put or deleted. `account` is the
+    /// character's, for a character-level store, whose character column the server fills in.
+    PackRow {
+        store: std::sync::Arc<crate::pack_store::StoreDef>,
+        account: Option<silvermere_types::ids::AccountId>,
+        op: crate::pack_store::RowOp,
+    },
     /// A sysop's jail ended: delete its `account_sanctions` row, unless the row now holds
     /// another one (its `until`, Unix seconds, differs).
     LiftSanction {
