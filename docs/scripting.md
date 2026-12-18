@@ -100,7 +100,9 @@ sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, exp = 30, ma
   - `like = n` starts a new record as a copy of record `n`.
 - **The kinds:**
   - **Items:** the fields are `name`, `desc` (up to 6 lines), `cost`, `currency` (`Copper`, `Silver`, `Gold`, `Platinum` or `Runic`: what `cost` is in), `weapon_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `strreq`, `weight`, `limit`, `ac`, `dr`, `classes` and `abilities`.
-  - **Spells:** a new spell needs `like`. The fields are `name` (up to 29 characters), `short` (the command word, up to 5), `desc` (up to 2 lines of 50), `level`, `mana`, `energy`, `diff`, `duration` (rounds), `minval`, `maxval`, `levelcap`, `magery`, `magelvl`, `msgnum` (the cast texts' message) and `abilities`. A given `abilities` list replaces the copied spell's whole list; `{}` clears it. A lasting spell holds its slot only through an effect ability: a buff whose work is all in scripts can carry `Dodge` with a value range of 0. The ending line is the `DescMsg` message's first text.
+  - **Spells:** a new spell needs `like`. The fields are `name` (up to 29 characters), `short` (the command word, up to 5), `desc` (up to 2 lines of 50), `level`, `mana`, `energy`, `diff`, `duration` (rounds), `minval`, `maxval`, `levelcap`, `magery`, `magelvl`, `msgnum` (the cast texts' message) and `abilities`.
+    - The school and its level: `magery` (`None`, `Mage`, `Priest`, `Druid`, `Bard`, `Kai` or `Monster`) and `magelvl`, or both in one as a class writes them, `magic = 'Mage-1'`.
+    - **The Monster school** (`magic = 'Mon-0'`, or `magery = 'Monster'`/`'Mon'`) is for spells only monsters cast. Stock MajorMUD files those under Mage (or None) level 0, which puts them in the Mage spells; `Mon-0` keeps them out of every player collection. No class may have the Monster school, so no player can learn, train, read from a scroll, be given (Give Spell, from an item or a text script) or cast a Monster spell. A given `abilities` list replaces the copied spell's whole list; `{}` clears it. A lasting spell holds its slot only through an effect ability: a buff whose work is all in scripts can carry `Dodge` with a value range of 0. The ending line is the `DescMsg` message's first text.
   - **Shops:** `items` are added to the shop's free slots. A changed shop keeps its stock; a new shop (`like`) starts empty.
   - **Text blocks:** `sm.define.text{ replace = n }` replaces a stock block's whole text. `id` makes a new block.
   - **Help:** a topic with the same `words` as a stock topic replaces it.
@@ -227,9 +229,27 @@ sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, maxhp = 38,
 - **`energy`** (required) is what one blow costs, out of the monster's `energy` a round.
 - **`min`, `max`** are the damage range (0 by default), and **`accuracy`** its accuracy (0).
 - **`hitmsg`, `defmsg`, `missmsg`** name messages (`sm.define.message`, or stock ones) for a hit, a blow armour deflects or the player dodges, and a miss. Without them the game uses its own wording. A hit message's first text goes to the player (`%s` the monster, `%d` the damage), its second to the room (`%s` the monster, `%s` the player, `%s` the damage).
-- **`kind`** is `normal`, the default and the only kind for now: spell and rob attacks are refused until monster spells are planned.
+- **`kind`** is `normal`, the default and the only kind for now: spell and rob attacks are refused.
 
-Spells, random-event text and groups aren't supported yet: a definition that gives them (`spells`, `createspell`, `deathspell`, `randtext`, `group`, `grouprole`, `maxfollow`) is refused with a clear error, not silently cut down. `arrivemsg`, `deathmsg`, `talktext` and `namelist` name records a script defines (`sm.id.message('...')`, `sm.id.text('...')`), before or after their definitions, or stock ones.
+**Spells.** A monster casts spells as a stock one does: after its combat rounds, as it spawns and as it dies.
+
+```lua
+sm.define.spell{ id = 'rot_bolt', like = 25, name = 'rot bolt', magic = 'Mon-0' }
+sm.define.monster{ id = 'orc_shaman', name = 'orc shaman', level = 6, maxhp = 40,
+  spells = {
+    { spell = sm.id.spell('rot_bolt'), pct = 20, level = 10 },
+    { spell = sm.stock.spell('blur'), pct = 10 },
+  },
+  createspell = sm.id.spell('war_chant'),   -- cast as it spawns
+  deathspell = sm.id.spell('rot_bolt') }    -- cast as it dies
+```
+
+- **`spells`**: up to 5. Each round, one roll picks at most one of them: **`pct`** (required, 1-100) is each spell's own percent chance, and together they come to at most 100 (the rest of the time it casts nothing). **`level`** is the cast level, 0-127; left out, the monster's level (at most 127).
+- **`createspell`** and **`deathspell`**: one spell each.
+- A spell named is a stock one or one a script defines, before or after the monster (`sm.id.spell('...')`).
+- A spell only monsters cast belongs to the **Monster school**: `magic = 'Mon-0'` in its definition ([Definitions](#definitions)). Monsters cast spells of any school.
+
+Random-event text and groups aren't supported yet: a definition that gives them (`randtext`, `group`, `grouprole`, `maxfollow`) is refused with a clear error, not silently cut down. `arrivemsg`, `deathmsg`, `talktext` and `namelist` name records a script defines (`sm.id.message('...')`, `sm.id.text('...')`), before or after their definitions, or stock ones.
 
 A script's monster is in the world, not the database: its count alive and last kill time aren't saved, and start fresh each time the server starts. Remove the pack and the kind is gone at the next start.
 

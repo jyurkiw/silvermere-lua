@@ -90,12 +90,17 @@ pub(crate) fn break_off_autocombat(world: &mut World, id: SessionId, announce: b
 /// Give Spell writes the spell into
 /// the spellbook and Alter HP raises the maximum and current hit points.
 pub fn equip_apply_item_abilities(world: &mut World, id: SessionId, itm: &Item) {
+    let monster_only: Vec<bool> = itm
+        .abilities
+        .iter()
+        .map(|&(_, value)| monster_spell(world, SpellNo(value)))
+        .collect();
     let Some(plr) = world.session_mut(id).and_then(|s| s.character.as_mut()) else {
         return;
     };
-    for &(ability, value) in &itm.abilities {
+    for (&(ability, value), monster_only) in itm.abilities.iter().zip(monster_only) {
         match ability {
-            Ability::GiveSpell => {
+            Ability::GiveSpell if !monster_only => {
                 add_spell_to_spellbook(plr, SpellNo(value));
             }
             Ability::AlterHp => {
@@ -127,6 +132,15 @@ pub fn unequip_record(plr: &mut Character, itm: &Item) {
             _ => {}
         }
     }
+}
+
+/// Whether `spell` is a Monster-school spell: one no player may hold, so Give Spell passes
+/// over it.
+pub fn monster_spell(world: &World, spell: SpellNo) -> bool {
+    world
+        .spells
+        .get(&spell)
+        .is_some_and(|s| s.magery == silvermere_types::enums::Magery::Monster)
 }
 
 /// Into the first free of the first

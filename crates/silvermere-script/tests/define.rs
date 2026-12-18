@@ -660,6 +660,79 @@ fn a_stock_spell_can_be_changed_and_keeps_unlisted_abilities() {
     assert!(s.abilities.iter().all(|a| a.0 == Ability::None));
 }
 
+/// A monster's spells, defined before or after it: each slot keeps the running total of the
+/// chances, the cast level defaults to the monster's level, and `Mon-0` makes a spell of the
+/// Monster school.
+#[test]
+fn a_monster_casts_spells_scripts_define() {
+    let mut w = world();
+    let (d, lock) = define(
+        &w,
+        IdLock::default(),
+        r#"
+        sm.define.monster{ id = 'orc_shaman', name = 'orc shaman', level = 6, maxhp = 40,
+          spells = {
+            { spell = sm.id.spell('rot_touch'), pct = 20, level = 4 },
+            { spell = sm.stock.spell('blur'), pct = 10 },
+          },
+          createspell = sm.id.spell('war_chant'),
+          deathspell = sm.id.spell('rot_touch') }
+        sm.define.spell{ id = 'rot_touch', like = sm.stock.spell('blur'), name = 'rot touch',
+          magic = 'Mon-0' }
+        sm.define.spell{ id = 'war_chant', like = sm.stock.spell('blur'), name = 'war chant',
+          magery = 'mon', magelvl = 0 }
+        "#,
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    let rot = lock.get(Kind::Spell, "rot_touch").unwrap() as i16;
+    let chant = lock.get(Kind::Spell, "war_chant").unwrap() as i16;
+    for n in [rot, chant] {
+        let s = w.spells.iter().find(|s| s.number == SpellNo(n)).unwrap();
+        assert_eq!((s.magery, s.magelvl), (Magery::Monster, 0), "{}", s.name);
+    }
+    let m = w.monsters.iter().find(|m| m.name == "orc shaman").unwrap();
+    let slots: Vec<_> = m
+        .spells
+        .iter()
+        .map(|s| (s.spell.0, s.pct, s.level))
+        .collect();
+    assert_eq!(
+        slots,
+        [(rot, 20, 4), (129, 30, 6), (0, 0, 0), (0, 0, 0), (0, 0, 0)]
+    );
+    assert_eq!(
+        (m.createspell, m.deathspell),
+        (SpellNo(chant), SpellNo(rot))
+    );
+}
+
+/// The Monster school is for spells only: no class may have it, and a spell gives its school
+/// one way.
+#[test]
+fn the_monster_school_is_for_spells_only() {
+    assert_eq!(Magery::Monster.name(), Some("Monster"));
+    assert_eq!(Magery::Kai.name(), Some("Kai"));
+    let w = world();
+    for (script, why) in [
+        (
+            WAR_MAGE.replace("Mage-2", "Mon-1"),
+            "the Monster school is for spells only monsters cast",
+        ),
+        (
+            "sm.define.spell{ id = 'x', like = 129, magic = 'Mon-0', magery = 'Mage' }".into(),
+            "give `magic`, or `magery` and `magelvl`, not both",
+        ),
+        (
+            "sm.define.spell{ id = 'x', like = 129, magic = 'Mon-9' }".into(),
+            "magic `Mon-9` is like",
+        ),
+    ] {
+        let e = define(&w, IdLock::default(), &script).unwrap_err();
+        assert!(e.contains(why), "{script}: {e}");
+    }
+}
+
 #[test]
 fn bad_spells_are_refused() {
     let w = world();
@@ -822,8 +895,36 @@ fn bad_monsters_are_refused_with_the_reason() {
             "weapon = 4444: no such item",
         ),
         (
-            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, spells = {} }",
-            "`spells` isn't supported yet",
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, group = 1 }",
+            "`group` isn't supported yet",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, spells = { { pct = 5 } } }",
+            "give `spell`",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, spells = { { spell = 4444, pct = 5 } } }",
+            "spell = 4444: no such spell",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, spells = { { spell = 129 } } }",
+            "give `pct`",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, spells = { { spell = 129, pct = 60 }, { spell = 129, pct = 50 } } }",
+            "add up to 110: at most 100",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, spells = { { spell = 129, pct = 5, level = 300 } } }",
+            "`level` is 0 to 127",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, spells = { {spell=129,pct=1}, {spell=129,pct=1}, {spell=129,pct=1}, {spell=129,pct=1}, {spell=129,pct=1}, {spell=129,pct=1} } }",
+            "at most 5 spells",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, deathspell = 4444 }",
+            "deathspell = 4444: no such spell",
         ),
         (
             "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, desc = string.rep('word ', 70) }",

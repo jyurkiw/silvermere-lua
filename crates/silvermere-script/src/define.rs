@@ -257,6 +257,10 @@ pub struct MonsterDef {
     /// Text blocks: ASK's keywords (its link the greeting), and its random names; 0: none.
     pub talktext: i32,
     pub namelist: i32,
+    /// The spells it casts after combat rounds: spell, its own percent chance, cast level.
+    pub spells: Vec<(i32, u8, u8)>,
+    pub createspell: i32,
+    pub deathspell: i32,
 }
 
 /// One of a defined monster's attacks: a normal (weapon) attack.
@@ -790,6 +794,25 @@ fn by_name<T: Copy + std::fmt::Debug>(all: &[T], name: &str) -> Option<T> {
         .find(|v| format!("{v:?}").eq_ignore_ascii_case(name))
 }
 
+/// A magic school by name, as [`by_name`], with `Mon` for `Monster` (`Mon-0`).
+fn magery_named(name: &str) -> Option<Magery> {
+    if name.trim().eq_ignore_ascii_case("mon") {
+        return Some(Magery::Monster);
+    }
+    by_name(Magery::ALL, name.trim())
+}
+
+/// A school and level written `"Mage-1"` or `"Mon-0"`, the level in `levels`.
+fn school_level(s: &str, levels: std::ops::RangeInclusive<i16>) -> Option<(Magery, i16)> {
+    let (m, l) = s.split_once('-')?;
+    let level = l
+        .trim()
+        .parse::<i16>()
+        .ok()
+        .filter(|l| levels.contains(l))?;
+    Some((magery_named(m)?, level))
+}
+
 /// As [`by_name`], ignoring spaces, `-` and `_` (`'chaotic evil'` is `ChaoticEvil`).
 fn by_loose_name<T: Copy + std::fmt::Debug>(all: &[T], name: &str) -> Option<T> {
     let squash = |s: &str| -> String {
@@ -1006,25 +1029,21 @@ impl Collector {
         if exp.is_some_and(|e| !(1..=1000).contains(&e)) {
             return Err(err(w, "exp is a percentage, 100 for a Warrior's"));
         }
-        let magic =
-            match opt::<String>(t, w, "magic")? {
-                None => None,
-                Some(s) if s.eq_ignore_ascii_case("none") => Some((Magery::None, 0)),
-                Some(s) => {
-                    let parsed = s.split_once('-').and_then(|(m, l)| {
-                        Some((
-                            by_name(Magery::ALL, m.trim())?,
-                            l.trim()
-                                .parse::<i16>()
-                                .ok()
-                                .filter(|l| (1..=3).contains(l))?,
-                        ))
-                    });
-                    Some(parsed.ok_or_else(|| {
-                        err(w, format!("magic `{s}` is like \"Mage-1\" or \"None\""))
-                    })?)
+        let magic = match opt::<String>(t, w, "magic")? {
+            None => None,
+            Some(s) if s.eq_ignore_ascii_case("none") => Some((Magery::None, 0)),
+            Some(s) => {
+                let parsed = school_level(&s, 1..=3)
+                    .ok_or_else(|| err(w, format!("magic `{s}` is like \"Mage-1\" or \"None\"")))?;
+                if parsed.0 == Magery::Monster {
+                    return Err(err(
+                        w,
+                        "the Monster school is for spells only monsters cast: no class has it",
+                    ));
                 }
-            };
+                Some(parsed)
+            }
+        };
         let fighting: Option<i16> = opt(t, w, "fighting")?;
         if fighting.is_some_and(|f| !(1..=5).contains(&f)) {
             return Err(err(w, "fighting is 1-5"));
@@ -1220,12 +1239,31 @@ impl Collector {
         {
             return Err(err(w, "a description line is at most 50 characters"));
         }
-        let magery = match opt::<String>(t, w, "magery")? {
+        let mut magery = match opt::<String>(t, w, "magery")? {
             None => None,
-            Some(s) => Some(
-                by_name(Magery::ALL, &s).ok_or_else(|| err(w, format!("unknown magery `{s}`")))?,
-            ),
+            Some(s) => {
+                Some(magery_named(&s).ok_or_else(|| err(w, format!("unknown magery `{s}`")))?)
+            }
         };
+        let mut magelvl: Option<i16> = opt(t, w, "magelvl")?;
+        // `magic = "Mon-0"`: the school and its level in one, as a class writes it
+        if let Some(s) = opt::<String>(t, w, "magic")? {
+            if magery.is_some() || magelvl.is_some() {
+                return Err(err(w, "give `magic`, or `magery` and `magelvl`, not both"));
+            }
+            let (m, l) = if s.eq_ignore_ascii_case("none") {
+                (Magery::None, 0)
+            } else {
+                school_level(&s, 0..=3).ok_or_else(|| {
+                    err(
+                        w,
+                        format!("magic `{s}` is like \"Mage-1\", \"Mon-0\" or \"None\""),
+                    )
+                })?
+            };
+            magery = Some(m);
+            magelvl = Some(l);
+        }
         // an empty list clears the copied spell's abilities
         let abilities = match opt::<Value>(t, w, "abilities")? {
             None => None,
@@ -1245,7 +1283,7 @@ impl Collector {
             maxval: opt(t, w, "maxval")?,
             levelcap: opt(t, w, "levelcap")?,
             magery,
-            magelvl: opt(t, w, "magelvl")?,
+            magelvl,
             msgnum: opt(t, w, "msgnum")?,
             abilities,
             target,
@@ -1392,6 +1430,50 @@ impl Collector {
         Ok(out)
     }
 
+    /// A monster's `spells`: up to 5, each `{ spell = n, pct = p, level = l }`, their chances
+    /// adding up to at most 100. `level` (the cast level, 0-127) defaults to the monster's
+    /// level, at most 127.
+    fn monster_spells(&self, t: &Table, w: &str, level: u32) -> mlua::Result<Vec<(i32, u8, u8)>> {
+        let Some(list) = opt::<Table>(t, w, "spells")? else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        let mut total = 0i64;
+        for (i, e) in list.sequence_values::<Table>().enumerate() {
+            let e = e.map_err(|_| err(w, "each spell is a table: { spell = n, pct = p }"))?;
+            let at = format!("{w} spell {}", i + 1);
+            if opt::<Value>(&e, &at, "spell")?.is_none() {
+                return Err(err(&at, "give `spell`"));
+            }
+            let spell = self.monster_ref(&e, &at, "spell", Kind::Spell)?;
+            if spell == 0 {
+                return Err(err(&at, "spell = 0: give a spell"));
+            }
+            let pct: i64 = opt(&e, &at, "pct")?
+                .ok_or_else(|| err(&at, "give `pct`, the percent chance it casts the spell"))?;
+            if !(1..=100).contains(&pct) {
+                return Err(err(&at, format!("`pct` is 1 to 100, not {pct}")));
+            }
+            total += pct;
+            // the cast level is read as a signed byte: above 127 it would turn negative
+            let cast_level: u8 = ranged(&e, &at, "level", 0, 127, level.min(127) as u8)?;
+            out.push((spell, pct as u8, cast_level));
+        }
+        if out.len() > silvermere_types::NMONSPELLS {
+            return Err(err(
+                w,
+                format!("at most {} spells", silvermere_types::NMONSPELLS),
+            ));
+        }
+        if total > 100 {
+            return Err(err(
+                w,
+                format!("the spells' chances add up to {total}: at most 100"),
+            ));
+        }
+        Ok(out)
+    }
+
     fn monster(&self, t: &Table) -> mlua::Result<()> {
         let w = "monster";
         if opt::<Value>(t, w, "change")?.is_some() {
@@ -1404,15 +1486,7 @@ impl Collector {
             unreachable!("only `id` reaches here");
         };
         // the parts of a monster later steps add: refused clearly, not dropped
-        for key in [
-            "spells",
-            "createspell",
-            "deathspell",
-            "group",
-            "grouprole",
-            "maxfollow",
-            "randtext",
-        ] {
+        for key in ["group", "grouprole", "maxfollow", "randtext"] {
             if opt::<Value>(t, w, key)?.is_some() {
                 return Err(err(w, format!("`{key}` isn't supported yet")));
             }
@@ -1523,6 +1597,9 @@ impl Collector {
             deathmsg: self.monster_ref(t, w, "deathmsg", Kind::Message)?,
             talktext: self.monster_ref(t, w, "talktext", Kind::Text)?,
             namelist: self.monster_ref(t, w, "namelist", Kind::Text)?,
+            spells: self.monster_spells(t, w, level)?,
+            createspell: self.monster_ref(t, w, "createspell", Kind::Spell)?,
+            deathspell: self.monster_ref(t, w, "deathspell", Kind::Spell)?,
         };
         self.tags(t, w, Kind::Monster, number)?;
         self.0.borrow_mut().defs.monsters.push(def);
@@ -2554,6 +2631,28 @@ impl Definitions {
             rec.deathmsg = MessageNo(m.deathmsg);
             rec.talktext = TextBlockNo(m.talktext);
             rec.namelist = m.namelist;
+            // a spell is picked by cumulative percent too
+            let mut upto = 0u8;
+            for (slot, &(spell, pct, level)) in rec.spells.iter_mut().zip(&m.spells) {
+                upto += pct;
+                *slot = MonsterSpell {
+                    spell: SpellNo(spell as i16),
+                    pct: upto,
+                    level,
+                };
+            }
+            rec.createspell = SpellNo(m.createspell as i16);
+            rec.deathspell = SpellNo(m.deathspell as i16);
+            for (key, spell) in m
+                .spells
+                .iter()
+                .map(|s| ("a spell", s.0))
+                .chain([("createspell", m.createspell), ("deathspell", m.deathspell)])
+            {
+                if spell != 0 && !w.spells.iter().any(|x| i32::from(x.number.0) == spell) {
+                    problems.push(format!("monster {n}: {key} {spell} is not in the world"));
+                }
+            }
             // the game picks an attack by cumulative percent: each slot holds the running total
             let mut upto = 0u8;
             for (slot, a) in rec.attacks.iter_mut().zip(&m.attacks) {
