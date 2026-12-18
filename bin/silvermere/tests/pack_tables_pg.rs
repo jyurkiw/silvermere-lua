@@ -117,6 +117,11 @@ async fn make_game(base: &str, n: &Names) -> anyhow::Result<String> {
         ),
         format!("ALTER TABLE {}.rooms OWNER TO {}", n.base, n.game),
         format!("INSERT INTO {}.rooms VALUES (1, 'Town Square')", n.base),
+        format!(
+            "CREATE TABLE {}.room_exits (id BIGSERIAL PRIMARY KEY, room_id BIGINT)",
+            n.base
+        ),
+        format!("ALTER TABLE {}.room_exits OWNER TO {}", n.base, n.game),
     ] {
         run(&mut c, &sql).await?;
     }
@@ -416,6 +421,43 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         "0001_cargo.sql",
         "CREATE TABLE cargo (id INTEGER PRIMARY KEY, qty INTEGER);",
     );
+    start(&packs)?;
+
+    // a reference that would block silvermere's deletes stops it all; an allowed one into a
+    // table silvermere rewrites is only a warning
+    n.migration(
+        1,
+        "0003_visits.sql",
+        &format!("CREATE TABLE {s1}.visits (room BIGINT REFERENCES {b}.rooms (id));"),
+    );
+    let e =
+        set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut Vec::new()).unwrap_err();
+    let e = format!("{e}");
+    ensure!(
+        e.contains(
+            "table `visits`, column `room` references `rooms` without ON DELETE CASCADE or SET NULL"
+        ) && e.contains("docs/pack-tables.md#references-into-silvermere")
+            && e.contains("none of the migrations were applied"),
+        "{e}"
+    );
+    ensure!(format!("{}", start(&packs).unwrap_err()).contains("0003_visits.sql"));
+    n.migration(
+        1,
+        "0003_visits.sql",
+        &format!(
+            "CREATE TABLE {s1}.visits (room BIGINT REFERENCES {b}.rooms (id) ON DELETE CASCADE, \
+             exit BIGINT REFERENCES {b}.room_exits (id) ON DELETE SET NULL);"
+        ),
+    );
+    let mut out = Vec::new();
+    set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut out)?;
+    let said = String::from_utf8_lossy(&out).into_owned();
+    ensure!(said.contains("applied pack1: 0003_visits.sql"), "{said}");
+    ensure!(
+        said.contains("warning: pack `pack1`: table `visits`, column `exit` references `room_exits`, which silvermere rewrites when content is imported or rewritten"),
+        "{said}"
+    );
+    ensure!(!said.contains("column `room` references"), "{said}");
     start(&packs)?;
 
     // an echo of a table silvermere doesn't have is refused
