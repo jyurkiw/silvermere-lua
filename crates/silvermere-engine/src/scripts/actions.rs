@@ -221,6 +221,7 @@ fn run_clause(
         Clause::GiveAbility { ability: a, value } => {
             let abl = ability(a);
             let value = value as i16;
+            let monster_only = crate::items::equip::monster_spell(world, SpellNo(value));
             let Some(plr) = player_mut(world, id) else {
                 return STOP;
             };
@@ -236,7 +237,7 @@ fn run_clause(
             if !found && let Some(slot) = plr.abils.iter_mut().find(|s| s.0.code() == 0) {
                 *slot = (abl, value);
                 found = true;
-                if abl == Ability::GiveSpell {
+                if abl == Ability::GiveSpell && !monster_only {
                     add_spell_to_spellbook(plr, SpellNo(value));
                 }
             }

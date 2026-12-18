@@ -692,6 +692,10 @@ c_enum! {
         Bard = 4 => "MAGERY_BARD",
         /// `MAGERY_KAI` = 5: "Kai" (powers, kai not mana)
         Kai = 5 => "MAGERY_KAI",
+        /// 6: "Monster", silvermere's own: spells only monsters cast. No class has it, so no
+        /// player can learn, train, buy or read one. Stock MajorMUD writes such spells as
+        /// Mage (or None) level 0; packs write them `Mon-0`.
+        Monster = 6 => "MAGERY_MONSTER",
     }
 }
 
@@ -1783,12 +1787,24 @@ table_name! {
     Gender => PRONOUNS, "The [`crate::names::PRONOUNS`] pronoun for this gender, capitalised.";
     SpellType => SPELL_TYPES, "The [`crate::names::SPELL_TYPES`] word for this spell type.";
     SpellTarget => SPELL_TARGETS, "The [`crate::names::SPELL_TARGETS`] words for this spell target.";
-    Magery => MAGERY_TYPES, "The [`crate::names::MAGERY_TYPES`] word for this magic school.";
     Element => RESIST_TYPES, "The [`crate::names::RESIST_TYPES`] word for this element (\"Lightening\", sic).";
     ResistStat => STAT_NAMES, "The [`crate::names::STAT_NAMES`] word for this stat.";
     Material => MATERIALS, "The [`crate::names::MATERIALS`] word for this material.";
     OwnerKind => OWNER_TYPES, "The [`crate::names::OWNER_TYPES`] word for this owner kind.";
     Ability => ABILITY_NAMES, "The [`crate::names::ABILITY_NAMES`] text for this ability.";
+}
+
+impl Magery {
+    /// The [`crate::names::MAGERY_TYPES`] word for this magic school, and "Monster" for
+    /// silvermere's own [`Magery::Monster`], which the original's table doesn't have.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Monster => Some("Monster"),
+            _ => crate::names::MAGERY_TYPES
+                .get(usize::from(self.code()))
+                .copied(),
+        }
+    }
 }
 
 impl ItemType {

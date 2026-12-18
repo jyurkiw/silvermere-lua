@@ -326,3 +326,87 @@ fn a_defined_hidden_exits_search_bonus_reaches_the_world() {
         [((RoomKey::new(1, ROOM), 8), -40)]
     );
 }
+
+const SHAMAN: &str = "
+    sm.define.spell{ id = 'rot_bolt', like = 25, name = 'rot bolt', short = 'rotb',
+      magic = 'Mon-0' }
+    sm.define.monster{
+      id = 'orc_shaman', name = 'orc shaman', level = 6, maxhp = 40, energy = 1000,
+      spells = { { spell = sm.id.spell('rot_bolt'), pct = 100, level = 10 } },
+    }
+    sm.on('spawn_shaman', function(map, room)
+      local m = sm.room.spawn(map, room, { monster = sm.id.monster('orc_shaman') })
+      return m and m.id or false
+    end)
+";
+
+/// A pack monster casts a pack spell of the Monster school at a player through the stock
+/// monster casting; no player can hold or cast that spell.
+#[test]
+fn a_pack_monster_casts_a_monster_school_spell_no_player_can_have() {
+    use silvermere_engine::items::equip::equip_apply_item_abilities;
+    use silvermere_engine::monsters::cast::cast_random;
+    use silvermere_engine::spells::spellbook::user_can_use_spell;
+    use silvermere_types::enums::Magery;
+
+    let mut w = world();
+    w.script_setup = Some(Arc::new(ScriptSetup {
+        sources: vec![("packs/orcs/orcs.lua".into(), SHAMAN.into())],
+        memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
+        lock: IdLock::default(),
+    }));
+    lua::define_into_world(&mut w).expect("the definitions apply");
+    lua::start(&mut w).expect("the pack starts");
+    let rot = w
+        .spells
+        .values()
+        .find(|s| s.name == "rot bolt")
+        .expect("the pack's spell")
+        .clone();
+    assert_eq!((rot.magery, rot.magelvl), (Magery::Monster, 0));
+
+    let id = druid(&mut w, "Ayla", 5);
+    w.rooms.get_mut(&RoomKey::new(1, ROOM)).unwrap().maxmonsters = 2;
+    let got = lua::fire(&mut w, "spawn_shaman", Tier::Action, |_, lua| {
+        (1, ROOM).into_lua_multi(lua)
+    });
+    let Some(Value::Integer(n)) = got.into_iter().next() else {
+        panic!("no orc shaman spawned")
+    };
+    let mon = ActiveMonsterId(n as i32);
+    // its one spell at 100%: each round's cast goes for the player (a cast can fail or be
+    // resisted, so over a few rounds one lands)
+    let hp_of = |w: &World| w.session(id).unwrap().player().unwrap().hp;
+    let mut landed = false;
+    for _ in 0..30 {
+        let p = w.session_mut(id).unwrap().character.as_mut().unwrap();
+        (p.hp, p.maxhp) = (500, 500);
+        if let Some(m) = w.active_monsters.peek_mut(mon) {
+            m.energy = 1000;
+        }
+        cast_random(&mut w, mon, id);
+        if hp_of(&w) < 500 {
+            landed = true;
+            break;
+        }
+    }
+    assert!(landed, "the shaman's rot bolt never landed");
+    lines(&mut w, id);
+
+    // a druid may not cast it, nor be given it by an item
+    let plr = w.session(id).unwrap().player().unwrap().clone();
+    assert!(user_can_use_spell(&w, &plr, &rot).is_err());
+    let mut gift = silvermere_engine::world::blank::clear_item(silvermere_types::ids::ItemNo(1));
+    gift.abilities[0] = (
+        silvermere_rules::abilities::Ability::GiveSpell,
+        rot.number.0,
+    );
+    equip_apply_item_abilities(&mut w, id, &gift);
+    let book = &w.session(id).unwrap().player().unwrap().spellbook;
+    assert!(
+        !book.contains(&rot.number),
+        "a Monster spell in a player's book"
+    );
+    lua::stop();
+}

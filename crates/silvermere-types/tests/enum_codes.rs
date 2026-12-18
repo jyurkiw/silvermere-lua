@@ -20,7 +20,9 @@ const FAMILIES: &[&str] = &[
 ];
 
 /// Names among the command constants rather than the record constants.
-const DEFINED_ELSEWHERE: &[&str] = &["SL_CUSTOM", "SL_FULLCUSTOM"];
+// SL_*: defined outside the record headers. MAGERY_MONSTER: silvermere's own school, for
+// spells only monsters cast; the original has no such constant.
+const DEFINED_ELSEWHERE: &[&str] = &["SL_CUSTOM", "SL_FULLCUSTOM", "MAGERY_MONSTER"];
 
 macro_rules! add_enums {
     ($map:ident: $($ty:ty),* $(,)?) => {$(
