@@ -138,6 +138,7 @@ async fn an_offline_edit_racing_a_hang_up_keeps_the_hang_up() {
     engine.handle(EngineInput::LoggedIn {
         id,
         login: Box::new(Login {
+            pack_rows: Vec::new(),
             account: AccountRef {
                 id: account,
                 username: "aldric".into(),

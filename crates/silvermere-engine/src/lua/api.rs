@@ -2020,6 +2020,11 @@ fn store_op(
                 op.trim_start_matches("store_")
             )));
         };
+        if !w.pack_stores.is_loaded(account) {
+            return Err(rt(format!(
+                "sm.store('{name}'): this character's rows aren't loaded (they load at login)"
+            )));
+        }
         (Some(account), rest[1..].to_vec())
     } else {
         (None, rest)

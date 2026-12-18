@@ -57,6 +57,7 @@ impl Harness {
         engine.handle(EngineInput::LoggedIn {
             id,
             login: Box::new(Login {
+                pack_rows: Vec::new(),
                 account: AccountRef {
                     id: AccountId(1),
                     username: "Tester".into(),

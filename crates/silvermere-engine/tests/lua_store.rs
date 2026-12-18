@@ -104,6 +104,10 @@ fn player(world: &mut World, name: &str, account: i64) -> SessionId {
         gameop: false,
         sex: b'M',
     });
+    // what the login does with the gate's read: here, no rows yet
+    world
+        .pack_stores
+        .load_character(AccountId(account), Vec::new());
     id
 }
 
@@ -301,4 +305,102 @@ fn a_store_is_its_own_packs_alone() {
     );
     assert!(text(&fire(&mut w, "loose", Tier::Action, a)).contains("stores belong to packs"));
     lua::stop();
+}
+
+fn progress_row(quest: &str, flags: i64) -> Vec<Cell> {
+    vec![
+        Cell::Text(quest.into()),
+        Cell::Int(42),
+        Cell::Bool(false),
+        Cell::Int(flags),
+    ]
+}
+
+const READS: &str = r#"
+local progress = sm.store('progress')
+sm.on('mine', function(p)
+  local out = {}
+  for k, row in progress:rows(p) do out[#out + 1] = k .. '=' .. row.status_flags end
+  return table.concat(out, ',')
+end)
+sm.on('try', function(p)
+  local ok, e = pcall(function() return progress:get(p, 'a') end)
+  return ok and 'ok' or tostring(e):match('[^\n]*')
+end)
+"#;
+
+#[test]
+fn a_characters_rows_come_with_its_first_login_and_memory_wins_after() {
+    use silvermere_engine::pack_store::CharacterRows;
+    let mut w = tiny_world(4);
+    stores(&mut w);
+    scripted(&mut w, &[("packs/tracker/tracker.lua", READS)]);
+    let id = enter(&mut w, "Aldric", ROOM, MessageLevel::High);
+    w.session_mut(id).unwrap().account = Some(AccountRef {
+        id: AccountId(7),
+        username: "ALDRIC".into(),
+        sysop: false,
+        gameop: false,
+        sex: b'M',
+    });
+    // before the login's read, a character store refuses rather than look empty
+    assert!(
+        text(&fire(&mut w, "try", Tier::Action, id))
+            .contains("this character's rows aren't loaded")
+    );
+    let read = |rows: Vec<Vec<Cell>>| {
+        vec![CharacterRows {
+            pack: "tracker".into(),
+            store: "progress".into(),
+            rows,
+        }]
+    };
+    w.pack_stores.load_character(
+        AccountId(7),
+        read(vec![progress_row("a", 1), progress_row("b", 2)]),
+    );
+    assert_eq!(text(&fire(&mut w, "mine", Tier::Action, id)), "a=1,b=2");
+    // a later login's read may predate a change still being written: memory wins
+    w.pack_stores
+        .get_mut("tracker", "progress")
+        .unwrap()
+        .delete(
+            Some(AccountId(7)),
+            &[silvermere_engine::pack_store::KeyCell::Text("a".into())],
+        );
+    w.pack_stores.load_character(
+        AccountId(7),
+        read(vec![progress_row("a", 1), progress_row("b", 9)]),
+    );
+    assert_eq!(text(&fire(&mut w, "mine", Tier::Action, id)), "b=2");
+    // the character is deleted: its rows go, and a read made before can't bring them back
+    silvermere_engine::player::queue_character_delete(&mut w, AccountId(7));
+    assert_eq!(text(&fire(&mut w, "mine", Tier::Action, id)), "");
+    w.pack_stores
+        .load_character(AccountId(7), read(vec![progress_row("b", 2)]));
+    assert_eq!(text(&fire(&mut w, "mine", Tier::Action, id)), "");
+    lua::stop();
+}
+
+#[test]
+fn a_character_stores_limit_is_each_characters_own() {
+    let mut w = tiny_world(4);
+    stores(&mut w);
+    let s = w.pack_stores.get_mut("tracker", "progress").unwrap();
+    let def = (*s.def).clone();
+    let mut small = def.clone();
+    small.store_max = 40;
+    let mut s = Store::new(small);
+    for account in [7, 8] {
+        // 1 + 8 + 1 + 8 bytes a row: two fit in 40, a third doesn't, for each character
+        s.put(Some(AccountId(account)), progress_row("a", 1))
+            .unwrap();
+        s.put(Some(AccountId(account)), progress_row("b", 1))
+            .unwrap();
+        let e = s
+            .put(Some(AccountId(account)), progress_row("c", 1))
+            .unwrap_err();
+        assert!(e.contains("the character's rows would take"), "{e}");
+    }
+    assert_eq!(s.bytes(Some(AccountId(7))), 36);
 }

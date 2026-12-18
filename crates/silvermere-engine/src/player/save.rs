@@ -240,6 +240,8 @@ pub fn queue_character(world: &mut World, account: AccountId, character: Box<Cha
 /// T-075, T-088).
 pub fn queue_character_delete(world: &mut World, account: AccountId) {
     remember(world, account, None);
+    // the character's pack rows go with its row (the packs' foreign keys cascade)
+    world.pack_stores.forget(account);
     world
         .outbox
         .push(EngineOutput::Persist(PersistRequest::DeleteCharacter {

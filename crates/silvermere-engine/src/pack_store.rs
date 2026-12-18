@@ -7,7 +7,7 @@
 //! when the script puts the row, so the write behind rarely meets a refusal. Rows are copies,
 //! as `sm.saved`'s values are: changing one changes nothing until it's put.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::Value as Json;
@@ -190,7 +190,9 @@ type RowKey = (Option<AccountId>, Vec<KeyCell>);
 pub struct Store {
     pub def: Arc<StoreDef>,
     rows: BTreeMap<RowKey, Vec<Cell>>,
-    bytes: usize,
+    /// The bytes held, as the limits count them: the whole store's for a memory-level store
+    /// (`None`), each character's for a character-level one.
+    bytes: HashMap<Option<AccountId>, usize>,
 }
 
 impl Store {
@@ -198,7 +200,7 @@ impl Store {
         Self {
             def: Arc::new(def),
             rows: BTreeMap::new(),
-            bytes: 0,
+            bytes: HashMap::new(),
         }
     }
 
@@ -210,6 +212,11 @@ impl Store {
             .collect()
     }
 
+    fn add_bytes(&mut self, account: Option<AccountId>, add: usize, take: usize) {
+        let b = self.bytes.entry(account).or_default();
+        *b = (*b + add).saturating_sub(take);
+    }
+
     /// Puts a row read from the database (start, or a character's login); one already there
     /// for the same key stays, since it may hold a change not written yet.
     pub fn load(&mut self, account: Option<AccountId>, row: Vec<Cell>) {
@@ -217,7 +224,7 @@ impl Store {
         if self.rows.contains_key(&key) {
             return;
         }
-        self.bytes += row_size(&row);
+        self.add_bytes(account, row_size(&row), 0);
         self.rows.insert(key, row);
     }
 
@@ -237,15 +244,20 @@ impl Store {
         }
         let key = (account, self.row_key(&row));
         let old = self.rows.get(&key).map_or(0, |r| row_size(r));
-        let total = self.bytes - old + size;
+        let total = self.bytes(account) - old + size;
         if total > self.def.store_max {
+            let whose = if account.is_some() {
+                "the character's rows would take"
+            } else {
+                "the store would hold"
+            };
             return Err(format!(
-                "{}: the store would hold about {total} bytes, and the most is {} (scripts.tables.store_mb)",
+                "{}: {whose} about {total} bytes, and the most is {} (scripts.tables.store_mb)",
                 self.def.label(),
                 silvermere_script::saved::size_text(self.def.store_max)
             ));
         }
-        self.bytes = total;
+        self.add_bytes(account, size, old);
         self.rows.insert(key, row.clone());
         Ok(RowOp::Upsert(row))
     }
@@ -254,7 +266,7 @@ impl Store {
     /// no such row.
     pub fn delete(&mut self, account: Option<AccountId>, key: &[KeyCell]) -> Option<RowOp> {
         let row = self.rows.remove(&(account, key.to_vec()))?;
-        self.bytes -= row_size(&row);
+        self.add_bytes(account, 0, row_size(&row));
         Some(RowOp::Delete(key.iter().map(KeyCell::cell).collect()))
     }
 
@@ -269,8 +281,8 @@ impl Store {
             .map(|((_, k), r)| (k.as_slice(), r))
     }
 
-    /// Drops every row of `account` from memory (its character is gone, or left), without
-    /// writing anything.
+    /// Drops every row of `account` from memory (its character is gone), without writing
+    /// anything.
     pub fn forget(&mut self, account: AccountId) {
         let keys: Vec<RowKey> = self
             .rows
@@ -279,15 +291,15 @@ impl Store {
             .map(|(k, _)| k.clone())
             .collect();
         for k in keys {
-            if let Some(r) = self.rows.remove(&k) {
-                self.bytes -= row_size(&r);
-            }
+            self.rows.remove(&k);
         }
+        self.bytes.remove(&Some(account));
     }
 
-    /// The bytes the store holds, as the limits count them.
-    pub fn bytes(&self) -> usize {
-        self.bytes
+    /// The bytes `account`'s rows take (a memory-level store's with `None`), as the limits
+    /// count them.
+    pub fn bytes(&self, account: Option<AccountId>) -> usize {
+        self.bytes.get(&account).copied().unwrap_or(0)
     }
 }
 
@@ -295,10 +307,23 @@ fn row_size(row: &[Cell]) -> usize {
     row.iter().map(Cell::size).sum()
 }
 
+/// A character's rows of one store, as read at login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterRows {
+    pub pack: String,
+    pub store: String,
+    /// Every column's value in table order, the character column's included.
+    pub rows: Vec<Vec<Cell>>,
+}
+
 /// Every pack's stores, by pack and store name.
 #[derive(Debug, Clone, Default)]
 pub struct PackStores {
     stores: BTreeMap<(String, String), Store>,
+    /// The accounts whose character rows are in memory: loaded at their first login in this
+    /// run and kept, so memory, not a later read that may miss a change still being written,
+    /// is what the character's rows are from then on.
+    loaded: HashSet<AccountId>,
 }
 
 impl PackStores {
@@ -320,8 +345,40 @@ impl PackStores {
         self.stores.values().map(|s| &s.def)
     }
 
-    /// Drops `account`'s rows from every character-level store.
+    /// The character-level stores' definitions: what a login reads.
+    pub fn character_defs(&self) -> Vec<Arc<StoreDef>> {
+        self.defs()
+            .filter(|d| d.character.is_some())
+            .cloned()
+            .collect()
+    }
+
+    /// Takes a character's rows as read at login: only the first time in this run, since
+    /// after that memory has every change and the read may not.
+    pub fn load_character(&mut self, account: AccountId, read: Vec<CharacterRows>) {
+        if !self.loaded.insert(account) {
+            return;
+        }
+        for r in read {
+            if let Some(s) = self.get_mut(&r.pack, &r.store) {
+                for row in r.rows {
+                    s.load(Some(account), row);
+                }
+            }
+        }
+    }
+
+    /// Whether `account`'s character rows are in memory.
+    pub fn is_loaded(&self, account: AccountId) -> bool {
+        self.loaded.contains(&account)
+    }
+
+    /// Drops `account`'s rows from every character-level store: its character, or the
+    /// account, is deleted, and the database drops the rows with it. The account counts as
+    /// loaded from then on, so its next character starts with none, and a login read made
+    /// before the deletion can't bring the old rows back.
     pub fn forget(&mut self, account: AccountId) {
+        self.loaded.insert(account);
         for s in self.stores.values_mut() {
             if s.def.character.is_some() {
                 s.forget(account);
@@ -774,7 +831,7 @@ mod tests {
             Cell::Json(serde_json::json!("x".repeat(300))),
         ];
         assert!(s.put(a, big).unwrap_err().contains("row_kb"));
-        let before = s.bytes();
+        let before = s.bytes(a);
         let mut n = 0;
         let e = loop {
             n += 1;
@@ -790,7 +847,7 @@ mod tests {
             }
         };
         assert!(
-            e.contains("store_mb") && s.bytes() > before && s.bytes() <= 1000,
+            e.contains("store_mb") && s.bytes(a) > before && s.bytes(a) <= 1000,
             "{e}"
         );
     }

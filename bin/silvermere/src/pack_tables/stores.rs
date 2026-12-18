@@ -31,17 +31,16 @@ pub async fn load(db: &Db, packs: &[Manifest], cfg: &TablesCfg) -> anyhow::Resul
                     {
                         store.load(None, row);
                     }
-                    if store.bytes() > store.def.store_max {
+                    if store.bytes(None) > store.def.store_max {
                         anyhow::bail!(
                             "{at}: its rows take about {} bytes, more than scripts.tables.store_mb allows ({} MiB)",
-                            store.bytes(),
+                            store.bytes(None),
                             cfg.store_mb
                         );
                     }
                 }
-                LoadLevel::Character => anyhow::bail!(
-                    "{at}: character-level stores aren't built yet; they come next (load = \"memory\" for now)"
-                ),
+                // a character's rows load at its login (`character_rows`)
+                LoadLevel::Character => {}
             }
             stores.insert(store);
         }
@@ -171,7 +170,41 @@ async fn definition(
 }
 
 /// Every row of a memory-level store's table.
+/// A character's rows in every character-level store in `defs`, for its login.
+pub async fn character_rows(
+    db: &Db,
+    defs: &[std::sync::Arc<StoreDef>],
+    character: i64,
+) -> anyhow::Result<Vec<silvermere_engine::pack_store::CharacterRows>> {
+    let mut out = Vec::with_capacity(defs.len());
+    for def in defs {
+        let rows = rows_where(db, def, Some(character)).await.map_err(|e| {
+            anyhow::anyhow!(
+                "pack `{}`: store `{}`: reading a character's rows: {e}",
+                def.pack,
+                def.name
+            )
+        })?;
+        out.push(silvermere_engine::pack_store::CharacterRows {
+            pack: def.pack.clone(),
+            store: def.name.clone(),
+            rows,
+        });
+    }
+    Ok(out)
+}
+
+/// Every row of a memory-level store's table.
 async fn rows(db: &Db, def: &StoreDef) -> anyhow::Result<Vec<Vec<Cell>>> {
+    rows_where(db, def, None).await
+}
+
+/// The table's rows: every one, or `character`'s in a character-level store.
+async fn rows_where(
+    db: &Db,
+    def: &StoreDef,
+    character: Option<i64>,
+) -> anyhow::Result<Vec<Vec<Cell>>> {
     let ident = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
     let cols: Vec<String> = def
         .columns
@@ -186,15 +219,21 @@ async fn rows(db: &Db, def: &StoreDef) -> anyhow::Result<Vec<Vec<Cell>>> {
             format!("CAST({} AS {cast})", ident(&c.name))
         })
         .collect();
+    let filter = match (character, def.character) {
+        (Some(_), Some(c)) => format!(" WHERE {} = $1", ident(&def.columns[c].name)),
+        _ => String::new(),
+    };
     let sql = format!(
-        "SELECT {} FROM {}.{}",
+        "SELECT {} FROM {}.{}{filter}",
         cols.join(", "),
         ident(&def.schema),
         ident(&def.name)
     );
-    let found = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .fetch_all(&db.pool())
-        .await?;
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+    if let (Some(id), Some(_)) = (character, def.character) {
+        q = q.bind(id);
+    }
+    let found = q.fetch_all(&db.pool()).await?;
     let mut out = Vec::with_capacity(found.len());
     for r in found {
         let mut row = Vec::with_capacity(def.columns.len());

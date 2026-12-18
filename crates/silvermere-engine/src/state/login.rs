@@ -60,6 +60,9 @@ pub struct Login {
     /// The sysop's mute and jail on the account (a jail that has ended included, so the
     /// next entry lets the player out).
     pub sanctions: crate::moderation::Sanctions,
+    /// The character's rows in the packs' character-level stores (`sm.store`), read by the
+    /// gate; taken only at the account's first login in the run.
+    pub pack_rows: Vec<crate::pack_store::CharacterRows>,
 }
 
 /// The user behind `id` has logged in. The channel's game state is reset (`clear_player`,
@@ -92,6 +95,10 @@ pub fn logged_in(world: &mut World, id: SessionId, login: Login) {
     if let Some(evil) = login.evil_points {
         world.evil_points.entry(login.account.id).or_insert(evil);
     }
+    // the character's pack rows: the same rule, kept per account for the run
+    world
+        .pack_stores
+        .load_character(login.account.id, login.pack_rows);
     // T-075: the record the engine queued last for the account wins over the gate's
     // read, which may have come before the store wrote it. A queued record may have a
     // different first name from the gate's read, so its registry is not loaded yet.

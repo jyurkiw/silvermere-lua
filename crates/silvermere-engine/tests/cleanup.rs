@@ -329,6 +329,7 @@ impl Harness {
         self.handle(EngineInput::LoggedIn {
             id,
             login: Box::new(Login {
+                pack_rows: Vec::new(),
                 account: AccountRef {
                     id: Self::account(id),
                     username: name,
@@ -1305,6 +1306,7 @@ mod account_delete {
         h.handle(EngineInput::LoggedIn {
             id,
             login: Box::new(Login {
+                pack_rows: Vec::new(),
                 account: AccountRef {
                     id: account,
                     username: "Lars".into(),
