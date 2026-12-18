@@ -128,9 +128,32 @@ chain above. The steps are that doc's parts.
 from `spawns.list()`; **T-L2** in silvermere-tools, `smt mudplay-set` and `smt serve`
 read it after the definition pass.
 
+## Phase 10: quest support
+
+Designed in silvermere-modules' [quests.md](https://github.com/jyurkiw/silvermere-modules/blob/main/systems/quests/design/quests.md): an API for quest packs, not a quest engine.
+**Support work only**: the quests themselves (Captain Janus's series, Old Forde's athame) are
+pack work, designed with their zones, and wait on these steps. Each step ships with its book
+page, its skill section and copyable `mock_sm` tests. Cheaper models never touch
+silvermere-lua; the engine steps here are support work.
+
+| # | Where | What |
+|---|---|---|
+| Q1 | silvermere-modules `systems/quest_tracker` | The tracker system pack: `kill` / `kill_named` objectives, progress lines, `QUESTS`, storage in `sm.saved` behind one interface. Credit is the killer alone until E6 |
+| Q2 | silvermere-modules `commons` | `commons.quests.hand_in`: the classic check-take-give answer, written as stock clause lines |
+| E5 | silvermere-lua, [#93](https://github.com/jyurkiw/silvermere-lua/issues/93) | `sm.define.trainer` (class, levels, markup, optional `refuse`), given to rooms with `trainer =`. Pack classes get a way to level 11 |
+| Q3 | silvermere-modules `commons` | `trainer =` in `commons.rooms` specs |
+| E6 | silvermere-lua, [#94](https://github.com/jyurkiw/silvermere-lua/issues/94) | `p:group()` from Lua |
+| Q4 | silvermere-modules `systems/quest_tracker` | Group credit, through each quest's `credit` function |
+| Q5 | silvermere-modules `systems/quest_tracker` | `carry` and `visit` objectives |
+| Q6 | silvermere-modules `systems/quest_tracker` | The tracker's storage moves to a pack tables store (after T7) |
+
+Pack work after it: Janus's leg 1 (after Q1), Old Forde's quest (after his pack and Q2).
+
 ## Order
 
 E1 → E2 → D1 → D2 → E4 → D3 (screen) → E3 → D3 (file) → D4 → verify in game → D6 docs → War Mage feeds (merged and working: blocks everything after) → B1 → B2 →
 Armsman feeds → M1 → M2 → M3 → M4 → M5 → F1 → F2 → F3 → phase 8 (debug log on pack files, file output by default) → the survey's gaps one at a time (D5 once the spawn hooks exist).
 
 Pack tables (phase 9) runs on its own: T-L1 → T-L2 any time; T0 → T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 (after #88) → T11 → T12.
+
+Quest support (phase 10) runs on its own too: Q1 → Q2 → E5 → Q3 → E6 → Q4 → Q5; Q6 after T7.
