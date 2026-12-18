@@ -101,6 +101,7 @@ sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, exp = 30, ma
 - **The kinds:**
   - **Items:** the fields are `name`, `desc` (up to 6 lines), `cost`, `currency` (`Copper`, `Silver`, `Gold`, `Platinum` or `Runic`: what `cost` is in), `weapon_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `strreq`, `weight`, `limit`, `ac`, `dr`, `classes` and `abilities`.
   - **Spells:** a new spell needs `like`. The fields are `name` (up to 29 characters), `short` (the command word, up to 5), `desc` (up to 2 lines of 50), `level`, `mana`, `energy`, `diff`, `duration` (rounds), `minval`, `maxval`, `levelcap`, `magery`, `magelvl`, `msgnum` (the cast texts' message) and `abilities`.
+    - **`element`**: `Cold`, `Hot`, `Stone`, `Lightning`, `Normal`, `Water` or `Poison`; what resists the spell. Cure Poison ends a lasting spell whose element is Poison.
     - The school and its level: `magery` (`None`, `Mage`, `Priest`, `Druid`, `Bard`, `Kai` or `Monster`) and `magelvl`, or both in one as a class writes them, `magic = 'Mage-1'`.
     - **The Monster school** (`magic = 'Mon-0'`, or `magery = 'Monster'`/`'Mon'`) is for spells only monsters cast. Stock MajorMUD files those under Mage (or None) level 0, which puts them in the Mage spells; `Mon-0` keeps them out of every player collection. No class may have the Monster school, so no player can learn, train, read from a scroll, be given (Give Spell, from an item or a text script) or cast a Monster spell. A given `abilities` list replaces the copied spell's whole list; `{}` clears it. A lasting spell holds its slot only through an effect ability: a buff whose work is all in scripts can carry `Dodge` with a value range of 0. The ending line is the `DescMsg` message's first text.
   - **Shops:** `items` are added to the shop's free slots. A changed shop keeps its stock; a new shop (`like`) starts empty.
@@ -229,6 +230,7 @@ sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, maxhp = 38,
 - **`energy`** (required) is what one blow costs, out of the monster's `energy` a round.
 - **`min`, `max`** are the damage range (0 by default), and **`accuracy`** its accuracy (0).
 - **`hitmsg`, `defmsg`, `missmsg`** name messages (`sm.define.message`, or stock ones) for a hit, a blow armour deflects or the player dodges, and a miss. Without them the game uses its own wording. A hit message's first text goes to the player (`%s` the monster, `%d` the damage), its second to the room (`%s` the monster, `%s` the player, `%s` the damage).
+- **`hitspell`** names a spell cast at the player on every hit of this attack that does damage (stock poisoned bites work this way), stock or a script's (`sm.id.spell('...')`). It's cast as any monster spell is: the player's magic resistance and items that negate it can stop it. For a spell that only goes off sometimes, give the monster a second attack, alike but with the `hitspell`, and split `pct` between them: `{ pct = 90, ... }, { pct = 10, ..., hitspell = ... }`.
 - **`kind`** is `normal`, the default and the only kind for now: spell and rob attacks are refused.
 
 **Spells.** A monster casts spells as a stock one does: after its combat rounds, as it spawns and as it dies.
@@ -249,7 +251,20 @@ sm.define.monster{ id = 'orc_shaman', name = 'orc shaman', level = 6, maxhp = 40
 - A spell named is a stock one or one a script defines, before or after the monster (`sm.id.spell('...')`).
 - A spell only monsters cast belongs to the **Monster school**: `magic = 'Mon-0'` in its definition ([Definitions](#definitions)). Monsters cast spells of any school.
 
-Random-event text and groups aren't supported yet: a definition that gives them (`randtext`, `group`, `grouprole`, `maxfollow`) is refused with a clear error, not silently cut down. `arrivemsg`, `deathmsg`, `talktext` and `namelist` name records a script defines (`sm.id.message('...')`, `sm.id.text('...')`), before or after their definitions, or stock ones.
+**Groups.** Monsters of one `group` move together behind a leader, as stock ones do:
+
+```lua
+sm.define.monster{ id = 'toad_warden', ..., group = 100, grouprole = 'Leader', maxfollow = 4 }
+sm.define.monster{ id = 'tame_toad', ..., group = 100, grouprole = 'Follower', maxfollow = 4 }
+```
+
+- **`grouprole`**: `Solo` (the default), `Leader`, `Follower` or `Stationary` (never wanders). A leader or follower needs `group`.
+- **`group`**: the number a leader and its followers share, 1 to 32767. Stock monsters use 0 to 27: give a pack's groups numbers well above that (100 and up), or stock monsters of that group will join yours.
+- **What the engine does:** a follower stays where it is while a leader of its group is in the room; a leader that wanders takes followers of its group in its room along, up to `maxfollow`. A leader waits for a higher-level leader of its group too.
+- **Give the followers the leader's `maxfollow`.** As in the original, after the first follower moves the limit is read from that follower's `maxfollow`, not the leader's: followers with `maxfollow = 0` (as most stock ones have) let only one of them follow.
+- **Spawning together:** followers only follow from the room their leader is in, so spawn them in one room, a lair or a list (`commons.rooms`' `lair`).
+
+Random-event text isn't supported yet: a definition that gives `randtext` is refused with a clear error, not silently cut down. `arrivemsg`, `deathmsg`, `talktext` and `namelist` name records a script defines (`sm.id.message('...')`, `sm.id.text('...')`), before or after their definitions, or stock ones.
 
 A script's monster is in the world, not the database: its count alive and last kill time aren't saved, and start fresh each time the server starts. Remove the pack and the kind is gone at the next start.
 

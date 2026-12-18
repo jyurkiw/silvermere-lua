@@ -5,9 +5,9 @@ use silvermere_script::define::{
 };
 use silvermere_script::{IdLock, Kind, load_sources};
 use silvermere_types::enums::{
-    Ability, Alignment, ArmourType, Currency, Element, Gender, ItemType, Magery, MonsterAttackType,
-    MonsterType, ResistMode, ResistStat, ShopType, SpellTarget, SpellType, WeaponClass, WeaponType,
-    WornLocation,
+    Ability, Alignment, ArmourType, Currency, Element, Gender, GroupRole, ItemType, Magery,
+    MonsterAttackType, MonsterType, ResistMode, ResistStat, ShopType, SpellTarget, SpellType,
+    WeaponClass, WeaponType, WornLocation,
 };
 use silvermere_types::flags::SpellFlags;
 use silvermere_types::ids::{
@@ -707,6 +707,49 @@ fn a_monster_casts_spells_scripts_define() {
     );
 }
 
+/// A leader and its followers share a group; an attack's hit spell is cast on a damaging hit.
+#[test]
+fn monster_groups_and_hit_spells_scripts_define() {
+    let mut w = world();
+    let (d, lock) = define(
+        &w,
+        IdLock::default(),
+        r#"
+        sm.define.monster{ id = 'warden', name = 'toad warden', level = 5, maxhp = 50,
+          group = 100, grouprole = 'Leader', maxfollow = 4 }
+        sm.define.monster{ id = 'toad', name = 'tame toad', level = 2, maxhp = 20,
+          group = 100, grouprole = 'follower', maxfollow = 4,
+          attacks = {
+            { pct = 90, min = 2, max = 6, energy = 1000 },
+            { pct = 10, min = 2, max = 6, energy = 1000, hitspell = sm.id.spell('venom') },
+          } }
+        sm.define.spell{ id = 'venom', like = sm.stock.spell('blur'), name = 'toad venom',
+          magic = 'Mon-0', element = 'poison' }
+        "#,
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    let venom = lock.get(Kind::Spell, "venom").unwrap() as i16;
+    let warden = w.monsters.iter().find(|m| m.name == "toad warden").unwrap();
+    assert_eq!(
+        (warden.group, warden.grouprole, warden.maxfollow),
+        (100, GroupRole::Leader, 4)
+    );
+    let toad = w.monsters.iter().find(|m| m.name == "tame toad").unwrap();
+    assert_eq!(
+        (toad.group, toad.grouprole, toad.maxfollow),
+        (100, GroupRole::Follower, 4)
+    );
+    let v = w
+        .spells
+        .iter()
+        .find(|s| s.number == SpellNo(venom))
+        .unwrap();
+    assert_eq!(v.element, Element::Poison);
+    let hits: Vec<_> = toad.attacks.iter().map(|a| (a.pct, a.hitspell.0)).collect();
+    assert_eq!(hits, [(90, 0), (100, venom), (0, 0), (0, 0), (0, 0)]);
+}
+
 /// The Monster school is for spells only: no class may have it, and a spell gives its school
 /// one way.
 #[test]
@@ -722,6 +765,10 @@ fn the_monster_school_is_for_spells_only() {
         (
             "sm.define.spell{ id = 'x', like = 129, magic = 'Mon-0', magery = 'Mage' }".into(),
             "give `magic`, or `magery` and `magelvl`, not both",
+        ),
+        (
+            "sm.define.spell{ id = 'x', like = 129, element = 'acid' }".into(),
+            "unknown element `acid`",
         ),
         (
             "sm.define.spell{ id = 'x', like = 129, magic = 'Mon-9' }".into(),
@@ -895,8 +942,24 @@ fn bad_monsters_are_refused_with_the_reason() {
             "weapon = 4444: no such item",
         ),
         (
-            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, group = 1 }",
-            "`group` isn't supported yet",
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, randtext = 1 }",
+            "`randtext` isn't supported yet",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, grouprole = 'boss' }",
+            "unknown grouprole `boss` (Solo, Leader, Follower, Stationary)",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, grouprole = 'leader' }",
+            "a leader or follower needs `group`",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, group = 100, maxfollow = 4 }",
+            "`maxfollow` is for a leader and its followers",
+        ),
+        (
+            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, attacks = { { pct = 100, energy = 500, hitspell = 4444 } } }",
+            "hitspell = 4444: no such spell",
         ),
         (
             "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, spells = { { pct = 5 } } }",

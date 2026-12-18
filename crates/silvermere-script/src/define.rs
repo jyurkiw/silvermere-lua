@@ -13,8 +13,8 @@ use std::rc::Rc;
 
 use mlua::{Lua, Table, Value};
 use silvermere_types::enums::{
-    Ability, Alignment, ArmourType, Currency, ExitType, GangHouse, Gender, GroupRole, Magery,
-    MonsterAttackType, MonsterType, RoomType, WeaponClass, WeaponType,
+    Ability, Alignment, ArmourType, Currency, Element, ExitType, GangHouse, Gender, GroupRole,
+    Magery, MonsterAttackType, MonsterType, RoomType, WeaponClass, WeaponType,
 };
 use silvermere_types::flags::{ExitFlags, RoomFlags};
 use silvermere_types::ids::{
@@ -215,6 +215,8 @@ pub struct SpellDef {
     /// The cast texts' message record.
     pub msgnum: Option<i64>,
     pub abilities: Option<Vec<(Ability, i16)>>,
+    /// Its element: what resists it, and Poison for a spell Cure Poison ends.
+    pub element: Option<Element>,
 }
 
 /// `sm.define.monster`: a new monster kind, built from scratch (every field not given takes
@@ -261,6 +263,11 @@ pub struct MonsterDef {
     pub spells: Vec<(i32, u8, u8)>,
     pub createspell: i32,
     pub deathspell: i32,
+    /// Its group (monsters of one group follow its leaders), role in it, and how many
+    /// followers a leader takes along.
+    pub group: i16,
+    pub grouprole: GroupRole,
+    pub maxfollow: u8,
 }
 
 /// One of a defined monster's attacks: a normal (weapon) attack.
@@ -276,6 +283,8 @@ pub struct MonsterAttackDef {
     pub hitmsg: i32,
     pub defmsg: i32,
     pub missmsg: i32,
+    /// The spell cast at the player on each hit that does damage; 0: none.
+    pub hitspell: i32,
 }
 
 /// A monster description's longest line, and its most lines.
@@ -1239,6 +1248,15 @@ impl Collector {
         {
             return Err(err(w, "a description line is at most 50 characters"));
         }
+        let element = match opt::<String>(t, w, "element")? {
+            None => None,
+            Some(s) => Some(by_loose_name(Element::ALL, &s).ok_or_else(|| {
+                err(
+                    w,
+                    format!("unknown element `{s}` ({})", names_of(Element::ALL)),
+                )
+            })?),
+        };
         let mut magery = match opt::<String>(t, w, "magery")? {
             None => None,
             Some(s) => {
@@ -1286,6 +1304,7 @@ impl Collector {
             magelvl,
             msgnum: opt(t, w, "msgnum")?,
             abilities,
+            element,
             target,
         };
         if def.mana.is_some_and(|m| m < 0) {
@@ -1378,6 +1397,7 @@ impl Collector {
                 hitmsg: self.attack_message(&a, &at, "hitmsg")?,
                 defmsg: self.attack_message(&a, &at, "defmsg")?,
                 missmsg: self.attack_message(&a, &at, "missmsg")?,
+                hitspell: self.monster_ref(&a, &at, "hitspell", Kind::Spell)?,
             });
         }
         if out.len() > silvermere_types::NMONATTACKS {
@@ -1486,10 +1506,8 @@ impl Collector {
             unreachable!("only `id` reaches here");
         };
         // the parts of a monster later steps add: refused clearly, not dropped
-        for key in ["group", "grouprole", "maxfollow", "randtext"] {
-            if opt::<Value>(t, w, key)?.is_some() {
-                return Err(err(w, format!("`{key}` isn't supported yet")));
-            }
+        if opt::<Value>(t, w, "randtext")?.is_some() {
+            return Err(err(w, "`randtext` isn't supported yet"));
         }
         let name: String = opt(t, w, "name")?.ok_or_else(|| err(w, "a monster needs a `name`"))?;
         if name.trim().is_empty() || name.len() > 29 {
@@ -1559,6 +1577,26 @@ impl Collector {
         if !(1..=i64::from(i16::MAX)).contains(&maxhp) {
             return Err(err(w, format!("`maxhp` is 1 to {}, not {maxhp}", i16::MAX)));
         }
+        let grouprole = match opt::<String>(t, w, "grouprole")? {
+            None => GroupRole::Solo,
+            Some(s) => by_loose_name(GroupRole::ALL, &s).ok_or_else(|| {
+                err(
+                    w,
+                    format!("unknown grouprole `{s}` ({})", names_of(GroupRole::ALL)),
+                )
+            })?,
+        };
+        let group: i16 = ranged(t, w, "group", 0, i64::from(i16::MAX), 0)?;
+        let maxfollow: u8 = ranged(t, w, "maxfollow", 0, 255, 0)?;
+        if matches!(grouprole, GroupRole::Leader | GroupRole::Follower) && group == 0 {
+            return Err(err(
+                w,
+                "a leader or follower needs `group`, the number its group shares",
+            ));
+        }
+        if maxfollow > 0 && !matches!(grouprole, GroupRole::Leader | GroupRole::Follower) {
+            return Err(err(w, "`maxfollow` is for a leader and its followers"));
+        }
         let item = |key: &str| -> mlua::Result<i32> {
             let v: i32 = self.reference(t, w, key, Kind::Item)?.unwrap_or(0);
             Ok(v)
@@ -1600,6 +1638,9 @@ impl Collector {
             spells: self.monster_spells(t, w, level)?,
             createspell: self.monster_ref(t, w, "createspell", Kind::Spell)?,
             deathspell: self.monster_ref(t, w, "deathspell", Kind::Spell)?,
+            group,
+            grouprole,
+            maxfollow,
         };
         self.tags(t, w, Kind::Monster, number)?;
         self.0.borrow_mut().defs.monsters.push(def);
@@ -2569,6 +2610,9 @@ impl Definitions {
             if let Some(m) = d.msgnum {
                 rec.msgnum = MessageNo(m as i32);
             }
+            if let Some(e) = d.element {
+                rec.element = e;
+            }
             if let Some(list) = &d.abilities {
                 rec.abilities = [(Ability::None, 0); silvermere_types::NRECABILS];
                 if let Err(e) = set_abilities(&mut rec.abilities, list) {
@@ -2641,6 +2685,9 @@ impl Definitions {
                     level,
                 };
             }
+            rec.group = m.group;
+            rec.grouprole = m.grouprole;
+            rec.maxfollow = m.maxfollow;
             rec.createspell = SpellNo(m.createspell as i16);
             rec.deathspell = SpellNo(m.deathspell as i16);
             for (key, spell) in m
@@ -2648,6 +2695,7 @@ impl Definitions {
                 .iter()
                 .map(|s| ("a spell", s.0))
                 .chain([("createspell", m.createspell), ("deathspell", m.deathspell)])
+                .chain(m.attacks.iter().map(|a| ("hitspell", a.hitspell)))
             {
                 if spell != 0 && !w.spells.iter().any(|x| i32::from(x.number.0) == spell) {
                     problems.push(format!("monster {n}: {key} {spell} is not in the world"));
@@ -2667,7 +2715,7 @@ impl Definitions {
                     defmsg: MessageNo(a.defmsg),
                     missmsg: MessageNo(a.missmsg),
                     energy: a.energy,
-                    hitspell: SpellNo(0),
+                    hitspell: SpellNo(a.hitspell as i16),
                 };
             }
             if let Err(e) = set_abilities(&mut rec.abilities, &m.abilities) {
