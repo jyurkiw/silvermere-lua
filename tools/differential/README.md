@@ -272,7 +272,7 @@ cleanup. Most play as the BBS sysop's character Sysadm and set the stage with th
 sysop commands (TWEAK, SUMMON, EXPRESS_TRAIN, MONSTER), which need `CODEC_OF_TWINKS=78` on the
 original (opt-in: `STAGE_CODEC_OF_TWINKS=78` for `vendor/test/stage.sh`, or
 `docker run -e CODEC_OF_TWINKS=78` for the image) and the DEBUG grant on silvermere; preparation and pass criteria are in
-[`docs/testing.md`](../../docs/testing.md#layer-4-the-m4-differential-group).
+[`docs/testing.md`](../../docs/testing.md#tests-that-need-the-original-game).
 
 - `--world-json DIR` (or `$SILVERMERE_WORLD_JSON`): the classifier gets the game-data patterns
   (room titles, monster and weapon texts, the generated spell families, every WCCMSG text) from
