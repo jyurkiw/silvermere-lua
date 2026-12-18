@@ -1,7 +1,8 @@
 //! Unpacking a pack from a repository's `.tar.gz`, safely.
 //!
-//! Only `.lua` files, `pack.toml` and text files (README, LICENSE, `.md`, `.txt`) are
-//! kept; anything else in the folder is left out. A path that would climb out of the pack's
+//! Only `.lua` files, `pack.toml`, the pack's migrations (`.sql` files under `migrations/`)
+//! and text files (README, LICENSE, `.md`, `.txt`) are kept; anything else in the folder is
+//! left out. A path that would climb out of the pack's
 //! folder stops the unpacking. The archive's top folder (`repo-v1.2.0/`) is dropped, and
 //! with a `:folder` only that folder is kept.
 //!
@@ -38,11 +39,13 @@ pub enum ArchiveError {
     NoFolder(String),
 }
 
-/// Whether a file of a pack is kept: scripts, the manifest and text.
+/// Whether a file of a pack is kept: scripts, the manifest, migrations and text.
 pub fn kept(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let upper = name.to_ascii_uppercase();
     name.ends_with(".lua")
+        // the pack's tables (docs/pack-tables.md): migrations/<database>/NNNN_name.sql
+        || (path.starts_with("migrations/") && name.ends_with(".sql"))
         || name == "pack.toml"
         || name.ends_with(".md")
         || name.ends_with(".txt")
@@ -321,10 +324,22 @@ pub(crate) mod tests {
             "readme.md",
             "LICENSE-MIT",
             "notes.txt",
+            "migrations/postgres/0001_tables.sql",
+            "migrations/sqlite/0001_tables.sql",
         ] {
             assert!(kept(p), "{p}");
         }
-        for p in ["a.rs", "Cargo.toml", "art.png", "run.sh", "a.lua.bak"] {
+        // SQL is kept only as the pack's migrations
+        for p in [
+            "a.rs",
+            "Cargo.toml",
+            "art.png",
+            "run.sh",
+            "a.lua.bak",
+            "dump.sql",
+            "tests/seed.sql",
+            "migrations/postgres/notes.bak",
+        ] {
             assert!(!kept(p), "{p}");
         }
     }
