@@ -560,7 +560,33 @@ function sm.spawn(spec)
   if n == nil then return nil end
   return monster(n)
 end
-function Player.give(p, item) return op('give_item', rawget(p, 'id'), item) end
+-- an item number, or coins: p:give{ gold = 5, silver = 2 }
+local COINS = { copper = 1, silver = 2, gold = 3, platinum = 4, runic = 5 }
+function Player.give(p, what)
+  if type(what) ~= 'table' then return op('give_item', rawget(p, 'id'), what) end
+  local n = { 0, 0, 0, 0, 0 }
+  for k, v in pairs(what) do
+    local i = COINS[k]
+    if i == nil or math.type(v) ~= 'integer' or v < 0 then
+      error('p:give{ copper/silver/gold/platinum/runic = whole number, 0 or more }', 2)
+    end
+    n[i] = v
+  end
+  return op('give_coins', rawget(p, 'id'), n[1], n[2], n[3], n[4], n[5])
+end
+-- takes up to `count` copies (1 if left out) of an item the player carries: how many it took
+function Player.take(p, item, count)
+  count = count or 1
+  if math.type(item) ~= 'integer' or math.type(count) ~= 'integer' or count < 0 then
+    error('p:take(item number, count: whole number, 0 or more)', 2)
+  end
+  return op('take_item', rawget(p, 'id'), item, count)
+end
+-- experience, as a kill gives it: the gain line, the gang's share and the training cap
+function Player.add_exp(p, amount)
+  if math.type(amount) ~= 'integer' or amount < 0 then error('p:add_exp(whole number, 0 or more)', 2) end
+  return op('add_exp', rawget(p, 'id'), amount)
+end
 
 -- rooms by map and room number (design/rooms.md)
 sm.room = {}
@@ -1103,6 +1129,73 @@ fn coloured_text(colour: Option<&str>, text: String) -> Result<Msg, String> {
     })
 }
 
+/// `p:give{ gold = 5, ... }`: `amounts` is copper, silver, gold, platinum, runic. The purse
+/// takes what the player can carry, the dearest coins first, as GET would let them pick up;
+/// the rest is left on the floor of their room. `'pack'` when all of it went in the purse,
+/// `'floor'` when some lies on the floor, `'none'` for a player who left.
+fn give_coins(w: &mut World, id: SessionId, amounts: [u32; 5]) -> &'static str {
+    use silvermere_types::enums::Currency;
+    let order = [
+        (Currency::Runic, amounts[4]),
+        (Currency::Platinum, amounts[3]),
+        (Currency::Gold, amounts[2]),
+        (Currency::Silver, amounts[1]),
+        (Currency::Copper, amounts[0]),
+    ];
+    let Some(plr) = w.session(id).and_then(|s| s.player()) else {
+        return "none";
+    };
+    let maxwgt = i64::from(crate::items::inventory::max_weight(w, plr));
+    let room = silvermere_types::ids::RoomKey {
+        map: plr.map,
+        room: plr.room,
+    };
+    // with no floor to leave them on, the purse takes them all rather than lose them
+    let has_floor = w.room_state.contains_key(&room);
+    let mut floor = silvermere_types::records::Coins::default();
+    let Some(plr) = w.session_mut(id).and_then(|s| s.character.as_mut()) else {
+        return "none";
+    };
+    for (cur, amount) in order {
+        if amount == 0 {
+            continue;
+        }
+        // three coins of a type weigh a unit: the most that fit in the units left
+        let spare = maxwgt
+            - i64::from(plr.wgt)
+            - i64::from(silvermere_rules::economy::coin_weight(plr.coins));
+        let have = i64::from(*crate::commands::inventory::coin_mut(&mut plr.coins, cur));
+        let fits = if has_floor {
+            (3 * (have / 3 + spare) + 2 - have).clamp(0, i64::from(amount)) as u32
+        } else {
+            amount
+        };
+        let purse = crate::commands::inventory::coin_mut(&mut plr.coins, cur);
+        *purse = purse.saturating_add(fits);
+        *crate::commands::inventory::coin_mut(&mut floor, cur) = amount - fits;
+    }
+    crate::items::inventory::update_encumbrance(w, id);
+    crate::items::equip::recalc(w, id);
+    if floor == silvermere_types::records::Coins::default() {
+        return "pack";
+    }
+    if let Some(rs) = w.room_state.get_mut(&room) {
+        for cur in [
+            Currency::Copper,
+            Currency::Silver,
+            Currency::Gold,
+            Currency::Platinum,
+            Currency::Runic,
+        ] {
+            let n = *crate::commands::inventory::coin_mut(&mut floor, cur);
+            let pile = crate::commands::inventory::coin_mut(&mut rs.coins, cur);
+            *pile = pile.saturating_add(n);
+        }
+    }
+    crate::items::room_items::mark_changed(w, room);
+    "floor"
+}
+
 fn tier_needed(op: &str) -> Tier {
     match op {
         "player_get" | "players" | "tell" | "say_room" | "saved_get" | "saved_keys"
@@ -1114,7 +1207,7 @@ fn tier_needed(op: &str) -> Tier {
         | "knock_down" | "stun" | "queue_counter" | "script_tier" | "after_blow"
         | "script_warn" | "debug_write" | "now" | "store_get" | "store_rows" => Tier::Blow,
         "spell_get" | "item_available" | "spell_rounds" | "monster_resist" | "book" => Tier::Blow,
-        "give_item" | "drop_item" => Tier::Action,
+        "give_item" | "give_coins" | "take_item" | "drop_item" | "add_exp" => Tier::Action,
         "monster_heal" | "monster_walk" | "player_walk" | "player_heal" | "add_mana" | "spend_mana"
         | "monster_add_spell" => Tier::Action,
         "damage" | "extra_blow" => Tier::Action,
@@ -1572,6 +1665,45 @@ impl Host for EngineHost<'_> {
                     crate::items::room_items::add_item_to_room(w, r, item, false, charges).is_some()
                 });
                 if placed { "floor" } else { "none" }.into_lua_multi(lua)
+            }
+            "take_item" => {
+                let id = session_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                let count: i64 = arg(lua, &args, 2, op)?;
+                let Ok(item) = i32::try_from(n).map(silvermere_types::ids::ItemNo) else {
+                    return 0.into_lua_multi(lua);
+                };
+                let mut taken = 0i64;
+                while taken < count
+                    && crate::items::inventory::remove_item_from_inventory(w, id, item).is_some()
+                {
+                    taken += 1;
+                }
+                if taken > 0 {
+                    crate::items::inventory::update_encumbrance(w, id);
+                    crate::items::equip::recalc(w, id);
+                }
+                taken.into_lua_multi(lua)
+            }
+            "give_coins" => {
+                let id = session_arg(lua, &args, op)?;
+                let mut amounts = [0u32; 5];
+                for (i, a) in amounts.iter_mut().enumerate() {
+                    let n: i64 = arg(lua, &args, i + 1, op)?;
+                    *a = u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+                }
+                give_coins(w, id, amounts).into_lua_multi(lua)
+            }
+            "add_exp" => {
+                let id = session_arg(lua, &args, op)?;
+                let amount: i64 = arg(lua, &args, 1, op)?;
+                let amount = i32::try_from(amount.max(0)).unwrap_or(i32::MAX);
+                if w.session(id).and_then(|s| s.player()).is_none() {
+                    return false.into_lua_multi(lua);
+                }
+                crate::progression::add_experience(w, id, amount, true)
+                    .added
+                    .into_lua_multi(lua)
             }
             "drop_item" => {
                 let mon = monster_arg(lua, &args, op)?;
@@ -2328,6 +2460,7 @@ fn monster_field(
         "dr" => int(i64::from(m.dr)),
         "map" => int(i64::from(m.map.0)),
         "room" => int(i64::from(m.room.0)),
+        "spawn_room" => int(i64::from(m.genroom.0)),
         "pinned" => w.active_monsters.is_pinned(m.number).into_lua(lua),
         // the hours its kind waits to come back after a kill (0: no wait), for packs that
         // treat a boss apart

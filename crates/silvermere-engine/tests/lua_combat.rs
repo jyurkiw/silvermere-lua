@@ -905,3 +905,28 @@ fn a_monsters_respawn_wait_can_be_read() {
     assert_eq!(read(&mut w), 24);
     lua::stop();
 }
+
+/// `m.spawn_room` is the room on its map the monster was generated in, wherever it is now.
+#[test]
+fn a_monsters_spawn_room_can_be_read() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('home', function(p, m) return { m.spawn_room, m.room } end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let read = |w: &mut World| -> (i64, i64) {
+        let r = fire_with(w, "home", Tier::Blow, k, rat);
+        let Value::Table(t) = &r[0] else {
+            panic!("{r:?}")
+        };
+        (t.get(1).unwrap(), t.get(2).unwrap())
+    };
+    let arena = i64::from(ARENA);
+    assert_eq!(read(&mut w), (arena, arena));
+    // it wanders off: the room it came from stays
+    w.active_monsters.peek_mut(rat).unwrap().room = silvermere_types::ids::RoomId(ARENA + 1);
+    assert_eq!(read(&mut w), (arena, arena + 1));
+    lua::stop();
+}
