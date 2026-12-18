@@ -560,6 +560,12 @@ function sm.spawn(spec)
   if n == nil then return nil end
   return monster(n)
 end
+-- the player's group as PARTY counts it, leader first; the player alone when not grouped
+function Player.group(p)
+  local out = {}
+  for i, id in ipairs(op('player_group', rawget(p, 'id'))) do out[i] = player(id) end
+  return out
+end
 -- an item number, or coins: p:give{ gold = 5, silver = 2 }
 local COINS = { copper = 1, silver = 2, gold = 3, platinum = 4, runic = 5 }
 function Player.give(p, what)
@@ -1196,9 +1202,42 @@ fn give_coins(w: &mut World, id: SessionId, amounts: [u32; 5]) -> &'static str {
     "floor"
 }
 
+/// The players in `id`'s group, as PARTY counts them, leader first: the leader, then each
+/// player on the leader's list who follows them (an invitation not taken up isn't a member),
+/// in slot order. Only players in the game. `id` alone when not grouped; empty when `id`
+/// isn't in the game.
+fn player_group(w: &World, id: SessionId) -> Vec<SessionId> {
+    let in_game = |s: SessionId| w.session(s).and_then(|x| x.player()).is_some() && w.is_in_game(s);
+    if !in_game(id) {
+        return Vec::new();
+    }
+    let leader = w
+        .session(id)
+        .and_then(|s| s.party.leader)
+        .filter(|&l| in_game(l))
+        .unwrap_or(id);
+    let mut out = vec![leader];
+    if let Some(s) = w.session(leader) {
+        for m in s.party.members() {
+            if m != leader
+                && in_game(m)
+                && crate::party::same_party(w, leader, m)
+                && !out.contains(&m)
+            {
+                out.push(m);
+            }
+        }
+    }
+    // a follower whose leader's list has lost them still travels with the group
+    if !out.contains(&id) {
+        out.push(id);
+    }
+    out
+}
+
 fn tier_needed(op: &str) -> Tier {
     match op {
-        "player_get" | "players" | "tell" | "say_room" | "saved_get" | "saved_keys"
+        "player_get" | "players" | "player_group" | "tell" | "say_room" | "saved_get" | "saved_keys"
         | "saved_world_get" | "saved_world_keys" | "wearing" | "carried"
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
         | "monster_owner" | "player_pets" | "monster_target" | "monster_bonus"
@@ -1297,6 +1336,14 @@ impl Host for EngineHost<'_> {
                     .map(|id| i64::from(id.0))
                     .collect();
                 ids.into_lua_multi(lua)
+            }
+            "player_group" => {
+                let id = session_arg(lua, &args, op)?;
+                player_group(w, id)
+                    .into_iter()
+                    .map(|m| i64::from(m.0))
+                    .collect::<Vec<_>>()
+                    .into_lua_multi(lua)
             }
             "tell" => {
                 let id = session_arg(lua, &args, op)?;

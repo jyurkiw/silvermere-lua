@@ -71,6 +71,7 @@ mod lua_kai;
 mod lua_loot;
 mod lua_monsters;
 mod lua_movement;
+mod lua_party;
 mod lua_pets;
 mod lua_rolls;
 mod lua_rooms;

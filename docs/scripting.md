@@ -500,6 +500,7 @@ A clause that returns `false` stops the line, as a failed check does.
     - `p:take(item, n)`: takes up to `n` copies (1 when left out) of an item the player carries, from the pack, then the key ring, as dropping it would: a worn or wielded item with no copy left comes off. Returns how many it took. An Action-tier call.
     - `p:add_exp(n)`: experience, as a kill gives it: the `You gain N experience.` line, the gang's share, and the training cap (a player who must train first gets nothing, and the stock line saying so). Returns `true` if it was given. An Action-tier call.
     - `p:monsters_here()`: monster handles for the player's room.
+    - `p:group()`: the players in the player's group as PARTY counts it, leader first: the leader, then each player who follows them (an invitation not taken up isn't membership). The player alone when not grouped. Each is a player handle, so a pack keeps those in the room with `m.map` and `m.room`.
     - `p:pets()`: handles for the monsters the player owns ([below](#owned-monsters)).
     - `p:has_spell(n)`: the rounds lasting spell `n` has left on the player, or nil.
     - `p:add_mana(n)`: mana back, never above the most. Returns what was given. An Action-tier call.
