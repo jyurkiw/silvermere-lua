@@ -18,6 +18,7 @@
 //! - [`stock`]: the stock distribution, downloaded once, checked and unpacked (T-120).
 //! - [`fixtures`]: the engine tests' fight and casting worlds, for script packs' tests.
 //! - [`world_cache`]: the world a server reads from a template database, read once (T-147).
+//! - [`pack_stores`]: a pack's stores (`sm.store`) from its manifest and migrations, no database.
 
 #![forbid(unsafe_code)]
 
@@ -27,6 +28,7 @@ pub mod client;
 pub mod clock;
 pub mod fixtures;
 pub mod normalise;
+pub mod pack_stores;
 pub mod patterns;
 pub mod rng;
 pub mod scripted;

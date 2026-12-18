@@ -16,6 +16,7 @@ workspace = true
 silvermere-engine.workspace = true
 silvermere-net.workspace = true
 silvermere-rules.workspace = true
+silvermere-script.workspace = true
 silvermere-text.workspace = true
 silvermere-types.workspace = true
 fancy-regex.workspace = true
