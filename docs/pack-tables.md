@@ -220,7 +220,8 @@ end
   key) is logged and skipped; memory keeps the change.
 - **Tiers.** `get` and `rows` can be called anywhere; `put` and `delete` are Action-tier, so
   not in hooks that run on every blow.
-- **Limits.** `scripts.tables.row_kb` per row and `scripts.tables.store_mb` per store, both
+- **Limits.** `scripts.tables.row_kb` per row and `scripts.tables.store_mb` per store (per
+  character in a character-level store), both
   in [config.md](config.md). A `put` past one is an error; a table already bigger than
   `store_mb` stops the start.
 - **A store is its own pack's.** `sm.store('cargo')` in pack `caravans` is caravans' `cargo`;
@@ -236,8 +237,43 @@ At start each store is checked, and the server doesn't start if:
 - the table has no primary key or unique constraint on exactly the key's columns (and the
   character column, for a character-level store), which the upsert needs.
 
-`load = "character"` stores, rows kept per character and loaded when the character logs in,
-come next; for now a pack naming one doesn't start.
+### Rows kept by character
+
+A `load = "character"` store keeps each character's rows apart, and loads them when the
+character logs in. `character` names the column holding the character's `characters.id`;
+silvermere fills it in, so scripts never see or set it, and it isn't part of `key`:
+
+```toml
+[data.stores]
+journals = { key = "entry", load = "character", character = "character_id" }
+```
+
+```sql
+CREATE TABLE journals (
+  entry        INTEGER NOT NULL,
+  character_id BIGINT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  note         TEXT NOT NULL,
+  PRIMARY KEY (entry, character_id)
+);
+```
+
+Every call takes the player first: `get(p, ...)`, `put(p, row)`, `delete(p, ...)` and
+`rows(p)`. One character never sees another's rows.
+
+- **Loaded at the first login** in a run, and kept after the character leaves, so memory has
+  every change even while one is still being written. A later login in the same run doesn't
+  read the rows again.
+- **A deleted character's rows** leave memory when it's deleted or rerolled, and its account
+  starts again with none. Give the character column `REFERENCES characters(id) ON DELETE
+  CASCADE` so the database drops them too (see [References into
+  silvermere](#references-into-silvermere)); without it they stay in the table, belonging
+  to no one.
+- **The key is the character's own:** the table's unique key is the key's columns plus the
+  character column, and start checks it is.
+- **`store_mb` is per character** for these stores.
+- A character not yet saved has no `characters.id`; a new character is saved when it's made,
+  before scripts see it in the game, so in practice this doesn't come up. If it did, the
+  write would be logged and skipped.
 
 ## The echo
 

@@ -400,6 +400,8 @@ pub async fn serve_world_with_db(
     rng: impl Rng + Send + 'static,
 ) -> anyhow::Result<Running> {
     world.compat = engine_compat(&cfg);
+    // the gate reads a character's rows in these at login
+    let character_stores: std::sync::Arc<[_]> = world.pack_stores.character_defs().into();
     let addr: SocketAddr = cfg.server.telnet_bind.parse()?;
     // the closed realm and the IP bans, shared by the login, the listener and the sysop's
     // tools; read back from the store below, before anyone connects
@@ -615,6 +617,7 @@ pub async fn serve_world_with_db(
                 login_timeout: (cfg.net.login_timeout_secs > 0)
                     .then(|| Duration::from_secs(u64::from(cfg.net.login_timeout_secs))),
                 ip_filter: Some(ip_bans.clone()),
+                stores: character_stores.clone(),
             };
             tokio::spawn(gate::run(
                 net_rx,

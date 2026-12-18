@@ -97,6 +97,8 @@ pub struct GateDeps {
     pub login_timeout: Option<std::time::Duration>,
     /// The IP bans: a telnet login that finishes after its address was banned is closed.
     pub ip_filter: Option<Arc<dyn silvermere_net::IpFilter>>,
+    /// The packs' character-level stores: a character's rows in them are read at login.
+    pub stores: Arc<[Arc<silvermere_engine::pack_store::StoreDef>]>,
 }
 
 /// Runs the gate until the transport side closes.
@@ -337,7 +339,7 @@ async fn login_task(
                 return;
             };
             let id = account.id;
-            match login_for(&deps.db, account, deps.plus).await {
+            match login_for(&deps.db, account, deps.plus, &deps.stores).await {
                 Ok(login) => {
                     if done.send((cid, Box::new(login))).is_err() {
                         deps.service.online().release(id);
@@ -385,7 +387,7 @@ async fn rlogin_task(
         }
     };
     let id = account.id;
-    match login_for(&deps.db, account, deps.plus).await {
+    match login_for(&deps.db, account, deps.plus, &deps.stores).await {
         Ok(login) => {
             if done.send((cid, Box::new(login))).is_err() {
                 deps.service.online().release(id);
@@ -554,7 +556,12 @@ async fn refuse(
 }
 
 /// The engine's view of a logged-in account, with its character and kept records.
-async fn login_for(db: &Db, account: Account, plus: bool) -> anyhow::Result<Login> {
+async fn login_for(
+    db: &Db,
+    account: Account,
+    plus: bool,
+    stores: &[Arc<silvermere_engine::pack_store::StoreDef>],
+) -> anyhow::Result<Login> {
     // The four reads are independent, so they run concurrently (`sanctions` follows).
     // The profile and evil points are read even with no character: `create_player`
     // restores the account's next character from them (`newchar::begin`). The
@@ -569,6 +576,14 @@ async fn login_for(db: &Db, account: Account, plus: bool) -> anyhow::Result<Logi
         evil_repo.get(account.id),
         descriptions.get(account.id),
     )?;
+    // the character's rows in the packs' character-level stores; a failed read fails the
+    // login, since a character with its rows missing could have them overwritten
+    let pack_rows = match (&character, stores.is_empty()) {
+        (Some(row), false) => {
+            crate::pack_tables::stores::character_rows(db, stores, row.id.0).await?
+        }
+        _ => Vec::new(),
+    };
     let character = character.map(|row| Box::new(row.character));
     // the registry is read with the character only when the add-on is on; otherwise the
     // session leaves it unloaded, so `None` is never mistaken for "no row" if it needs one
@@ -596,6 +611,7 @@ async fn login_for(db: &Db, account: Account, plus: bool) -> anyhow::Result<Logi
         sysop_keys: sysop_keys(&account),
         peer: None,
         sanctions: sanctions(db, account.id).await?,
+        pack_rows,
     })
 }
 
@@ -775,7 +791,7 @@ mod tests {
             .await
             .unwrap();
 
-        let login = login_for(&db, account, false).await.expect("login");
+        let login = login_for(&db, account, false, &[]).await.expect("login");
         assert!(login.character.is_some());
         assert_eq!(login.profile, Some(profile));
         assert_eq!(login.evil_points, Some(evil));
@@ -794,7 +810,7 @@ mod tests {
         db.profiles().put(id, &profile).await.unwrap();
         db.evil_points().put(id, &evil).await.unwrap();
 
-        let login = login_for(&db, account, false).await.expect("login");
+        let login = login_for(&db, account, false, &[]).await.expect("login");
         assert!(login.character.is_none());
         assert_eq!(login.profile, Some(profile));
         assert_eq!(login.evil_points, Some(evil));
@@ -806,7 +822,7 @@ mod tests {
         let db = t.db().clone();
         let account = an_account(&db, "aldric").await;
 
-        let login = login_for(&db, account, false).await.expect("login");
+        let login = login_for(&db, account, false, &[]).await.expect("login");
         assert!(login.profile.is_none());
         assert!(login.evil_points.is_none());
     }
@@ -850,7 +866,7 @@ mod tests {
             })
             .expect("opened");
 
-        let login = login_for(&db, account, false).await.expect("login");
+        let login = login_for(&db, account, false, &[]).await.expect("login");
         engine.handle(EngineInput::LoggedIn {
             id: session,
             login: Box::new(login),

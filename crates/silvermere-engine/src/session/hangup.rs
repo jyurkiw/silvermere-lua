@@ -285,6 +285,7 @@ pub fn on_account_scan(world: &mut World, account: AccountId, scan: AccountScan)
             }
             // T-072: a login already past the store's read must not bring it back
             world.deleted_accounts.insert(account);
+            world.pack_stores.forget(account);
             let character = stored.as_ref().map(|c| c.firstname.clone());
             on_account_deleted(world, account, stored.map(|c| *c));
             world

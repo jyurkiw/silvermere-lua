@@ -975,7 +975,9 @@ fn stores_body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::R
            VALUES (1, 'orchole1', 'The orc hole', '{\"kills\": 10}');
          CREATE TABLE stamped (id INTEGER PRIMARY KEY, at TIMESTAMPTZ);
          CREATE TABLE loose (id INTEGER);
-         CREATE TABLE journal (entry INTEGER, character_id BIGINT, PRIMARY KEY (entry, character_id));",
+         CREATE TABLE journal (entry INTEGER, character_id BIGINT, note TEXT,
+           PRIMARY KEY (entry, character_id));
+         INSERT INTO journal VALUES (1, 42, 'mine'), (2, 42, 'also mine'), (1, 43, 'theirs');",
     );
     let packs = [manifest(
         0,
@@ -1071,6 +1073,76 @@ fn stores_body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::R
         drop(persist);
         let _ = task.await;
 
+        // a character-level store: nothing loaded at start, a character's rows at its login
+        let packs = [manifest(
+            0,
+            "journal = { key = \"entry\", load = \"character\", character = \"character_id\" }",
+        )];
+        let mut all = stores::load(&db, &packs, &on()).await?;
+        let defs = all.character_defs();
+        ensure!(defs.len() == 1 && defs[0].character == Some(1), "{defs:?}");
+        let def = defs[0].clone();
+        ensure!(
+            all.get("pack0", "journal").unwrap().rows(None).count() == 0,
+            "a character store loaded rows at start"
+        );
+        let read = stores::character_rows(&db, &defs, 42).await?;
+        let mut notes: Vec<String> = read[0]
+            .rows
+            .iter()
+            .map(|r| match &r[2] {
+                Cell::Text(s) => s.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        notes.sort();
+        ensure!(notes == ["also mine", "mine"], "{notes:?}");
+        let aldric = silvermere_types::ids::AccountId(7);
+        all.load_character(aldric, read);
+        let store = all.get_mut("pack0", "journal").unwrap();
+        ensure!(store.rows(Some(aldric)).count() == 2);
+        // a put and a delete, the character column filled in as the store task does
+        let RowOp::Upsert(mut row) = store
+            .put(
+                Some(aldric),
+                vec![Cell::Int(1), Cell::Null, Cell::Text("changed".into())],
+            )
+            .map_err(anyhow::Error::msg)?
+        else {
+            anyhow::bail!("not an upsert");
+        };
+        row[1] = Cell::Int(42);
+        let Some(RowOp::Delete(mut keys)) = store.delete(
+            Some(aldric),
+            &[silvermere_engine::pack_store::KeyCell::Int(2)],
+        ) else {
+            anyhow::bail!("not a delete");
+        };
+        keys.push(Cell::Int(42));
+        let (persist, task) = Persist::spawn(
+            std::sync::Arc::new(Db::connect(&game_url).await?),
+            PersistConfig::default(),
+        );
+        persist
+            .send(Write::PackRow { store: def.clone(), op: RowOp::Upsert(row) })
+            .await?;
+        persist
+            .send(Write::PackRow { store: def.clone(), op: RowOp::Delete(keys) })
+            .await?;
+        persist.flush().await?;
+        ensure!(persist.dropped() == 0, "the worker dropped a write");
+        drop(persist);
+        let _ = task.await;
+        let left: Vec<(i32, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT entry, character_id, note FROM {s0}.journal ORDER BY character_id, entry"
+        )))
+        .fetch_all(&db.pool())
+        .await?;
+        ensure!(
+            left == [(1, 42, "changed".into()), (1, 43, "theirs".into())],
+            "{left:?}"
+        );
+
         // what start refuses, each named
         for (stores, says) in [
             ("missing = { key = \"id\" }", "there's no table"),
@@ -1082,10 +1154,7 @@ fn stores_body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::R
                 "quests = { key = \"quest_key\", load = \"character\", character = \"pack_id\" }",
                 "it holds characters.id, a bigint",
             ),
-            (
-                "journal = { key = \"entry\", load = \"character\", character = \"character_id\" }",
-                "character-level stores aren't built yet",
-            ),
+
         ] {
             let e = stores::load(&db, &[manifest(0, stores)], &on())
                 .await

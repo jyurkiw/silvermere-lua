@@ -72,7 +72,8 @@ pub struct TablesCfg {
     pub between_packs: BetweenPacks,
     /// The most one store row may be, in KiB.
     pub row_kb: u32,
-    /// The most one store may hold, keys and rows together, in MiB.
+    /// The most one store may hold, keys and rows together, in MiB; for a character-level store,
+    /// the most each character's rows may take.
     pub store_mb: u32,
 }
 

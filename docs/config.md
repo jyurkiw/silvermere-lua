@@ -267,7 +267,7 @@ The daily backup the server takes, and the command run after each backup
 | `scripts.tables.max_load` | `SILVERMERE_SCRIPTS__TABLES__MAX_LOAD` | `"character"` | The highest load level a pack's stores may have: `"memory"` (every row loaded at start) or `"character"` (a character's rows, loaded when they enter). A pack with a store above it stops the start. | — |
 | `scripts.tables.between_packs` | `SILVERMERE_SCRIPTS__TABLES__BETWEEN_PACKS` | `"declared"` | What packs may ask of each other's tables with `tables =` on `depends`: `"declared"` (what they ask), `"read"` (no write access) or `"none"`. A pack that asks for more stops the start. | — |
 | `scripts.tables.row_kb` | `SILVERMERE_SCRIPTS__TABLES__ROW_KB` | `64` | The most one store row may be, in KiB. At least 1. | — |
-| `scripts.tables.store_mb` | `SILVERMERE_SCRIPTS__TABLES__STORE_MB` | `64` | The most one store may hold, keys and rows together, in MiB. At least 1. | — |
+| `scripts.tables.store_mb` | `SILVERMERE_SCRIPTS__TABLES__STORE_MB` | `64` | The most one store may hold, keys and rows together, in MiB; for a character-level store, the most each character's rows may take. At least 1. | — |
 | `scripts.packs.default_host` | `SILVERMERE_SCRIPTS__PACKS__DEFAULT_HOST` | `"https://github.com"` | Where `silvermere scripts install owner/repo` fetches from when the source names no host. Other hosts are named in the source (`gitlab.com/owner/repo`), or set up by name under `[scripts.packs.hosts.NAME]` with `url`, and optionally `kind` (`github`, `gitea`, `gitlab`, `bitbucket`) and `token_env` (the environment variable holding a token). See [scripting.md](scripting.md#packs). | — |
 
 ## Original options with no key
