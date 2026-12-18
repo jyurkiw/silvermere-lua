@@ -103,6 +103,7 @@ impl SpaceFlags {
             admin_url: self.admin_url.clone(),
             print_sql: self.print_sql,
             scripts_dir: cfg.scripts.dir.clone(),
+            data_dir: cfg.data_dir.clone(),
         }
     }
 }

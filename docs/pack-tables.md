@@ -63,10 +63,10 @@ the access asked for.
 
 ## Making a space
 
-On PostgreSQL a pack's space is a **schema owned by a role with no login**. Silvermere's
-database user is made a member of that role, so it (and the tools) read and write the
-pack's tables directly. The role may read silvermere's tables, never write them, and can't
-reach other packs' schemas.
+On PostgreSQL a pack's space is a **schema owned by the pack's role**, which has a
+[login of its own](#the-packs-login). Silvermere's database user is made a member of that
+role, so it (and the tools) read and write the pack's tables directly. The role may read
+silvermere's tables, never write them, and can't reach other packs' schemas.
 
 Making roles and schemas takes rights silvermere's own user shouldn't have, so
 `scripts install` and `scripts update` take one of:
@@ -88,7 +88,7 @@ already made is left as it is.
 The SQL for a pack `caravans`, with silvermere's tables in `public`:
 
 ```sql
-CREATE ROLE "caravans_db_user" NOLOGIN;
+CREATE ROLE "caravans_db_user" LOGIN PASSWORD 'SCRAM-SHA-256$4096:...';
 CREATE SCHEMA "caravans" AUTHORIZATION "caravans_db_user";
 GRANT "caravans_db_user" TO "silvermere";
 GRANT USAGE ON SCHEMA "public" TO "caravans_db_user";
@@ -126,6 +126,24 @@ command to run.
 **A pack's tables belong to its role.** Its [migrations](#migrations) run as the role, so
 what they make is the pack's; silvermere's user reaches it through the membership.
 
+## The pack's login
+
+A pack's SQL (its [migrations](#migrations)) runs on a connection that **logs in as the
+pack's role**. Running it as silvermere's user under `SET ROLE` wouldn't hold: the SQL
+could say `RESET ROLE` and carry on as silvermere's user. Logged in as the pack, `RESET ROLE`
+lands on the pack, and `SET ROLE` to anyone else is refused.
+
+- **The password** is made by silvermere when the space is made, 32 random bytes, and kept
+  in `data/pack-tables/<role>.secret` (readable only by silvermere's user on Linux). The
+  database is given only its SCRAM-SHA-256 hash, so the password isn't in the SQL, a server
+  log or `--print-sql`'s output.
+- **The database must let the role connect** the way it lets silvermere's user: same host,
+  same database. With a `pg_hba.conf` that names users, add the pack's role (or a group) with
+  `scram-sha-256`. When the login fails, the install, update and start say so.
+- **A lost password** (the data directory moved without `data/pack-tables/`, or a restore
+  onto a new server): the start says the role can't log in. `scripts db init <pack>` with
+  `--admin-url` or `--print-sql` gives the role a new password and keeps it.
+
 ## Migrations
 
 A pack defines its tables in SQL, one file per change, numbered, in a folder for each
@@ -147,9 +165,11 @@ packs/caravans/
   (`CREATE TABLE caravans.routes ...`).
 - **When:** at `scripts install` and `scripts update`, after the scripts pass their check,
   and at `scripts db init`. Only files not applied yet run.
-- **All or nothing:** every pack's pending migrations run in one transaction. If one fails
-  (a syntax error, or a write to silvermere's tables, which the database refuses), none of
-  them is kept and the install or update changes nothing.
+- **All or nothing, per pack:** each pack's pending migrations run in one transaction on
+  its own login. If one fails (a syntax error, or a write to silvermere's tables, which the
+  database refuses), none of that pack's is kept, the run stops, and the install or update
+  is undone. Packs that ran before it keep theirs: they're recorded as applied, so the next
+  install or `scripts db init` carries on from there.
 - **Recorded** in `<schema>.pack_migrations`, with each file's checksum. **Never edit a file
   that's been applied:** an update with a changed or missing applied file stops, naming it.
   Make the change a new migration.
@@ -248,6 +268,7 @@ until it's done:
 silvermere scripts db init caravans --admin-url postgres://postgres:secret@localhost/silvermere
 ```
 
-It makes the role again if it's gone, hands the schema and everything in it back to the
-role, and puts back its read grants on silvermere's schema. The pack's data and its applied
+It makes the role again if it's gone, gives it its login (the kept password, or a new
+one), hands the schema and everything in it back to the role, and puts back its read
+grants on silvermere's schema. The pack's data and its applied
 migrations are kept as restored; nothing runs again. `--print-sql` prints that SQL instead.

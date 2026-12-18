@@ -1,7 +1,8 @@
-//! A pack's space on PostgreSQL: a schema owned by a role with no login, silvermere's user a
-//! member of that role (so it reads and writes the space directly), and the role given read
-//! access to silvermere's schema. Made on an admin connection given for the install only,
-//! or printed for the sysop to run (docs/pack-tables.md#making-a-space).
+//! A pack's space on PostgreSQL: a schema owned by the pack's role, which logs in with a
+//! password silvermere keeps (the pack's own SQL runs as it, [`super::login`]), silvermere's
+//! user a member of that role (so it reads and writes the space directly), and the role
+//! given read access to silvermere's schema. Made on an admin connection given for the
+//! install only, or printed for the sysop to run (docs/pack-tables.md#making-a-space).
 
 use silvermere_db::Db;
 use silvermere_script::pack::Tables;
@@ -11,6 +12,13 @@ use silvermere_script::pack::Tables;
 pub struct Game {
     pub user: String,
     pub schema: String,
+}
+
+/// The name of the database `db` is connected to.
+pub async fn database(db: &Db) -> anyhow::Result<String> {
+    Ok(sqlx::query_scalar("SELECT current_database()::text")
+        .fetch_one(&db.pool())
+        .await?)
 }
 
 /// A pack's space, as the database has it.
@@ -41,14 +49,36 @@ pub fn ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// `'verifier'`: a SCRAM verifier is base64 and `$:`, nothing to escape, checked anyway.
+fn literal(verifier: &str) -> String {
+    assert!(
+        verifier
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "$:+/=-".contains(c)),
+        "not a SCRAM verifier"
+    );
+    format!("'{verifier}'")
+}
+
+/// The statement that gives the existing role of `t` its login, `verifier` from
+/// [`super::login::verifier`].
+pub fn login_sql(t: &Tables, verifier: &str) -> String {
+    format!(
+        "ALTER ROLE {} LOGIN PASSWORD {}",
+        ident(&t.username),
+        literal(verifier)
+    )
+}
+
 /// The statements that make the space `t` for silvermere as `game`, in order. Run as one
-/// transaction by someone allowed to create roles and schemas.
-pub fn space_sql(t: &Tables, game: &Game) -> Vec<String> {
+/// transaction by someone allowed to create roles and schemas. `verifier` is the role's
+/// password as a SCRAM hash ([`super::login::verifier`]).
+pub fn space_sql(t: &Tables, game: &Game, verifier: &str) -> Vec<String> {
     let (role, schema) = (ident(&t.username), ident(&t.schema_name));
     let (user, base) = (ident(&game.user), ident(&game.schema));
     let mut sql = vec![
-        // no login, so there's no password to keep or hand out
-        format!("CREATE ROLE {role} NOLOGIN"),
+        // a login of its own: the pack's SQL runs as the pack, which it can't step out of
+        format!("CREATE ROLE {role} LOGIN PASSWORD {}", literal(verifier)),
         format!("CREATE SCHEMA {schema} AUTHORIZATION {role}"),
         // silvermere's user gets the role's rights without SET ROLE (members inherit)
         format!("GRANT {role} TO {user}"),
@@ -69,12 +99,23 @@ pub fn space_sql(t: &Tables, game: &Game) -> Vec<String> {
 /// The statements that give a restored space back to its pack: the role made again if it's
 /// gone, silvermere's user its member, the schema and everything in it owned by the role,
 /// and the role's read grants on silvermere's schema.
-pub fn repair_sql(t: &Tables, game: &Game, role_exists: bool, objects: &[Owned]) -> Vec<String> {
+pub fn repair_sql(
+    t: &Tables,
+    game: &Game,
+    role_exists: bool,
+    objects: &[Owned],
+    verifier: &str,
+) -> Vec<String> {
     let (role, schema) = (ident(&t.username), ident(&t.schema_name));
     let (user, base) = (ident(&game.user), ident(&game.schema));
     let mut sql = Vec::new();
-    if !role_exists {
-        sql.push(format!("CREATE ROLE {role} NOLOGIN"));
+    if role_exists {
+        sql.push(login_sql(t, verifier));
+    } else {
+        sql.push(format!(
+            "CREATE ROLE {role} LOGIN PASSWORD {}",
+            literal(verifier)
+        ));
     }
     sql.push(format!("GRANT {role} TO {user}"));
     sql.push(format!("ALTER SCHEMA {schema} OWNER TO {role}"));
@@ -249,10 +290,11 @@ mod tests {
             user: "silvermere".into(),
             schema: "public".into(),
         };
+        let v = "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy";
         assert_eq!(
-            space_sql(&t, &game),
+            space_sql(&t, &game, v),
             [
-                "CREATE ROLE \"war_core_db_user\" NOLOGIN",
+                "CREATE ROLE \"war_core_db_user\" LOGIN PASSWORD 'SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy'",
                 "CREATE SCHEMA \"war_core\" AUTHORIZATION \"war_core_db_user\"",
                 "GRANT \"war_core_db_user\" TO \"silvermere\"",
                 "GRANT USAGE ON SCHEMA \"public\" TO \"war_core_db_user\"",
@@ -266,14 +308,24 @@ mod tests {
             user: "Game\"User".into(),
             schema: "mud".into(),
         };
-        let sql = space_sql(&t, &other);
+        let sql = space_sql(&t, &other, v);
         assert_eq!(sql.len(), 6);
         assert_eq!(sql[2], "GRANT \"war_core_db_user\" TO \"Game\"\"User\"");
-        let script = script("war-core", "the space", &space_sql(&t, &other));
+        let script = script("war-core", "the space", &space_sql(&t, &other, v));
         assert!(
             script.starts_with("-- pack tables: the space of pack `war-core`\nBEGIN;\n"),
             "{script}"
         );
         assert!(script.ends_with(";\nCOMMIT;\n"), "{script}");
+        assert_eq!(
+            login_sql(&t, v),
+            "ALTER ROLE \"war_core_db_user\" LOGIN PASSWORD 'SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy'"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "not a SCRAM verifier")]
+    fn a_verifier_with_a_quote_is_refused() {
+        let _ = literal("x'; DROP ROLE y; --");
     }
 }

@@ -192,6 +192,7 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         admin_url: admin_url.map(str::to_owned),
         print_sql,
         scripts_dir: n.dir.clone(),
+        data_dir: n.dir.join("data"),
     };
     let (s0, s1, u0) = (&n.schemas[0], &n.schemas[1], &n.roles[0]);
     let b = &n.base;
@@ -222,8 +223,10 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     let printed = String::from_utf8_lossy(&out).into_owned();
     ensure!(format!("{e}").contains("run the SQL above"), "{e}");
     ensure!(
-        printed.contains(&format!("CREATE ROLE \"{}\" NOLOGIN", n.roles[0]))
-            && printed.contains(&format!("GRANT \"{}\" TO \"{}\"", n.roles[1], n.game)),
+        printed.contains(&format!(
+            "CREATE ROLE \"{}\" LOGIN PASSWORD 'SCRAM-SHA-256$4096:",
+            n.roles[0]
+        )) && printed.contains(&format!("GRANT \"{}\" TO \"{}\"", n.roles[1], n.game)),
         "{printed}"
     );
     let e =
@@ -359,7 +362,7 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     let start = |packs: &[Manifest]| {
         rt.block_on(async {
             let db = Db::connect(&game_url).await?;
-            let r = check_spaces(&db, packs, &n.dir).await;
+            let r = check_spaces(&db, packs, &n.dir, &n.dir.join("data")).await;
             db.close().await;
             r
         })
@@ -370,39 +373,114 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     n.migration(0, "0002_journal.sql", "CREATE TABLE journal2 (id INTEGER);");
     n.migration(
         1,
-        "0002_bad.sql",
-        &format!("INSERT INTO {b}.rooms VALUES (9, 'no');"),
+        "0002_fine.sql",
+        &format!("CREATE TABLE {s1}.fine (id INTEGER);"),
+    );
+    // the pack's SQL runs logged in as the pack: RESET ROLE lands on the pack, not on
+    // silvermere's user, so the write is still refused
+    n.migration(
+        1,
+        "0003_bad.sql",
+        &format!("RESET ROLE;\nINSERT INTO {b}.rooms VALUES (9, 'no');"),
+    );
+    let e =
+        set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut Vec::new()).unwrap_err();
+    let e = format!("{e}");
+    ensure!(
+        e.contains("pack `pack1`: migrations/postgres/0003_bad.sql failed, so none of its migrations were applied")
+            && e.contains("permission denied"),
+        "{e}"
+    );
+    // and it can't take silvermere's user either
+    n.migration(
+        1,
+        "0003_bad.sql",
+        &format!(
+            "SET ROLE {};\nINSERT INTO {b}.rooms VALUES (9, 'no');",
+            n.game
+        ),
     );
     let e =
         set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut Vec::new()).unwrap_err();
     ensure!(
-        format!("{e}").contains("0002_bad.sql failed, so none of the migrations were applied"),
+        format!("{e}").contains("permission denied to set role"),
         "{e}"
     );
-    let journal: Option<String> = rt.block_on(async {
+    let (journal, fine, rooms): (Option<String>, Option<String>, i64) = rt.block_on(async {
         let db = Db::connect(&game_url).await?;
-        let r: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
-            .bind(format!("{s0}.journal2"))
-            .fetch_one(&db.pool())
-            .await?;
+        let mut found = Vec::new();
+        for t in [format!("{s0}.journal2"), format!("{s1}.fine")] {
+            let r: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
+                .bind(t)
+                .fetch_one(&db.pool())
+                .await?;
+            found.push(r);
+        }
+        let rooms: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {b}.rooms WHERE id = 9"
+        )))
+        .fetch_one(&db.pool())
+        .await?;
         db.close().await;
-        anyhow::Ok(r)
+        anyhow::Ok((found[0].clone(), found[1].clone(), rooms))
     })?;
+    // each pack is its own transaction: pack0 (run first) kept its migration, pack1 none
     ensure!(
-        journal.is_none(),
-        "pack0's migration stayed after the run failed"
+        journal.is_some(),
+        "pack0's migration was rolled back with pack1's"
     );
+    ensure!(fine.is_none(), "pack1's 0002 stayed after its 0003 failed");
+    ensure!(rooms == 0, "a pack wrote silvermere's table");
     let e = start(&packs).unwrap_err();
     ensure!(
-        format!("{e}").contains("pack `pack0` has migrations not applied yet (0002_journal.sql)"),
+        format!("{e}")
+            .contains("pack `pack1` has migrations not applied yet (0002_fine.sql, 0003_bad.sql)")
+            && !format!("{e}").contains("pack `pack0` has migrations"),
         "{e}"
     );
-    n.unmigration(1, "0002_bad.sql");
+    n.unmigration(1, "0003_bad.sql");
     let mut out = Vec::new();
     set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut out)?;
-    ensure!(String::from_utf8_lossy(&out).contains("applied pack0: 0002_journal.sql"));
+    let said = String::from_utf8_lossy(&out).into_owned();
+    ensure!(said.contains("applied pack1: 0002_fine.sql"), "{said}");
+    ensure!(!said.contains("applied pack0"), "{said}");
     start(&packs)?;
 
+    // a lost password: the start says so, and db init gives the role a new one
+    std::fs::remove_file(
+        n.dir
+            .join("data")
+            .join("pack-tables")
+            .join(format!("{}.secret", n.roles[1])),
+    )?;
+    let e = start(&packs).unwrap_err();
+    ensure!(
+        format!("{e}").contains("pack `pack1`: its role")
+            && format!("{e}").contains("can't log in (no password kept")
+            && format!("{e}").contains("docs/pack-tables.md#the-packs-login"),
+        "{e}"
+    );
+    let mut out = Vec::new();
+    let e = init(&packs, "pack1", &on(), &args(None, true), &mut out).unwrap_err();
+    let printed = String::from_utf8_lossy(&out).into_owned();
+    ensure!(format!("{e}").contains("run the SQL above"), "{e}");
+    let kept = std::fs::read_to_string(
+        n.dir
+            .join("data")
+            .join("pack-tables")
+            .join(format!("{}.secret", n.roles[1])),
+    )?;
+    ensure!(
+        printed.contains(&format!(
+            "ALTER ROLE \"{}\" LOGIN PASSWORD 'SCRAM-SHA-256$",
+            n.roles[1]
+        )) && !printed.contains(kept.trim()),
+        "the printed SQL holds the password, or no login: {printed}"
+    );
+    let mut out = Vec::new();
+    init(&packs, "pack1", &on(), &args(Some(base), false), &mut out)?;
+    ensure!(String::from_utf8_lossy(&out).contains("logs in again"));
+    start(&packs)?;
     // an applied file that changed stops the update and the start
     n.migration(
         0,
@@ -437,7 +515,7 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         e.contains(
             "table `visits`, column `room` references `rooms` without ON DELETE CASCADE or SET NULL"
         ) && e.contains("docs/pack-tables.md#references-into-silvermere")
-            && e.contains("none of the migrations were applied"),
+            && e.contains("none of its migrations were applied"),
         "{e}"
     );
     ensure!(format!("{}", start(&packs).unwrap_err()).contains("0003_visits.sql"));
@@ -512,7 +590,9 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     ensure!(format!("{e}").contains("run the SQL above"), "{e}");
     ensure!(
         printed.contains("the repair of the restored space of pack `pack0`")
-            && printed.contains(&format!("CREATE ROLE \"{u0}\" NOLOGIN"))
+            && printed.contains(&format!(
+                "CREATE ROLE \"{u0}\" LOGIN PASSWORD 'SCRAM-SHA-256$"
+            ))
             && printed.contains(&format!("ALTER TABLE \"{s0}\".\"cargo\" OWNER TO \"{u0}\"")),
         "{printed}"
     );
@@ -582,7 +662,7 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     let e = rt
         .block_on(async {
             let db = Db::connect(&game_url).await?;
-            let r = check_spaces(&db, &all, &n.dir).await;
+            let r = check_spaces(&db, &all, &n.dir, &n.dir.join("data")).await;
             db.close().await;
             r
         })
@@ -621,7 +701,7 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     ensure!(said.contains("pack `pack2`: made its space"), "{said}");
     rt.block_on(async {
         let db = Db::connect(&game_url).await?;
-        let r = check_spaces(&db, &all, &n.dir).await;
+        let r = check_spaces(&db, &all, &n.dir, &n.dir.join("data")).await;
         db.close().await;
         r
     })?;
@@ -652,6 +732,7 @@ fn every_content_table_echoes_from_the_real_schema() {
             admin_url: Some(base.clone()),
             print_sql: false,
             scripts_dir: n.dir.clone(),
+            data_dir: n.dir.join("data"),
         };
         let mut out = Vec::new();
         set_up_spaces(std::slice::from_ref(&all), &[&all], &on(), &args, &mut out)?;
@@ -779,6 +860,7 @@ fn round_trip(rt: &tokio::runtime::Runtime, base: &str, n: &Names, db: &str) -> 
         admin_url: Some(rt_admin.clone()),
         print_sql: false,
         scripts_dir: n.dir.clone(),
+        data_dir: n.dir.join("data"),
     };
     n.migration(
         0,
@@ -840,7 +922,7 @@ fn round_trip(rt: &tokio::runtime::Runtime, base: &str, n: &Names, db: &str) -> 
         ensure!(as_role(&db, u0, &format!("INSERT INTO {s0}.cargo VALUES (8, 1)")).await);
         ensure!(as_role(&db, u0, &format!("SELECT * FROM {b}.rooms")).await);
         ensure!(!as_role(&db, u0, &format!("DELETE FROM {b}.rooms")).await);
-        check_spaces(&db, &packs, &n.dir).await?;
+        check_spaces(&db, &packs, &n.dir, &n.dir.join("data")).await?;
         db.close().await;
         anyhow::Ok(())
     })
