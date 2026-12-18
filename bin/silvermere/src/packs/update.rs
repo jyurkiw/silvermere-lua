@@ -56,6 +56,7 @@ pub fn update(
     which: &Which,
     stock: StockNames,
     fetcher: &Fetcher,
+    spaces: &crate::pack_tables::SpaceArgs,
     out: &mut dyn Write,
     confirm: &mut dyn FnMut(&mut dyn Write) -> bool,
 ) -> anyhow::Result<Vec<Locked>> {
@@ -156,7 +157,21 @@ pub fn update(
         let _ = writeln!(out, "nothing changed");
         return Ok(Vec::new());
     }
-    apply(scripts, stock, &plan, "updated")?;
+    apply(
+        scripts,
+        stock,
+        &plan,
+        "updated",
+        &mut |installed, planned| {
+            crate::pack_tables::set_up_spaces(
+                installed,
+                planned,
+                &scripts.tables,
+                spaces,
+                &mut *out,
+            )
+        },
+    )?;
     let done: Vec<Locked> = plan.into_iter().map(|f| f.locked).collect();
     for l in &done {
         let word = if before.contains_key(&l.name) {
@@ -277,6 +292,7 @@ mod tests {
             &format!("{}/jeff/classes:armsman@v1.0.0", h.base),
             StockNames::default(),
             &Fetcher::default(),
+            &crate::pack_tables::SpaceArgs::default(),
             &mut out,
         )
         .unwrap_or_else(|e| panic!("{e:#}\n{}", String::from_utf8_lossy(&out)));
@@ -291,6 +307,7 @@ mod tests {
             &which,
             StockNames::default(),
             &Fetcher::default(),
+            &crate::pack_tables::SpaceArgs::default(),
             &mut out,
             &mut |_| {
                 asked = true;

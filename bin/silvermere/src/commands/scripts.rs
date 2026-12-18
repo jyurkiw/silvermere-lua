@@ -32,6 +32,8 @@ pub enum ScriptsCmd {
     Install {
         /// `[host/]owner/repo[:folder][@ref]`, or a link to a `.tar.gz`.
         source: String,
+        #[command(flatten)]
+        spaces: SpaceFlags,
     },
     /// List the installed script packs.
     List,
@@ -50,6 +52,8 @@ pub enum ScriptsCmd {
         /// Don't ask before applying.
         #[arg(long)]
         yes: bool,
+        #[command(flatten)]
+        spaces: SpaceFlags,
     },
     /// Remove an installed pack. Refuses while characters have its classes or carry its
     /// items; its record numbers stay in ids.lock.
@@ -60,6 +64,30 @@ pub enum ScriptsCmd {
         #[arg(long)]
         force: bool,
     },
+}
+
+/// How `scripts install` and `scripts update` make the database spaces packs ask for
+/// (pack tables, docs/pack-tables.md).
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct SpaceFlags {
+    /// A PostgreSQL connection allowed to create roles and schemas, used to make the spaces
+    /// packs ask for. Used for this run only, never stored.
+    #[arg(long, value_name = "URL")]
+    admin_url: Option<String>,
+    /// Print the SQL that makes the spaces packs ask for, and stop: run it as a database
+    /// admin, then run this again.
+    #[arg(long, conflicts_with = "admin_url")]
+    print_sql: bool,
+}
+
+impl SpaceFlags {
+    fn args(&self, cfg: &Config) -> crate::pack_tables::SpaceArgs {
+        crate::pack_tables::SpaceArgs {
+            database_url: cfg.database.url.clone(),
+            admin_url: self.admin_url.clone(),
+            print_sql: self.print_sql,
+        }
+    }
 }
 
 /// Runs a `scripts` subcommand. `base` is the folder holding `silvermere.toml`, where
@@ -79,7 +107,7 @@ pub fn run(cfg: &Config, action: &ScriptsCmd, base: &Path) -> anyhow::Result<Exi
                 &mut std::io::stdout(),
             ))
         }
-        ScriptsCmd::Install { source } => {
+        ScriptsCmd::Install { source, spaces } => {
             let stock = read_stock_names(cfg);
             if stock.is_none() {
                 println!("no imported world found: stock names (sm.stock) can't be checked");
@@ -91,6 +119,7 @@ pub fn run(cfg: &Config, action: &ScriptsCmd, base: &Path) -> anyhow::Result<Exi
                 source,
                 stock.unwrap_or_default(),
                 &fetcher,
+                &spaces.args(cfg),
                 &mut out,
             ) {
                 Ok(_) => Ok(ExitCode::SUCCESS),
@@ -100,7 +129,7 @@ pub fn run(cfg: &Config, action: &ScriptsCmd, base: &Path) -> anyhow::Result<Exi
                 }
             }
         }
-        ScriptsCmd::Update { pack, yes } => {
+        ScriptsCmd::Update { pack, yes, spaces } => {
             let which = crate::packs::update::Which::parse(pack.as_deref())?;
             let stock = read_stock_names(cfg);
             if stock.is_none() {
@@ -121,6 +150,7 @@ pub fn run(cfg: &Config, action: &ScriptsCmd, base: &Path) -> anyhow::Result<Exi
                 &which,
                 stock.unwrap_or_default(),
                 &crate::packs::fetch::Fetcher::default(),
+                &spaces.args(cfg),
                 &mut std::io::stdout(),
                 &mut confirm,
             ) {
