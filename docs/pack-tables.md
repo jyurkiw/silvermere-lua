@@ -7,7 +7,7 @@ mods.
 
 > **Status:** being built. What's here so far: the settings and what a pack's `pack.toml`
 > asks for, read and checked at start and at install; spaces made on PostgreSQL; and the
-> packs' migrations. No echo tables or stores yet; SQLite comes later. The design is
+> packs' migrations and echo tables. No stores yet; SQLite comes later. The design is
 > silvermere-modules' `systems/pack_tables/design/pack_tables.md`; the steps are phase 9 of
 > [design/debug-plan.md](../design/debug-plan.md).
 
@@ -158,3 +158,31 @@ packs/caravans/
   what's pending.
 - A pack with a `migrations/` folder needs a folder for the server's database
   (`migrations/postgres/`); a pack with none has no migrations.
+
+## The echo
+
+`[db] echo` gives a pack **copies of silvermere's content tables** in its own schema, so it
+can keep rows shaped like silvermere's (its own rooms, its exits) and combine the two:
+
+```sql
+SELECT map, room, name FROM public.rooms      -- silvermere's
+UNION ALL
+SELECT map, room, name FROM caravans.rooms    -- the pack's, same columns
+```
+
+- **Which:** the tables listed, or `"all"`: `rooms`, `room_exits`, `room_placed_items`,
+  `items`, `item_abilities`, `item_classes`, `item_races`, `item_negates`, `monsters`,
+  `monster_abilities`, `monster_attacks`, `monster_items`, `monster_spells`, `spells`,
+  `spell_abilities`, `classes`, `class_abilities`, `races`, `race_abilities`, `shops`,
+  `shop_items`, `actions`, `action_texts`, `messages`, `text_blocks`, `help_topics`.
+  Accounts, characters and live state can't be copied.
+- **The columns, not the rules:** silvermere's columns, types, `NOT NULL` and defaults, with
+  **no keys, foreign keys or indexes**, and **no sequence on `id`**: both sides can have
+  `id = 1`. Join on the game's numbers (`map`, `room`, `number`). Add the indexes you want in
+  a migration.
+- **Made** at install, update and `scripts db init`, before the pack's migrations (so they
+  can index the copies), owned by the pack. A copy that's already there is left alone; one
+  the pack stops naming is kept, since its rows are the pack's.
+- **They start empty, and the pack fills them.** The engine never writes a pack's records
+  into them: rebuild them at each start, or keep rows between starts.
+- **When silvermere's schema changes**, nothing updates the copies.
