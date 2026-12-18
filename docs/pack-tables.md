@@ -6,8 +6,8 @@ or (later) a SQLite file. Packs keep data there that's bigger or more structured
 mods.
 
 > **Status:** being built. What's here so far: the settings and what a pack's `pack.toml`
-> asks for, read and checked at start and at install, and spaces made on PostgreSQL. No
-> migrations, echo tables or stores yet; SQLite comes later. The design is
+> asks for, read and checked at start and at install; spaces made on PostgreSQL; and the
+> packs' migrations. No echo tables or stores yet; SQLite comes later. The design is
 > silvermere-modules' `systems/pack_tables/design/pack_tables.md`; the steps are phase 9 of
 > [design/debug-plan.md](../design/debug-plan.md).
 
@@ -113,7 +113,7 @@ silvermere scripts db init <pack> --admin-url postgres://postgres:secret@localho
 silvermere scripts db init <pack> --print-sql      # or print the SQL to run yourself
 ```
 
-It does what the install would have. A space that's already ready is left as it is.
+It does what the install would have: makes the space and runs the pack's migrations. A space that's already ready is left as it is, and only migrations not applied yet run.
 
 > Editing `pack.toml` marks the pack edited since install, and `scripts update` warns before
 > replacing it: set the names again after an update, or the start will find no space under
@@ -123,5 +123,38 @@ At start, on PostgreSQL with `scripts.tables.enabled`, each installed pack's spa
 checked; one that's missing or in the way stops the start, naming the pack and the
 command to run.
 
-**A pack's tables belong to its role.** Its migrations (coming next) run as the role, so
+**A pack's tables belong to its role.** Its [migrations](#migrations) run as the role, so
 what they make is the pack's; silvermere's user reaches it through the membership.
+
+## Migrations
+
+A pack defines its tables in SQL, one file per change, numbered, in a folder for each
+database:
+
+```
+packs/caravans/
+  pack.toml
+  caravans.lua
+  migrations/
+    postgres/0001_routes.sql
+    postgres/0002_cargo.sql
+```
+
+- **Names:** `NNNN_name.sql`: digits, `_`, then lower-case letters, digits and `_`. They run
+  in number order; two files can't share a number.
+- **They run as the pack's role**, with its schema first on the search path, so what they
+  make belongs to the pack and silvermere's tables can only be read. Name the schema anyway
+  (`CREATE TABLE caravans.routes ...`).
+- **When:** at `scripts install` and `scripts update`, after the scripts pass their check,
+  and at `scripts db init`. Only files not applied yet run.
+- **All or nothing:** every pack's pending migrations run in one transaction. If one fails
+  (a syntax error, or a write to silvermere's tables, which the database refuses), none of
+  them is kept and the install or update changes nothing.
+- **Recorded** in `<schema>.pack_migrations`, with each file's checksum. **Never edit a file
+  that's been applied:** an update with a changed or missing applied file stops, naming it.
+  Make the change a new migration.
+- **At start**, a pack whose migrations don't match what's applied (one not applied yet, or
+  an applied file changed) stops the start, naming the pack; `scripts db init <pack>` applies
+  what's pending.
+- A pack with a `migrations/` folder needs a folder for the server's database
+  (`migrations/postgres/`); a pack with none has no migrations.

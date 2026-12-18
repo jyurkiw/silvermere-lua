@@ -1,0 +1,335 @@
+//! A pack's migrations: `migrations/postgres/NNNN_name.sql` in the pack, run in order as the
+//! pack's role, each recorded with its checksum in `<schema>.pack_migrations` so a changed
+//! file is caught (docs/pack-tables.md#migrations).
+
+use std::path::Path;
+
+use sha2::{Digest, Sha256};
+use silvermere_db::Db;
+use silvermere_script::pack::Tables;
+use sqlx::{Executor, Row};
+
+use super::postgres::{Game, ident};
+
+/// The table in each pack's schema that records its applied migrations.
+pub const APPLIED: &str = "pack_migrations";
+
+/// The folder of a dialect's migrations, under the pack's `migrations/`.
+pub const POSTGRES: &str = "postgres";
+
+/// One migration file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Migration {
+    pub version: i64,
+    /// The file's name, `0001_routes.sql`.
+    pub file: String,
+    pub sql: String,
+    /// SHA-256 of the file, hex.
+    pub checksum: String,
+}
+
+/// The migrations in `pack_dir/migrations/<dialect>/`, in order. None when the pack has no
+/// `migrations/` folder; an error when it has one with no folder for `dialect`, or a file
+/// that isn't `NNNN_name.sql`, or two files with one number.
+pub fn read(pack_dir: &Path, dialect: &str) -> Result<Vec<Migration>, String> {
+    let root = pack_dir.join("migrations");
+    if !root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let dir = root.join(dialect);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Err(format!(
+            "it has migrations/, and no migrations/{dialect}/ for this database"
+        ));
+    };
+    let mut out: Vec<Migration> = Vec::new();
+    for e in entries.flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        if file.starts_with('.') {
+            continue;
+        }
+        let version = file
+            .strip_suffix(".sql")
+            .and_then(|stem| stem.split_once('_'))
+            .filter(|(n, name)| {
+                !n.is_empty()
+                    && n.chars().all(|c| c.is_ascii_digit())
+                    && !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            })
+            .and_then(|(n, _)| n.parse::<i64>().ok())
+            .ok_or_else(|| {
+                format!(
+                    "migrations/{dialect}/{file}: a migration is NNNN_name.sql (digits, then lower-case letters, digits and _)"
+                )
+            })?;
+        let bytes =
+            std::fs::read(e.path()).map_err(|err| format!("migrations/{dialect}/{file}: {err}"))?;
+        let sql = String::from_utf8(bytes.clone())
+            .map_err(|_| format!("migrations/{dialect}/{file}: not UTF-8 text"))?;
+        if let Some(other) = out.iter().find(|m| m.version == version) {
+            return Err(format!(
+                "migrations/{dialect}/{file} and {} have the same number",
+                other.file
+            ));
+        }
+        out.push(Migration {
+            version,
+            file,
+            sql,
+            checksum: Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+        });
+    }
+    out.sort_by_key(|m| m.version);
+    Ok(out)
+}
+
+/// One applied migration, as `pack_migrations` records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    pub version: i64,
+    pub file: String,
+    pub checksum: String,
+}
+
+/// The files of `files` not yet applied, in order; or why the two don't match: an applied
+/// file changed or gone.
+pub fn pending<'a>(
+    files: &'a [Migration],
+    applied: &[Applied],
+) -> Result<Vec<&'a Migration>, String> {
+    for a in applied {
+        match files.iter().find(|m| m.version == a.version) {
+            None => {
+                return Err(format!(
+                    "migration {} was applied, and its file is gone",
+                    a.file
+                ));
+            }
+            Some(m) if m.checksum != a.checksum => {
+                return Err(format!(
+                    "migration {} changed after it was applied; put it back, and make the change a new migration",
+                    m.file
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(files
+        .iter()
+        .filter(|m| !applied.iter().any(|a| a.version == m.version))
+        .collect())
+}
+
+/// What `pack_migrations` in `schema` records, read by silvermere's user; none when the
+/// table isn't there yet.
+pub async fn applied(db: &Db, schema: &str) -> anyhow::Result<Vec<Applied>> {
+    let table = format!("{}.{}", ident(schema), ident(APPLIED));
+    let exists: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
+        .bind(&table)
+        .fetch_one(&db.pool())
+        .await?;
+    if exists.is_none() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT version, file, checksum FROM {table} ORDER BY version"
+    )))
+    .fetch_all(&db.pool())
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(Applied {
+                version: r.try_get("version")?,
+                file: r.try_get("file")?,
+                checksum: r.try_get("checksum")?,
+            })
+        })
+        .collect()
+}
+
+/// One pack's share of a run: its space and its files.
+pub struct PackRun<'a> {
+    pub pack: &'a str,
+    pub tables: &'a Tables,
+    pub files: &'a [Migration],
+}
+
+/// Applies every pack's pending migrations in one transaction: for each pack, as its role
+/// (`SET LOCAL ROLE`) with its schema first on the search path, so what it makes is the
+/// pack's and silvermere's tables are read-only to it. A failure anywhere rolls all of it
+/// back. Returns `pack: file` for each migration applied.
+pub async fn run(db: &Db, game: &Game, packs: &[PackRun<'_>]) -> anyhow::Result<Vec<String>> {
+    let mut done = Vec::new();
+    let mut tx = db.pool().begin().await?;
+    for p in packs {
+        let (role, schema) = (ident(&p.tables.username), ident(&p.tables.schema_name));
+        let table = format!("{schema}.{}", ident(APPLIED));
+        for sql in [
+            format!("SET LOCAL ROLE {role}"),
+            format!("SET LOCAL search_path = {schema}, {}", ident(&game.schema)),
+            format!(
+                "CREATE TABLE IF NOT EXISTS {table} (version BIGINT PRIMARY KEY, file TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+            ),
+            // two installs at once wait for each other here
+            format!("LOCK TABLE {table} IN EXCLUSIVE MODE"),
+        ] {
+            tx.execute(sqlx::AssertSqlSafe(sql.clone()))
+                .await
+                .map_err(|e| anyhow::anyhow!("pack `{}`: {sql}: {e}", p.pack))?;
+        }
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT version, file, checksum FROM {table} ORDER BY version"
+        )))
+        .fetch_all(&mut *tx)
+        .await?;
+        let applied: Vec<Applied> = rows
+            .iter()
+            .map(|r| {
+                Ok(Applied {
+                    version: r.try_get("version")?,
+                    file: r.try_get("file")?,
+                    checksum: r.try_get("checksum")?,
+                })
+            })
+            .collect::<Result<_, sqlx::Error>>()?;
+        let todo =
+            pending(p.files, &applied).map_err(|e| anyhow::anyhow!("pack `{}`: {e}", p.pack))?;
+        for m in todo {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(m.sql.clone()))
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "pack `{}`: migrations/{POSTGRES}/{} failed, so none of the migrations were applied: {e}",
+                        p.pack,
+                        m.file
+                    )
+                })?;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO {table} (version, file, checksum) VALUES ($1, $2, $3)"
+            )))
+            .bind(m.version)
+            .bind(&m.file)
+            .bind(&m.checksum)
+            .execute(&mut *tx)
+            .await?;
+            done.push(format!("{}: {}", p.pack, m.file));
+        }
+        tx.execute("RESET ROLE").await?;
+    }
+    tx.commit().await?;
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Dir(std::path::PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn pack(files: &[(&str, &str)]) -> Dir {
+        let d = std::env::temp_dir().join(format!(
+            "sm-migrations-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        for (path, text) in files {
+            let p = d.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        std::fs::create_dir_all(&d).unwrap();
+        Dir(d)
+    }
+
+    #[test]
+    fn files_are_read_in_order_and_bad_names_refused() {
+        let d = pack(&[
+            (
+                "migrations/postgres/0010_more.sql",
+                "CREATE TABLE b (id INT);",
+            ),
+            (
+                "migrations/postgres/0002_routes.sql",
+                "CREATE TABLE a (id INT);",
+            ),
+            ("migrations/sqlite/0002_routes.sql", "x"),
+        ]);
+        let m = read(&d.0, POSTGRES).unwrap();
+        let names: Vec<(i64, &str)> = m.iter().map(|m| (m.version, m.file.as_str())).collect();
+        assert_eq!(names, [(2, "0002_routes.sql"), (10, "0010_more.sql")]);
+        assert_eq!(m[0].checksum.len(), 64);
+        // no migrations/ at all is none
+        let none = pack(&[("pack.toml", "")]);
+        assert!(read(&none.0, POSTGRES).unwrap().is_empty());
+        for (files, why) in [
+            (
+                vec![("migrations/sqlite/0001_a.sql", "x")],
+                "no migrations/postgres/",
+            ),
+            (
+                vec![("migrations/postgres/routes.sql", "x")],
+                "routes.sql: a migration is NNNN_name.sql",
+            ),
+            (
+                vec![("migrations/postgres/0001_Bad.sql", "x")],
+                "0001_Bad.sql",
+            ),
+            (
+                vec![
+                    ("migrations/postgres/0001_a.sql", "x"),
+                    ("migrations/postgres/1_b.sql", "y"),
+                ],
+                "the same number",
+            ),
+        ] {
+            let d = pack(&files);
+            let e = read(&d.0, POSTGRES).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+    }
+
+    #[test]
+    fn pending_is_what_isnt_applied_and_a_changed_file_stops_it() {
+        let m = |v: i64, sum: &str| Migration {
+            version: v,
+            file: format!("000{v}_x.sql"),
+            sql: String::new(),
+            checksum: sum.into(),
+        };
+        let a = |v: i64, sum: &str| Applied {
+            version: v,
+            file: format!("000{v}_x.sql"),
+            checksum: sum.into(),
+        };
+        let files = [m(1, "aa"), m(2, "bb"), m(3, "cc")];
+        let todo = pending(&files, &[a(1, "aa")]).unwrap();
+        assert_eq!(todo.iter().map(|m| m.version).collect::<Vec<_>>(), [2, 3]);
+        assert!(
+            pending(&files, &[a(1, "aa"), a(2, "bb"), a(3, "cc")])
+                .unwrap()
+                .is_empty()
+        );
+        let e = pending(&files, &[a(2, "zz")]).unwrap_err();
+        assert!(e.contains("0002_x.sql changed after it was applied"), "{e}");
+        let e = pending(&files, &[a(4, "dd")]).unwrap_err();
+        assert!(
+            e.contains("0004_x.sql was applied, and its file is gone"),
+            "{e}"
+        );
+    }
+}

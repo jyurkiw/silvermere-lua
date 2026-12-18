@@ -30,6 +30,8 @@ struct Names {
     base: String,
     roles: Vec<String>,
     schemas: Vec<String>,
+    /// The scripts folder the packs' migrations are read from.
+    dir: std::path::PathBuf,
 }
 
 impl Names {
@@ -44,7 +46,22 @@ impl Names {
             base: format!("sm_test_base_{tag}"),
             roles: (1..=3).map(|i| format!("sm_test_u{i}_{tag}")).collect(),
             schemas: (1..=3).map(|i| format!("sm_test_s{i}_{tag}")).collect(),
+            dir: std::env::temp_dir().join(format!("sm-test-tables-{tag}")),
         }
+    }
+
+    /// Writes `packs/pack<i>/migrations/postgres/<file>`.
+    fn migration(&self, i: usize, file: &str, sql: &str) {
+        let d = self.dir.join(format!("packs/pack{i}/migrations/postgres"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(file), sql).unwrap();
+    }
+
+    fn unmigration(&self, i: usize, file: &str) {
+        let _ = std::fs::remove_file(
+            self.dir
+                .join(format!("packs/pack{i}/migrations/postgres/{file}")),
+        );
     }
 
     fn manifest(&self, i: usize) -> Manifest {
@@ -104,6 +121,7 @@ async fn make_game(base: &str, n: &Names) -> anyhow::Result<String> {
 
 /// Drops everything the run made; errors ignored, so it always gets through the list.
 async fn clean(base: &str, n: &Names) {
+    let _ = std::fs::remove_dir_all(&n.dir);
     let Ok(mut c) = admin(base).await else { return };
     for s in n.schemas.iter().chain([&n.base]) {
         let _ = run(&mut c, &format!("DROP SCHEMA IF EXISTS {s} CASCADE")).await;
@@ -113,19 +131,6 @@ async fn clean(base: &str, n: &Names) {
         let _ = run(&mut c, &format!("DROP ROLE IF EXISTS {r}")).await;
     }
     let _ = c.close().await;
-}
-
-/// Runs `sql` as `role` and keeps it, the way a pack's migrations will run: what it makes
-/// belongs to the pack.
-async fn as_role_kept(db: &Db, role: &str, sql: &str) -> anyhow::Result<()> {
-    let mut tx = db.pool().begin().await?;
-    tx.execute(sqlx::AssertSqlSafe(format!("SET LOCAL ROLE {role}")))
-        .await?;
-    tx.execute(sqlx::AssertSqlSafe(sql.to_owned()))
-        .await
-        .with_context(|| sql.to_owned())?;
-    tx.commit().await?;
-    Ok(())
 }
 
 /// Whether `sql`, run by silvermere's user as `role` (`SET LOCAL ROLE`), succeeds. Rolled
@@ -176,7 +181,17 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         database_url: game_url.clone(),
         admin_url: admin_url.map(str::to_owned),
         print_sql,
+        scripts_dir: n.dir.clone(),
     };
+    let (s0, s1, u0) = (&n.schemas[0], &n.schemas[1], &n.roles[0]);
+    let b = &n.base;
+    // pack0 leaves its schema to the search path; pack1 names it, as the docs ask
+    n.migration(
+        0,
+        "0001_cargo.sql",
+        "CREATE TABLE cargo (id INTEGER PRIMARY KEY, qty INTEGER);",
+    );
+    n.migration(1, "0001_routes.sql", &format!("CREATE TABLE {s1}.routes (id INTEGER PRIMARY KEY);\nCREATE INDEX routes_id ON {s1}.routes (id);"));
     let game = rt.block_on(async {
         let db = Db::connect(&game_url).await?;
         let g = postgres::game(&db).await;
@@ -218,29 +233,28 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     set_up_spaces(&packs, &planned, &on(), &args(Some(base), false), &mut out)?;
     let said = String::from_utf8_lossy(&out).into_owned();
     ensure!(said.contains("pack `pack0`: made its space"), "{said}");
+    ensure!(
+        said.contains("applied pack0: 0001_cargo.sql")
+            && said.contains("applied pack1: 0001_routes.sql"),
+        "{said}"
+    );
     let mut out = Vec::new();
     set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut out)?;
     let said = String::from_utf8_lossy(&out).into_owned();
     ensure!(said.contains("pack `pack1`: its space"), "{said}");
     ensure!(said.contains("is ready"), "{said}");
+    ensure!(!said.contains("applied"), "applied twice: {said}");
 
-    let (s0, s1, u0, u1) = (&n.schemas[0], &n.schemas[1], &n.roles[0], &n.roles[1]);
-    let b = &n.base;
     rt.block_on(async {
         let db = Db::connect(&game_url).await?;
-        // the packs make their tables, as their migrations will
-        as_role_kept(
-            &db,
-            u0,
-            &format!("CREATE TABLE {s0}.cargo (id INTEGER PRIMARY KEY, qty INTEGER)"),
+        // what a migration makes belongs to the pack
+        let owner: String = sqlx::query_scalar(
+            "SELECT tableowner::text FROM pg_tables WHERE schemaname = $1 AND tablename = 'cargo'",
         )
+        .bind(s0)
+        .fetch_one(&db.pool())
         .await?;
-        as_role_kept(
-            &db,
-            u1,
-            &format!("CREATE TABLE {s1}.routes (id INTEGER PRIMARY KEY)"),
-        )
-        .await?;
+        ensure!(&owner == u0, "cargo is owned by {owner}");
         // silvermere's own user reads and writes a pack's tables directly, no SET ROLE
         for sql in [
             format!("INSERT INTO {s0}.cargo VALUES (17, 3)"),
@@ -290,6 +304,73 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         anyhow::Ok(())
     })?;
 
+    let start = |packs: &[Manifest]| {
+        rt.block_on(async {
+            let db = Db::connect(&game_url).await?;
+            let r = check_spaces(&db, packs, &n.dir).await;
+            db.close().await;
+            r
+        })
+    };
+    start(&packs)?;
+
+    // a migration that writes silvermere's table fails, and takes the whole run with it
+    n.migration(0, "0002_journal.sql", "CREATE TABLE journal2 (id INTEGER);");
+    n.migration(
+        1,
+        "0002_bad.sql",
+        &format!("INSERT INTO {b}.rooms VALUES (9, 'no');"),
+    );
+    let e =
+        set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut Vec::new()).unwrap_err();
+    ensure!(
+        format!("{e}").contains("0002_bad.sql failed, so none of the migrations were applied"),
+        "{e}"
+    );
+    let journal: Option<String> = rt.block_on(async {
+        let db = Db::connect(&game_url).await?;
+        let r: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
+            .bind(format!("{s0}.journal2"))
+            .fetch_one(&db.pool())
+            .await?;
+        db.close().await;
+        anyhow::Ok(r)
+    })?;
+    ensure!(
+        journal.is_none(),
+        "pack0's migration stayed after the run failed"
+    );
+    let e = start(&packs).unwrap_err();
+    ensure!(
+        format!("{e}").contains("pack `pack0` has migrations not applied yet (0002_journal.sql)"),
+        "{e}"
+    );
+    n.unmigration(1, "0002_bad.sql");
+    let mut out = Vec::new();
+    set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut out)?;
+    ensure!(String::from_utf8_lossy(&out).contains("applied pack0: 0002_journal.sql"));
+    start(&packs)?;
+
+    // an applied file that changed stops the update and the start
+    n.migration(
+        0,
+        "0001_cargo.sql",
+        "CREATE TABLE cargo (id INTEGER PRIMARY KEY, qty BIGINT);",
+    );
+    let e =
+        set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut Vec::new()).unwrap_err();
+    ensure!(
+        format!("{e}").contains("0001_cargo.sql changed after it was applied"),
+        "{e}"
+    );
+    ensure!(format!("{}", start(&packs).unwrap_err()).contains("0001_cargo.sql changed"));
+    n.migration(
+        0,
+        "0001_cargo.sql",
+        "CREATE TABLE cargo (id INTEGER PRIMARY KEY, qty INTEGER);",
+    );
+    start(&packs)?;
+
     // a role that's already there is in the way: the pack is reported blocked, nothing made
     rt.block_on(async {
         let mut c = admin(base).await?;
@@ -326,7 +407,7 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     let e = rt
         .block_on(async {
             let db = Db::connect(&game_url).await?;
-            let r = check_spaces(&db, &all).await;
+            let r = check_spaces(&db, &all, &n.dir).await;
             db.close().await;
             r
         })
@@ -365,7 +446,7 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     ensure!(said.contains("pack `pack2`: made its space"), "{said}");
     rt.block_on(async {
         let db = Db::connect(&game_url).await?;
-        let r = check_spaces(&db, &all).await;
+        let r = check_spaces(&db, &all, &n.dir).await;
         db.close().await;
         r
     })?;
