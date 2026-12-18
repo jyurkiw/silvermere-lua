@@ -475,6 +475,77 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         "{e}"
     );
 
+    // a restore on a fresh server: pg_restore --no-owner gives pack0's schema and tables to
+    // silvermere's user, and the role (not in a database's dump) is gone
+    rt.block_on(async {
+        let mut c = admin(base).await?;
+        let tables: Vec<String> =
+            sqlx::query_scalar("SELECT tablename::text FROM pg_tables WHERE schemaname = $1")
+                .bind(s0)
+                .fetch_all(&mut c)
+                .await?;
+        run(&mut c, &format!("ALTER SCHEMA {s0} OWNER TO {}", n.game)).await?;
+        for t in tables {
+            run(&mut c, &format!("ALTER TABLE {s0}.{t} OWNER TO {}", n.game)).await?;
+        }
+        run(&mut c, &format!("DROP OWNED BY {u0}")).await?;
+        run(&mut c, &format!("DROP ROLE {u0}")).await?;
+        c.close().await?;
+        anyhow::Ok(())
+    })?;
+    let state = rt.block_on(async {
+        let db = Db::connect(&game_url).await?;
+        let s = postgres::state(&db, &t0).await;
+        db.close().await;
+        s
+    })?;
+    ensure!(state == State::Restored { role_exists: false }, "{state:?}");
+    let e = start(&packs).unwrap_err();
+    ensure!(
+        format!("{e}").contains("came back from a backup")
+            && format!("{e}").contains("docs/pack-tables.md#backups-and-restore"),
+        "{e}"
+    );
+    let mut out = Vec::new();
+    let e = init(&packs, "pack0", &on(), &args(None, true), &mut out).unwrap_err();
+    let printed = String::from_utf8_lossy(&out).into_owned();
+    ensure!(format!("{e}").contains("run the SQL above"), "{e}");
+    ensure!(
+        printed.contains("the repair of the restored space of pack `pack0`")
+            && printed.contains(&format!("CREATE ROLE \"{u0}\" NOLOGIN"))
+            && printed.contains(&format!("ALTER TABLE \"{s0}\".\"cargo\" OWNER TO \"{u0}\"")),
+        "{printed}"
+    );
+    let mut out = Vec::new();
+    init(&packs, "pack0", &on(), &args(Some(base), false), &mut out)?;
+    let said = String::from_utf8_lossy(&out).into_owned();
+    ensure!(
+        said.contains("its restored space") && said.contains("again"),
+        "{said}"
+    );
+    ensure!(
+        !said.contains("applied"),
+        "migrations ran again after a restore: {said}"
+    );
+    rt.block_on(async {
+        let db = Db::connect(&game_url).await?;
+        let owners: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT tableowner::text FROM pg_tables WHERE schemaname = $1",
+        )
+        .bind(s0)
+        .fetch_all(&db.pool())
+        .await?;
+        ensure!(
+            owners == [u0.clone()],
+            "after the repair, owners {owners:?}"
+        );
+        ensure!(as_role(&db, u0, &format!("INSERT INTO {s0}.cargo VALUES (99, 1)")).await);
+        ensure!(!as_role(&db, u0, &format!("DELETE FROM {b}.rooms")).await);
+        db.close().await;
+        anyhow::Ok(())
+    })?;
+    start(&packs)?;
+
     // a role that's already there is in the way: the pack is reported blocked, nothing made
     rt.block_on(async {
         let mut c = admin(base).await?;

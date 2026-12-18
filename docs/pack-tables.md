@@ -224,3 +224,22 @@ them is allowed, with a **warning** at install naming the table and how often:
 Parents (`accounts`, `characters`, `rooms`, `items`, `monsters`, `classes`, ...) are updated
 in place, so references to them are safe. For the rest, key by the game's own numbers
 instead, or keep your own copy.
+
+## Backups and restore
+
+**`silvermere backup`** copies the packs' schemas with the rest of the database: `pg_dump`
+dumps every schema in it.
+
+**`silvermere restore`** brings them back, with two things to put right afterwards: the
+restore (`pg_restore --no-owner`) gives every restored table to silvermere's database
+user instead of the pack's role, and roles belong to the server rather than the database, so
+on a new server the packs' roles don't exist. The restore names each pack to fix, and the
+server won't start until it's done:
+
+```sh
+silvermere scripts db init caravans --admin-url postgres://postgres:secret@localhost/silvermere
+```
+
+It makes the role again if it's gone, hands the schema and everything in it back to the
+role, and puts back its read grants on silvermere's schema. The pack's data and its applied
+migrations are kept as restored; nothing runs again. `--print-sql` prints that SQL instead.

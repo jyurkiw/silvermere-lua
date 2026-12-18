@@ -142,5 +142,18 @@ fn restore_postgres(cfg: &Config, args: &RestoreArgs) -> Result<(), BackupError>
     }
     backup::restore_postgres(&cfg.database.url, &args.file)?;
     println!("restored {}", args.file.display());
+    // pg_restore --no-owner gives the packs' schemas to silvermere's user, and roles aren't
+    // in the dump: each pack with pack tables needs its space handed back
+    if cfg.scripts.enabled
+        && cfg.scripts.tables.enabled
+        && let Ok(packs) = silvermere_script::read_packs(&cfg.scripts.dir)
+    {
+        for m in packs.iter().filter(|m| m.tables.is_some()) {
+            println!(
+                "pack `{}`: run `silvermere scripts db init {}` (with --admin-url or --print-sql) to give its restored tables back to its role",
+                m.name, m.name
+            );
+        }
+    }
     Ok(())
 }
