@@ -26,6 +26,7 @@ mod metrics_endpoint;
 mod moderation_e2e;
 mod mods_e2e;
 mod name_check_latency;
+mod pack_tables_pg;
 mod plus_e2e;
 mod queued_characters;
 mod reload;

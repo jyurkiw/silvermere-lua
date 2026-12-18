@@ -145,6 +145,7 @@ pub fn install(
     source_text: &str,
     stock: StockNames,
     fetcher: &Fetcher,
+    spaces: &crate::pack_tables::SpaceArgs,
     out: &mut dyn Write,
 ) -> anyhow::Result<Vec<Locked>> {
     let dir = &scripts.dir;
@@ -167,7 +168,21 @@ pub fn install(
     let mut plan = vec![top];
     add_dependencies(&mut getter, &mut plan, &packs_dir, &scripts.packs)?;
     let out = getter.out;
-    apply(scripts, stock, &plan, "installed")?;
+    apply(
+        scripts,
+        stock,
+        &plan,
+        "installed",
+        &mut |installed, planned| {
+            crate::pack_tables::set_up_spaces(
+                installed,
+                planned,
+                &scripts.tables,
+                spaces,
+                &mut *out,
+            )
+        },
+    )?;
     let installed: Vec<Locked> = plan.into_iter().map(|f| f.locked).collect();
     for l in &installed {
         lock.put(l.clone());
@@ -213,15 +228,21 @@ pub(super) fn add_dependencies(
     Ok(())
 }
 
+/// The step [pply] runs once the check has passed: every installed pack, then the ones
+/// being installed or updated. An error undoes the install.
+pub(super) type SpaceStep<'a> = dyn FnMut(&[Manifest], &[&Manifest]) -> anyhow::Result<()> + 'a;
+
 /// Writes each planned pack into `scripts/packs/<name>/`, setting aside a folder already
 /// there, then runs the check the server's start runs. If anything fails, the new folders go
 /// and the set-aside ones come back, so nothing changes; `what` says what would have
-/// happened ("installed", "updated"). On success, saves `ids.lock`.
+/// happened ("installed", "updated"). `spaces` then makes the database spaces the packs ask
+/// for (pack tables); if it fails, nothing changes either. On success, saves `ids.lock`.
 pub(super) fn apply(
     scripts: &ScriptsCfg,
     stock: StockNames,
     plan: &[Fetched],
     what: &str,
+    spaces: &mut SpaceStep<'_>,
 ) -> anyhow::Result<()> {
     let dir = &scripts.dir;
     let packs_dir = dir.join(PACKS_DIR);
@@ -255,7 +276,14 @@ pub(super) fn apply(
         undo(&written, &set_aside);
         return Err(e.context("unpacking into the scripts folder"));
     }
-    match script_world::define(scripts, dir, stock) {
+    let checked = script_world::define(scripts, dir, stock).and_then(|ok| {
+        let installed =
+            silvermere_script::read_packs(dir).map_err(|p| anyhow::anyhow!("{}", p.join("\n")))?;
+        let planned: Vec<&Manifest> = plan.iter().map(|f| &f.manifest).collect();
+        spaces(&installed, &planned)?;
+        Ok(ok)
+    });
+    match checked {
         Ok((_, ids)) => {
             script_world::save_lock(dir, &ids);
             for (old, _) in &set_aside {
@@ -461,6 +489,7 @@ pub(crate) mod tests {
             source,
             StockNames::default(),
             &Fetcher::default(),
+            &crate::pack_tables::SpaceArgs::default(),
             &mut out,
         );
         (r, String::from_utf8(out).unwrap())
@@ -492,6 +521,7 @@ pub(crate) mod tests {
             &source,
             StockNames::default(),
             &Fetcher::default(),
+            &crate::pack_tables::SpaceArgs::default(),
             &mut out,
         )
         .unwrap();

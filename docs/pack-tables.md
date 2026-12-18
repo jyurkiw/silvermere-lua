@@ -6,7 +6,8 @@ or (later) a SQLite file. Packs keep data there that's bigger or more structured
 mods.
 
 > **Status:** being built. What's here so far: the settings and what a pack's `pack.toml`
-> asks for, read and checked at start. Nothing makes a space yet. The design is
+> asks for, read and checked at start and at install, and spaces made on PostgreSQL. No
+> migrations, echo tables or stores yet; SQLite comes later. The design is
 > silvermere-modules' `systems/pack_tables/design/pack_tables.md`; the steps are phase 9 of
 > [design/debug-plan.md](../design/debug-plan.md).
 
@@ -59,3 +60,48 @@ depends = [{ name = "caravans", tables = "read" }]   # or "write"
 
 The pack depended on must have pack tables, and `scripts.tables.between_packs` must allow
 the access asked for.
+
+## Making a space
+
+On PostgreSQL a pack's space is a **schema owned by a role with no login**. Silvermere's
+database user is made a member of that role, so it (and the tools) read and write the
+pack's tables directly. The role may read silvermere's tables, never write them, and can't
+reach other packs' schemas.
+
+Making roles and schemas takes rights silvermere's own user shouldn't have, so
+`scripts install` and `scripts update` take one of:
+
+- **`--admin-url URL`**: a connection allowed to create roles and schemas, used for this
+  run only and never stored:
+
+  ```sh
+  silvermere scripts install jyurkiw/silvermere-modules:caravans \
+    --admin-url postgres://postgres:secret@localhost/silvermere
+  ```
+
+- **`--print-sql`**: prints the SQL and stops, changing nothing. Run it as an admin
+  (`psql -f`), then run the install again; it finds the space ready.
+
+With neither, an install of a pack that needs a space stops and says so. A space that's
+already made is left as it is.
+
+The SQL for a pack `caravans`, with silvermere's tables in `public`:
+
+```sql
+CREATE ROLE "caravans_db_user" NOLOGIN;
+CREATE SCHEMA "caravans" AUTHORIZATION "caravans_db_user";
+GRANT "caravans_db_user" TO "silvermere";
+GRANT USAGE ON SCHEMA "public" TO "caravans_db_user";
+GRANT SELECT, REFERENCES ON ALL TABLES IN SCHEMA "public" TO "caravans_db_user";
+ALTER DEFAULT PRIVILEGES FOR ROLE "silvermere" IN SCHEMA "public"
+  GRANT SELECT, REFERENCES ON TABLES TO "caravans_db_user";
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+```
+
+**When something's in the way:** if the role or the schema already exists and isn't this
+pack's finished space (another pack's, or something else on the server), the install stops
+and names it. Set `username` / `schema_name` in the pack's `pack.toml` to free names, or
+remove what's in the way, and install again.
+
+**A pack's tables belong to its role.** Its migrations (coming next) run as the role, so
+what they make is the pack's; silvermere's user reaches it through the membership.

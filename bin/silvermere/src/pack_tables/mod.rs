@@ -2,10 +2,128 @@
 //! against `[scripts.tables]` and the database, at start and at install. Each problem
 //! names the pack and the field. See docs/pack-tables.md.
 
-use silvermere_db::Dialect;
+pub mod postgres;
+
+use std::io::Write;
+
+use silvermere_db::{Db, Dialect};
 use silvermere_script::pack::{DatabaseNeed, LoadLevel, Manifest, PACKS_DIR, TableAccess};
 
 use crate::config::{BetweenPacks, TablesCfg};
+
+/// How `scripts install` and `scripts update` make the spaces packs ask for: silvermere's
+/// database, and the admin connection (`--admin-url`, used for this run only and never
+/// stored) or `--print-sql`.
+#[derive(Debug, Clone, Default)]
+pub struct SpaceArgs {
+    /// `database.url`.
+    pub database_url: String,
+    pub admin_url: Option<String>,
+    pub print_sql: bool,
+}
+
+/// After an install or update has put the packs in place and their scripts passed the check:
+/// checks every installed pack against `[scripts.tables]` and the database, then makes each
+/// space that `packs` (the ones being installed or updated) ask for and don't have. Any
+/// error means the install changes nothing; with `--print-sql`, the SQL is written to `out`
+/// and the install stops, for the sysop to run it and install again.
+pub fn set_up_spaces(
+    installed: &[Manifest],
+    packs: &[&Manifest],
+    cfg: &TablesCfg,
+    args: &SpaceArgs,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    if args.database_url.is_empty() {
+        // only tests leave the database out
+        if let Some(m) = packs.iter().find(|m| m.tables.is_some()) {
+            anyhow::bail!(
+                "pack `{}` asks for a database space, and no database was given",
+                m.name
+            );
+        }
+        return Ok(());
+    }
+    let dialect = Dialect::from_url(&args.database_url)?;
+    let found = problems(installed, cfg, dialect);
+    if !found.is_empty() {
+        anyhow::bail!("{}", found.join("\n"));
+    }
+    let wanted: Vec<&Manifest> = packs
+        .iter()
+        .copied()
+        .filter(|m| m.tables.is_some())
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let db = Db::connect(&args.database_url).await?;
+        let r = make_missing(&db, &wanted, args, out).await;
+        db.close().await;
+        r
+    })
+}
+
+async fn make_missing(
+    db: &Db,
+    packs: &[&Manifest],
+    args: &SpaceArgs,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let game = postgres::game(db).await?;
+    let mut missing = Vec::new();
+    for m in packs {
+        let Some(t) = &m.tables else { continue };
+        match postgres::state(db, t).await? {
+            postgres::State::Ready => {
+                let _ = writeln!(
+                    out,
+                    "pack `{}`: its space `{}` is ready",
+                    m.name, t.schema_name
+                );
+            }
+            postgres::State::Missing => missing.push((*m, t)),
+            postgres::State::InTheWay(why) => anyhow::bail!(
+                "pack `{}`: can't make its space: {why}. Set [data] username / schema_name in its pack.toml to free names, or remove what's in the way. See docs/pack-tables.md#making-a-space",
+                m.name
+            ),
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    if args.print_sql {
+        for (m, t) in &missing {
+            let _ = write!(out, "{}", postgres::space_script(&m.name, t, &game));
+        }
+        anyhow::bail!(
+            "run the SQL above as a database admin, then run this again; nothing was changed"
+        );
+    }
+    let Some(admin) = &args.admin_url else {
+        let names: Vec<&str> = missing.iter().map(|(m, _)| m.name.as_str()).collect();
+        anyhow::bail!(
+            "{} {} a database space, and making one needs an admin connection: run this again with --admin-url <url> (used for this run only, never stored), or with --print-sql to get the SQL to run yourself. See docs/pack-tables.md#making-a-space",
+            names.join(", "),
+            if names.len() == 1 { "needs" } else { "need" }
+        );
+    };
+    for (m, t) in &missing {
+        postgres::make(admin, &postgres::space_sql(t, &game))
+            .await
+            .map_err(|e| anyhow::anyhow!("pack `{}`: making its space failed: {e:#}", m.name))?;
+        let _ = writeln!(
+            out,
+            "pack `{}`: made its space, schema `{}` owned by role `{}`",
+            m.name, t.schema_name, t.username
+        );
+    }
+    Ok(())
+}
 
 /// Every reason `packs` can't run with these settings on this database; empty when they can.
 pub fn problems(packs: &[Manifest], cfg: &TablesCfg, dialect: Dialect) -> Vec<String> {
@@ -21,6 +139,10 @@ pub fn problems(packs: &[Manifest], cfg: &TablesCfg, dialect: Dialect) -> Vec<St
             if t.database == DatabaseNeed::Postgres && dialect == Dialect::Sqlite {
                 out.push(format!(
                     "{at}: [data] database = \"postgres\": it needs PostgreSQL, and this server runs SQLite"
+                ));
+            } else if dialect == Dialect::Sqlite {
+                out.push(format!(
+                    "{at}: asks for pack tables, and they're only built for PostgreSQL so far; SQLite comes later"
                 ));
             }
             if t.load() > cfg.max_load {
