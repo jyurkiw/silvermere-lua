@@ -222,19 +222,27 @@ them is allowed, with a **warning** at install naming the table and how often:
   imported or rewritten.
 
 Parents (`accounts`, `characters`, `rooms`, `items`, `monsters`, `classes`, ...) are updated
-in place, so references to them are safe. For the rest, key by the game's own numbers
-instead, or keep your own copy.
+in place, not rewritten, but their rows can still be **deleted**, and your rows go with them
+(`CASCADE`) or lose the reference (`SET NULL`):
+
+- an account or character when it's deleted, and a character when it's rerolled;
+- a room, item, monster, spell, class, race or shop when the mod pack that added it is
+  undone;
+- a gang when it's disbanded.
+
+For the rewritten tables, key by the game's own numbers instead, or keep your own copy.
 
 ## Backups and restore
 
 **`silvermere backup`** copies the packs' schemas with the rest of the database: `pg_dump`
 dumps every schema in it.
 
-**`silvermere restore`** brings them back, with two things to put right afterwards: the
-restore (`pg_restore --no-owner`) gives every restored table to silvermere's database
-user instead of the pack's role, and roles belong to the server rather than the database, so
-on a new server the packs' roles don't exist. The restore names each pack to fix, and the
-server won't start until it's done:
+**`silvermere restore`** brings them back, with three things to put right afterwards: the
+restore (`pg_restore --no-owner --no-privileges`) gives every restored table to silvermere's
+database user instead of the pack's role, leaves out the packs' grants on silvermere's
+tables, and roles belong to the server rather than the database, so on a new server the
+packs' roles don't exist. The restore names each pack to fix, and the server won't start
+until it's done:
 
 ```sh
 silvermere scripts db init caravans --admin-url postgres://postgres:secret@localhost/silvermere

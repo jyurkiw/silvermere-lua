@@ -275,14 +275,48 @@ pub fn backup_postgres(url: &str, dest: &Path) -> Result<(), BackupError> {
     Ok(())
 }
 
-/// `pg_restore --clean --if-exists --no-owner -d URL FILE`.
+/// `pg_restore --clean --if-exists --no-owner --no-privileges -d URL FILE`.
+///
+/// `--no-privileges`: silvermere grants nothing itself, and the grants in a dump are to the
+/// pack-tables roles, which belong to the server rather than the database; restored onto a
+/// server without them every grant fails, and `silvermere scripts db init` puts them back
+/// after any restore anyway (docs/pack-tables.md#backups-and-restore).
 pub fn restore_postgres(url: &str, file: &Path) -> Result<(), BackupError> {
     run_tool(
         "pg_restore",
         pg_tool("pg_restore", url)
-            .args(["--clean", "--if-exists", "--no-owner", "-d"])
+            .args([
+                "--clean",
+                "--if-exists",
+                "--no-owner",
+                "--no-privileges",
+                "-d",
+            ])
             .arg(split_password(url).0)
             .arg(file),
+    )
+    .map_err(|e| match e {
+        BackupError::ToolFailed { tool, status } => BackupError::ToolFailed {
+            tool,
+            status: format!("{status}{}", version_hint("pg_restore")),
+        },
+        e => e,
+    })
+}
+
+/// `; <tool> is version N, ...` when `tool --version` answers: a pg_restore newer than the
+/// server writes settings the server doesn't know (17's `transaction_timeout` into 16) and
+/// exits non-zero for them.
+fn version_hint(tool: &str) -> String {
+    let Ok(out) = Command::new(tool).arg("--version").output() else {
+        return String::new();
+    };
+    let v = String::from_utf8_lossy(&out.stdout);
+    let Some(v) = v.split_whitespace().last() else {
+        return String::new();
+    };
+    format!(
+        "; {tool} is version {v}: if that's newer than the database server, it can fail on settings the server doesn't have, so use the {tool} of the server's version. See docs/install.md#restore"
     )
 }
 
