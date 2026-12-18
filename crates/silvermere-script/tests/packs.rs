@@ -109,7 +109,8 @@ fn pack_tables_are_read_from_data_and_db() {
         database = "postgres"
         [data.stores]
         cargo = { key = "id" }
-        journals = { key = "id", load = "character" }
+        quests = { key = ["pack_id", "quest_key"] }
+        journals = { key = "entry", load = "character", character = "character_id" }
         [db]
         echo = ["rooms", "room_exits", "rooms"]
         "#,
@@ -121,6 +122,13 @@ fn pack_tables_are_read_from_data_and_db() {
     assert_eq!(t.schema_name, "war_core");
     assert_eq!(t.database, DatabaseNeed::Postgres);
     assert_eq!(t.stores["cargo"].load, LoadLevel::Memory);
+    assert_eq!(t.stores["cargo"].key, ["id"]);
+    assert_eq!(t.stores["quests"].key, ["pack_id", "quest_key"]);
+    assert_eq!(t.stores["cargo"].character, None);
+    assert_eq!(
+        t.stores["journals"].character.as_deref(),
+        Some("character_id")
+    );
     assert_eq!(t.load(), LoadLevel::Character);
     assert_eq!(t.echo.tables(), ["rooms", "room_exits"]);
     assert_eq!(m.depends[0].tables(), Some(TableAccess::Read));
@@ -164,6 +172,26 @@ fn pack_tables_are_read_from_data_and_db() {
         (
             "[data]\ndb_support = true\n[data.stores]\nc = { key = \"id\", load = \"lazy\" }",
             "load = \"lazy\"",
+        ),
+        (
+            "[data]\ndb_support = true\n[data.stores]\nc = { key = [] }",
+            "key names at least one column",
+        ),
+        (
+            "[data]\ndb_support = true\n[data.stores]\nc = { key = [\"a\", \"a\"] }",
+            "\"a\" is there twice",
+        ),
+        (
+            "[data]\ndb_support = true\n[data.stores]\nc = { key = \"id\", load = \"character\" }",
+            "character = \"character_id\"",
+        ),
+        (
+            "[data]\ndb_support = true\n[data.stores]\nc = { key = \"id\", character = \"x\" }",
+            "only goes with load = \"character\"",
+        ),
+        (
+            "[data]\ndb_support = true\n[data.stores]\nc = { key = [\"x\", \"cid\"], load = \"character\", character = \"cid\" }",
+            "isn't part of key",
         ),
         (
             "[data]\ndb_support = true\n[db]\necho = [\"characters\"]",

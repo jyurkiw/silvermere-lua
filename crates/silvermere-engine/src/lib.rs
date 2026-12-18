@@ -48,6 +48,7 @@ pub mod moderation;
 pub mod monsters;
 pub mod movement;
 pub mod output;
+pub mod pack_store;
 pub mod party;
 pub mod player;
 pub mod player_session;

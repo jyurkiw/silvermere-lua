@@ -94,6 +94,14 @@ pub enum Write {
         /// The encoded value; `None` deletes it.
         value: Option<String>,
     },
+    /// A change to a pack's store (`sm.store`): every column's value for an upsert, or the
+    /// key's for a delete, with a character-level store's character column filled in.
+    PackRow {
+        /// The store.
+        store: Arc<silvermere_engine::pack_store::StoreDef>,
+        /// The change.
+        op: silvermere_engine::pack_store::RowOp,
+    },
     /// A bank book save.
     BankBook {
         /// The account.
@@ -138,6 +146,8 @@ enum Key {
     Evil(AccountId),
     Script(AccountId, String),
     ScriptWorld(String),
+    /// A pack store's row: the pack, the store and the key's values.
+    PackRow(String, String, String),
     Bank(AccountId, ShopNo),
     Gang(String),
 }
@@ -157,6 +167,12 @@ impl Write {
             Write::EvilPoints { account, .. } => Some(Key::Evil(*account)),
             Write::ScriptState { account, key, .. } => Some(Key::Script(*account, key.clone())),
             Write::ScriptWorldState { key, .. } => Some(Key::ScriptWorld(key.clone())),
+            // a put and a delete of one row overwrite each other: the last one wins
+            Write::PackRow { store, op } => Some(Key::PackRow(
+                store.pack.clone(),
+                store.name.clone(),
+                pack_row_key(store, op),
+            )),
             Write::BankBook { account, book } => Some(Key::Bank(*account, book.bank)),
             Write::Gang(g) => Some(Key::Gang(g.key.to_lowercase())),
             _ => None,
@@ -199,6 +215,7 @@ impl Write {
             Write::Event(_) => 11,
             Write::ScriptState { .. } => 12,
             Write::ScriptWorldState { .. } => 13,
+            Write::PackRow { .. } => 14,
             #[cfg(test)]
             Write::Raw(_) => 11,
         }
@@ -228,6 +245,16 @@ impl Write {
             Write::EvilPointsDelete(a) => format!("evil_points delete {a}"),
             Write::ScriptState { account, key, .. } => format!("script_state {account}/{key}"),
             Write::ScriptWorldState { key, .. } => format!("script_world_state {key}"),
+            Write::PackRow { store, op } => format!(
+                "pack `{}` store `{}` {} {}",
+                store.pack,
+                store.name,
+                match op {
+                    silvermere_engine::pack_store::RowOp::Upsert(_) => "put",
+                    silvermere_engine::pack_store::RowOp::Delete(_) => "delete",
+                },
+                pack_row_key(store, op)
+            ),
             Write::BankBook { account, book } => format!("bank_book {account}/{}", book.bank),
             Write::BankBookDelete { account, bank } => format!("bank_book delete {account}/{bank}"),
             Write::Gang(g) => format!("gang {}", g.key),
@@ -239,6 +266,29 @@ impl Write {
             Write::Raw(sql) => format!("raw {sql}"),
         }
     }
+}
+
+/// A pack store row's key, as text: the conflict columns' values (`1/orchole1/42`).
+fn pack_row_key(
+    store: &silvermere_engine::pack_store::StoreDef,
+    op: &silvermere_engine::pack_store::RowOp,
+) -> String {
+    use silvermere_engine::pack_store::{Cell, RowOp};
+    let conflict = store.conflict();
+    let cells: Vec<&Cell> = match op {
+        RowOp::Upsert(row) => conflict.iter().filter_map(|&i| row.get(i)).collect(),
+        RowOp::Delete(keys) => keys.iter().collect(),
+    };
+    cells
+        .iter()
+        .map(|c| match c {
+            Cell::Int(n) => n.to_string(),
+            Cell::Text(s) => s.clone(),
+            Cell::Bool(b) => b.to_string(),
+            other => format!("{other:?}"),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Applies one write on `conn`.
@@ -280,6 +330,7 @@ async fn apply(conn: &mut Conn, db: &Db, write: &Write) -> Result<()> {
         Write::ScriptWorldState { key, value: None } => {
             repo::script_world_state::delete(conn, key).await
         }
+        Write::PackRow { store, op } => repo::pack_rows::apply(conn, store, op).await,
         Write::BankBook { account, book } => repo::bank_books::put(conn, *account, book).await,
         Write::BankBookDelete { account, bank } => repo::bank_books::delete(conn, *account, *bank)
             .await
@@ -457,7 +508,8 @@ async fn apply_stage(conn: &mut Conn, db: &Db, writes: &[&Write]) -> Result<()> 
     let events = pick!(Write::Event(e) => e);
     let n = events.len();
     timed("event_insert", n, crate::events::append_many(conn, &events)).await?;
-    // rare (a closed book, a gang save or disband): one at a time
+    // rare (a closed book, a gang save or disband, a script's value or a pack store's row):
+    // one at a time
     for w in writes {
         if matches!(
             w,
@@ -466,6 +518,7 @@ async fn apply_stage(conn: &mut Conn, db: &Db, writes: &[&Write]) -> Result<()> 
                 | Write::GangDelete(_)
                 | Write::ScriptState { .. }
                 | Write::ScriptWorldState { .. }
+                | Write::PackRow { .. }
         ) {
             let started = std::time::Instant::now();
             apply(conn, db, w).await?;
@@ -546,7 +599,7 @@ pub struct Held {
 
 /// The kinds of write, as the unsaved count names them, players' records first (a
 /// character holds items whose ownership records are kept beside it).
-pub const KINDS: [&str; 14] = [
+pub const KINDS: [&str; 15] = [
     "character",
     "profile",
     "evil_points",
@@ -561,6 +614,7 @@ pub const KINDS: [&str; 14] = [
     "event",
     "script_state",
     "script_world_state",
+    "pack_row",
 ];
 
 /// Writes queued and not yet saved, per kind, and writes saved so far: what a shutdown

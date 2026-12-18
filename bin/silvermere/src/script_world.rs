@@ -197,6 +197,24 @@ pub async fn check_spaces(
     crate::pack_tables::check_spaces(db, &packs, &cfg.scripts.dir, &cfg.data_dir).await
 }
 
+/// The packs' stores (`sm.store`), read from their pack tables: none unless scripts and pack
+/// tables are on, on PostgreSQL.
+pub async fn pack_stores(
+    cfg: &crate::config::Config,
+    db: &silvermere_db::Db,
+) -> anyhow::Result<silvermere_engine::pack_store::PackStores> {
+    if !cfg.scripts.enabled
+        || !cfg.scripts.tables.enabled
+        || db.dialect() != silvermere_db::Dialect::Postgres
+    {
+        return Ok(Default::default());
+    }
+    let Ok(packs) = silvermere_script::read_packs(&cfg.scripts.dir) else {
+        return Ok(Default::default());
+    };
+    crate::pack_tables::stores::load(db, &packs, &cfg.scripts.tables).await
+}
+
 /// The start's definitions: nothing when scripts are off.
 pub fn prepare(
     scripts: &ScriptsCfg,

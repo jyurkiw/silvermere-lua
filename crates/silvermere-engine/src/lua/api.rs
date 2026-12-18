@@ -402,6 +402,33 @@ function sm.saved_world(pack)
   return setmetatable({ [SAVED_PACK] = pack }, world_mt)
 end
 
+-- a pack's stores: its pack tables, held in memory (docs/pack-tables.md#stores). Rows are
+-- copies; put saves. A character-level store takes the player first.
+local STORE = {}
+local store_methods = {}
+function store_methods.get(s, ...) return op('store_get', rawget(s, STORE), ...) end
+function store_methods.put(s, ...) return op('store_put', rawget(s, STORE), ...) end
+function store_methods.delete(s, ...) return op('store_delete', rawget(s, STORE), ...) end
+function store_methods.rows(s, ...)
+  local list = op('store_rows', rawget(s, STORE), ...)
+  local i = 0
+  return function()
+    i = i + 1
+    local e = list[i]
+    if e ~= nil then return e[1], e[2] end
+  end
+end
+local store_mt = {
+  __index = store_methods,
+  __newindex = function() error('sm.store: change rows with put', 2) end,
+}
+function sm.store(name)
+  if type(name) ~= 'string' or not name:match('^[%l][%l%d_]*$') then
+    error('sm.store("name"): a store named in [data.stores]', 2)
+  end
+  return setmetatable({ [STORE] = name }, store_mt)
+end
+
 -- clauses a text script's `lua <name>` runs
 local clauses = {}
 function sm.clause(name, fn)
@@ -1085,7 +1112,7 @@ fn tier_needed(op: &str) -> Tier {
         | "room_players" | "room_wild_monsters" | "room_exits" | "room_flags" | "room_tell"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" | "script_tier" | "after_blow"
-        | "script_warn" | "debug_write" | "now" => Tier::Blow,
+        | "script_warn" | "debug_write" | "now" | "store_get" | "store_rows" => Tier::Blow,
         "spell_get" | "item_available" | "spell_rounds" | "monster_resist" | "book" => Tier::Blow,
         "give_item" | "drop_item" => Tier::Action,
         "monster_heal" | "monster_walk" | "player_walk" | "player_heal" | "add_mana" | "spend_mana"
@@ -1098,7 +1125,7 @@ fn tier_needed(op: &str) -> Tier {
             Tier::Action
         }
         // a saved value is a database write: not on every blow
-        "saved_set" | "saved_world_set" => Tier::Action,
+        "saved_set" | "saved_world_set" | "store_put" | "store_delete" => Tier::Action,
         _ => Tier::Event,
     }
 }
@@ -1882,6 +1909,9 @@ impl Host for EngineHost<'_> {
                 }
                 ().into_lua_multi(lua)
             }
+            "store_get" | "store_put" | "store_delete" | "store_rows" => {
+                store_op(w, lua, op, &args)
+            }
             "saved_world_get" => {
                 let key = SavedKey::from(lua, &args, 0, 2, op, "sm.saved_world")?;
                 match w.script_world_state.get(&key.stored) {
@@ -1947,6 +1977,102 @@ impl Host for EngineHost<'_> {
             _ => Err(silvermere_script::mlua::Error::runtime(format!(
                 "no world operation `{op}`"
             ))),
+        }
+    }
+}
+
+/// `sm.store(name):get / put / delete / rows`: the calling pack's store `name`. A
+/// character-level store's first argument is the player.
+fn store_op(
+    w: &mut World,
+    lua: &Lua,
+    op: &str,
+    args: &MultiValue,
+) -> silvermere_script::mlua::Result<MultiValue> {
+    use crate::pack_store as ps;
+    let rt = silvermere_script::mlua::Error::runtime;
+    let name: String = arg(lua, args, 0, op)?;
+    let Some(pack) = silvermere_script::define::script_pack(lua) else {
+        return Err(rt(format!(
+            "sm.store('{name}'): stores belong to packs, and this script isn't in one"
+        )));
+    };
+    let Some(store) = w.pack_stores.get(&pack, &name) else {
+        return Err(rt(format!(
+            "sm.store('{name}'): pack `{pack}` has no store `{name}` ([data.stores] in its pack.toml, with scripts.tables.enabled on)"
+        )));
+    };
+    let def = store.def.clone();
+    let rest: Vec<Value> = args.iter().skip(1).cloned().collect();
+    // a character-level store: the player first, for their character's rows
+    let (account, rest) = if def.character.is_some() {
+        let who = rest.first().cloned().unwrap_or(Value::Nil);
+        let id = match &who {
+            Value::Table(t) => t.raw_get::<Option<i64>>("id")?,
+            Value::Integer(n) => Some(*n),
+            _ => None,
+        }
+        .and_then(|n| u16::try_from(n).ok())
+        .map(SessionId);
+        let Some(account) = id.and_then(|id| account_of(w, id)) else {
+            return Err(rt(format!(
+                "sm.store('{name}'): it's kept by character, so a player comes first (:{}(p, ...))",
+                op.trim_start_matches("store_")
+            )));
+        };
+        (Some(account), rest[1..].to_vec())
+    } else {
+        (None, rest)
+    };
+    let store = w.pack_stores.get_mut(&pack, &name).expect("found above");
+    match op {
+        "store_get" => {
+            let key = ps::key_from_lua(&def, &rest).map_err(rt)?;
+            match store.get(account, &key) {
+                Some(row) => ps::row_to_lua(lua, &def, row)?.into_lua_multi(lua),
+                None => Value::Nil.into_lua_multi(lua),
+            }
+        }
+        "store_rows" => {
+            let list = lua.create_table()?;
+            for (i, (key, row)) in store.rows(account).enumerate() {
+                let e = lua.create_table()?;
+                e.raw_set(1, ps::key_to_lua(lua, key)?)?;
+                e.raw_set(2, ps::row_to_lua(lua, &def, row)?)?;
+                list.raw_set(i + 1, e)?;
+            }
+            list.into_lua_multi(lua)
+        }
+        "store_put" => {
+            let Some(Value::Table(t)) = rest.first() else {
+                return Err(rt(format!(
+                    "sm.store('{name}'):put takes a row, a table by column name"
+                )));
+            };
+            let row = ps::row_from_lua(&def, t).map_err(rt)?;
+            let change = store.put(account, row).map_err(rt)?;
+            w.outbox.push(crate::event_loop::EngineOutput::Persist(
+                crate::event_loop::PersistRequest::PackRow {
+                    store: def,
+                    account,
+                    op: change,
+                },
+            ));
+            ().into_lua_multi(lua)
+        }
+        _ => {
+            let key = ps::key_from_lua(&def, &rest).map_err(rt)?;
+            let Some(change) = store.delete(account, &key) else {
+                return false.into_lua_multi(lua);
+            };
+            w.outbox.push(crate::event_loop::EngineOutput::Persist(
+                crate::event_loop::PersistRequest::PackRow {
+                    store: def,
+                    account,
+                    op: change,
+                },
+            ));
+            true.into_lua_multi(lua)
         }
     }
 }

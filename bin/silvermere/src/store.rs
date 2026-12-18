@@ -416,6 +416,40 @@ async fn handle(
         Job::Persist(PersistRequest::ScriptWorldState { key, value }) => {
             persist.send(Write::ScriptWorldState { key, value }).await?;
         }
+        Job::Persist(PersistRequest::PackRow { store, account, op }) => {
+            use silvermere_engine::pack_store::{Cell, RowOp};
+            // a character-level store's rows point at the character's row, which only the
+            // store knows: fill it in
+            let op = match (store.character, account) {
+                (None, _) => op,
+                (Some(col), Some(account)) => {
+                    let Some(id) = row_of(db, rows, account).await? else {
+                        tracing::warn!(
+                            pack = %store.pack,
+                            store = %store.name,
+                            account = account.0,
+                            "a pack store's row for a character that isn't saved yet: not written"
+                        );
+                        return Ok(());
+                    };
+                    match op {
+                        RowOp::Upsert(mut row) => {
+                            row[col] = Cell::Int(id.0);
+                            RowOp::Upsert(row)
+                        }
+                        RowOp::Delete(mut keys) => {
+                            keys.push(Cell::Int(id.0));
+                            RowOp::Delete(keys)
+                        }
+                    }
+                }
+                (Some(_), None) => {
+                    tracing::warn!(pack = %store.pack, store = %store.name, "a character-level store's row with no character: not written");
+                    return Ok(());
+                }
+            };
+            persist.send(Write::PackRow { store, op }).await?;
+        }
         Job::Persist(PersistRequest::LiftSanction {
             account,
             kind,

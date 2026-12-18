@@ -927,3 +927,173 @@ fn round_trip(rt: &tokio::runtime::Runtime, base: &str, n: &Names, db: &str) -> 
         anyhow::Ok(())
     })
 }
+
+/// `sm.store` against a real table: its columns read from the catalog, its rows loaded, and
+/// rows put and deleted through the persistence worker with the SQL silvermere builds.
+#[test]
+fn a_store_is_read_from_its_table_and_written_behind() {
+    let Some(base) = base_url() else {
+        eprintln!("skipped: SILVERMERE_DATABASE_URL names no PostgreSQL");
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let n = Names::new();
+    let result = stores_body(&rt, &base, &n);
+    rt.block_on(clean(&base, &n));
+    if let Err(e) = result {
+        panic!("{e:#}");
+    }
+}
+
+fn stores_body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<()> {
+    use silvermere::pack_tables::stores;
+    use silvermere_db::{Persist, PersistConfig, Write};
+    use silvermere_engine::pack_store::{Cell, ColType, RowOp};
+
+    let game_url = rt.block_on(make_game(base, n))?;
+    let manifest = |i: usize, stores: &str| {
+        Manifest::parse(&format!(
+            "name = \"pack{i}\"\nversion = \"1\"\nrequires = \">=1\"\n[data]\ndb_support = true\nusername = \"{}\"\nschema_name = \"{}\"\n[data.stores]\n{stores}",
+            n.roles[i], n.schemas[i]
+        ))
+        .unwrap()
+    };
+    let s0 = &n.schemas[0];
+    n.migration(
+        0,
+        "0001_quests.sql",
+        "CREATE TABLE quests (
+           pack_id INTEGER NOT NULL,
+           quest_key VARCHAR(8) NOT NULL,
+           quest_name TEXT NOT NULL,
+           retired BOOLEAN NOT NULL DEFAULT false,
+           step SMALLINT DEFAULT 1,
+           weight DOUBLE PRECISION,
+           general JSONB,
+           PRIMARY KEY (pack_id, quest_key));
+         INSERT INTO quests (pack_id, quest_key, quest_name, general)
+           VALUES (1, 'orchole1', 'The orc hole', '{\"kills\": 10}');
+         CREATE TABLE stamped (id INTEGER PRIMARY KEY, at TIMESTAMPTZ);
+         CREATE TABLE loose (id INTEGER);
+         CREATE TABLE journal (entry INTEGER, character_id BIGINT, PRIMARY KEY (entry, character_id));",
+    );
+    let packs = [manifest(
+        0,
+        "quests = { key = [\"pack_id\", \"quest_key\"] }",
+    )];
+    let planned: Vec<&Manifest> = packs.iter().collect();
+    let args = SpaceArgs {
+        database_url: game_url.clone(),
+        admin_url: Some(base.to_owned()),
+        print_sql: false,
+        scripts_dir: n.dir.clone(),
+        data_dir: n.dir.join("data"),
+    };
+    set_up_spaces(&packs, &planned, &on(), &args, &mut Vec::new())?;
+
+    rt.block_on(async {
+        let db = Db::connect(&game_url).await?;
+        let mut all = stores::load(&db, &packs, &on()).await?;
+        let store = all.get("pack0", "quests").context("the store")?;
+        let def = store.def.clone();
+        let names: Vec<&str> = def.columns.iter().map(|c| c.name.as_str()).collect();
+        ensure!(
+            names == ["pack_id", "quest_key", "quest_name", "retired", "step", "weight", "general"],
+            "{names:?}"
+        );
+        ensure!(def.key == [0, 1], "{:?}", def.key);
+        ensure!(def.columns[1].ty == ColType::Text { max_chars: Some(8) });
+        ensure!(def.columns[1].sql_type == "character varying(8)", "{}", def.columns[1].sql_type);
+        ensure!(def.columns[3].default == Some(Cell::Bool(false)), "{:?}", def.columns[3]);
+        ensure!(def.columns[4].default == Some(Cell::Int(1)) && !def.columns[4].not_null);
+        ensure!(def.columns[6].ty == ColType::Json);
+        // the migration's row, loaded
+        let key = [
+            silvermere_engine::pack_store::KeyCell::Int(1),
+            silvermere_engine::pack_store::KeyCell::Text("orchole1".into()),
+        ];
+        let row = store.get(None, &key).context("the loaded row")?.clone();
+        ensure!(row[6] == Cell::Json(serde_json::json!({"kills": 10})), "{row:?}");
+        ensure!(row[4] == Cell::Int(1) && row[5] == Cell::Null, "{row:?}");
+
+        // writes, through the worker: a new row, a change to the loaded one, then a delete
+        let (persist, task) = Persist::spawn(
+            std::sync::Arc::new(Db::connect(&game_url).await?),
+            PersistConfig::default(),
+        );
+        let store = all.get_mut("pack0", "quests").unwrap();
+        let fresh = vec![
+            Cell::Int(1),
+            Cell::Text("it's".into()),
+            Cell::Text("Quotes \"and\" 'all'".into()),
+            Cell::Bool(true),
+            Cell::Null,
+            Cell::Float(0.5),
+            Cell::Json(serde_json::json!({"steps": ["a", "b"], "n": null})),
+        ];
+        let mut changed = row.clone();
+        changed[2] = Cell::Text("The orc hole, again".into());
+        changed[6] = Cell::Null;
+        for op in [
+            store.put(None, fresh.clone()).map_err(anyhow::Error::msg)?,
+            store.put(None, changed).map_err(anyhow::Error::msg)?,
+        ] {
+            persist.send(Write::PackRow { store: def.clone(), op }).await?;
+        }
+        persist.flush().await?;
+        type QuestRow = (String, String, bool, Option<i64>, Option<f64>, Option<String>);
+        let got: Vec<QuestRow> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT quest_key::text, quest_name, retired, step::int8, weight, general::text FROM {s0}.quests ORDER BY quest_key"
+            )))
+            .fetch_all(&db.pool())
+            .await?;
+        ensure!(got.len() == 2, "{got:?}");
+        ensure!(
+            got[0] == ("it's".into(), "Quotes \"and\" 'all'".into(), true, None, Some(0.5), Some("{\"n\": null, \"steps\": [\"a\", \"b\"]}".into())),
+            "{:?}",
+            got[0]
+        );
+        ensure!(
+            got[1] == ("orchole1".into(), "The orc hole, again".into(), false, Some(1), None, None),
+            "{:?}",
+            got[1]
+        );
+        let op = store.delete(None, &key).context("deleted")?;
+        ensure!(op == RowOp::Delete(vec![Cell::Int(1), Cell::Text("orchole1".into())]));
+        persist.send(Write::PackRow { store: def.clone(), op }).await?;
+        persist.flush().await?;
+        let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {s0}.quests")))
+            .fetch_one(&db.pool())
+            .await?;
+        ensure!(left == 1, "{left} rows left");
+        ensure!(persist.dropped() == 0, "the worker dropped a write");
+        drop(persist);
+        let _ = task.await;
+
+        // what start refuses, each named
+        for (stores, says) in [
+            ("missing = { key = \"id\" }", "there's no table"),
+            ("stamped = { key = \"id\" }", "column `at` is timestamp with time zone"),
+            ("loose = { key = \"id\" }", "no primary key or unique constraint on exactly (id)"),
+            ("quests = { key = \"weight\" }", "a key is integers, text or booleans"),
+            ("quests = { key = \"nope\" }", "key column `nope` isn't in the table"),
+            (
+                "quests = { key = \"quest_key\", load = \"character\", character = \"pack_id\" }",
+                "it holds characters.id, a bigint",
+            ),
+            (
+                "journal = { key = \"entry\", load = \"character\", character = \"character_id\" }",
+                "character-level stores aren't built yet",
+            ),
+        ] {
+            let e = stores::load(&db, &[manifest(0, stores)], &on())
+                .await
+                .err()
+                .with_context(|| format!("{stores} was taken"))?;
+            ensure!(format!("{e}").contains(says), "{stores}: {e}");
+        }
+        db.close().await;
+        Ok(())
+    })
+}

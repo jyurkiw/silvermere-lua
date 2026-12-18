@@ -97,6 +97,21 @@ pub fn decode(lua: &Lua, text: &str) -> mlua::Result<Value> {
     })
 }
 
+/// `value` as JSON, by the same rules as a saved table (lists, string-keyed tables, no
+/// handles, cycles or gaps, at most [`MAX_DEPTH`] deep); `at` names where it is in errors
+/// (`progress.status_json`). Nil is JSON null.
+pub fn lua_to_json(value: &Value, at: &str) -> Result<Json, String> {
+    match value {
+        Value::Nil => Ok(Json::Null),
+        other => item(other, at, 0, &mut Vec::new()),
+    }
+}
+
+/// `json` as a new Lua value: null is nil, an array a list, an object a table.
+pub fn json_to_lua(lua: &Lua, json: &Json) -> mlua::Result<Value> {
+    from_json(lua, json)
+}
+
 fn text_of(s: &mlua::LuaString, at: &str) -> Result<String, String> {
     s.to_str()
         .map(|s| s.to_string())
