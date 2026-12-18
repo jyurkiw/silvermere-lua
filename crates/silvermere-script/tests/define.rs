@@ -580,6 +580,9 @@ fn run_time_registrations_are_no_ops_while_defining() {
          fire('the ford')
          assert(#sm.events() == 0 and sm.listening('login') == false)
          assert(sm.now() == 0 and sm.debug_write('x', 'y') == false)
+         local quests = sm.store('quests')
+         local ok, e = pcall(quests.get, quests, 1)
+         assert(not ok and tostring(e):find('read in play'), tostring(e))
          sm.define.help{ words = 'Waving', text = 'Wave.' }",
     )
     .expect("the file loads for definitions");

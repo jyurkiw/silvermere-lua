@@ -709,7 +709,15 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
              -- RNG_guard is asked for when the scripts run (the engine's prelude): nil
              -- here, so a pack doesn't take it for a server without it (false)
              sm.rng_guard = sm.rng_guard or nothing
-             sm.tier = sm.tier or function() return 'load' end",
+             sm.tier = sm.tier or function() return 'load' end
+             -- a pack's store may be named at the top level; its rows are only there in play
+             sm.store = sm.store or function(name)
+               local function not_yet()
+                 error(('sm.store(%q): its rows are read in play, not while definitions load')
+                   :format(tostring(name)), 2)
+               end
+               return { get = not_yet, put = not_yet, delete = not_yet, rows = not_yet }
+             end",
     )
     .set_name("=silvermere.define_stubs")
     .call::<()>(sm.clone())?;
