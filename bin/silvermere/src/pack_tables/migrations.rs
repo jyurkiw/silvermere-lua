@@ -153,25 +153,52 @@ pub async fn applied(db: &Db, schema: &str) -> anyhow::Result<Vec<Applied>> {
         .collect()
 }
 
-/// One pack's share of a run: its space and its files.
+/// One pack's share of a run: its space, its files, and the URL that logs in as its role
+/// ([`super::login::url`]).
 pub struct PackRun<'a> {
     pub pack: &'a str,
     pub tables: &'a Tables,
     pub files: &'a [Migration],
+    pub url: String,
 }
 
-/// Applies every pack's pending migrations in one transaction: for each pack, as its role
-/// (`SET LOCAL ROLE`) with its schema first on the search path, so what it makes is the
-/// pack's and silvermere's tables are read-only to it. A failure anywhere rolls all of it
-/// back. Returns a line for each echo table made and each migration applied.
-pub async fn run(db: &Db, game: &Game, packs: &[PackRun<'_>]) -> anyhow::Result<Vec<String>> {
+/// Applies each pack's pending migrations, a transaction per pack, on a connection logged in
+/// as the pack's role with its schema first on the search path: what it makes is the pack's,
+/// silvermere's tables are read-only to it, and there's no other role for its SQL to step
+/// into (`RESET ROLE` lands on the pack). A failure rolls back that pack's run and stops;
+/// packs before it keep theirs, recorded as applied. Returns a line for each echo table
+/// made and each migration applied.
+pub async fn run(game: &Game, packs: &[PackRun<'_>]) -> anyhow::Result<Vec<String>> {
     let mut done = Vec::new();
-    let mut tx = db.pool().begin().await?;
     for p in packs {
-        let (role, schema) = (ident(&p.tables.username), ident(&p.tables.schema_name));
+        sqlx::any::install_default_drivers();
+        let mut conn = <sqlx::AnyConnection as sqlx::Connection>::connect(&p.url)
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "pack `{}`: logging in as its role `{}` failed: {e}. The database's pg_hba.conf must let it connect as silvermere's user does; see docs/pack-tables.md#the-packs-login",
+                    p.pack,
+                    p.tables.username
+                )
+            })?;
+        let r = run_pack(&mut conn, game, p, &mut done).await;
+        let _ = sqlx::Connection::close(conn).await;
+        r?;
+    }
+    Ok(done)
+}
+
+async fn run_pack(
+    conn: &mut sqlx::AnyConnection,
+    game: &Game,
+    p: &PackRun<'_>,
+    done: &mut Vec<String>,
+) -> anyhow::Result<()> {
+    let mut tx = sqlx::Connection::begin(conn).await?;
+    {
+        let schema = ident(&p.tables.schema_name);
         let table = format!("{schema}.{}", ident(APPLIED));
         for sql in [
-            format!("SET LOCAL ROLE {role}"),
             format!("SET LOCAL search_path = {schema}, {}", ident(&game.schema)),
             format!(
                 "CREATE TABLE IF NOT EXISTS {table} (version BIGINT PRIMARY KEY, file TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
@@ -212,7 +239,7 @@ pub async fn run(db: &Db, game: &Game, packs: &[PackRun<'_>]) -> anyhow::Result<
                 .await
                 .map_err(|e| {
                     anyhow::anyhow!(
-                        "pack `{}`: migrations/{POSTGRES}/{} failed, so none of the migrations were applied: {e}",
+                        "pack `{}`: migrations/{POSTGRES}/{} failed, so none of its migrations were applied: {e}",
                         p.pack,
                         m.file
                     )
@@ -228,10 +255,9 @@ pub async fn run(db: &Db, game: &Game, packs: &[PackRun<'_>]) -> anyhow::Result<
             done.push(format!("applied {}: {}", p.pack, m.file));
         }
         done.extend(check_references(&mut tx, p, game).await?);
-        tx.execute("RESET ROLE").await?;
     }
     tx.commit().await?;
-    Ok(done)
+    Ok(())
 }
 
 /// Silvermere's tables whose rows are deleted and written again, and when: a pack row keyed
@@ -310,7 +336,7 @@ pub const REWRITTEN: &[(&str, &str)] = &[
 /// fail; one into a table silvermere rewrites is a warning, returned as a line, since it
 /// hurts only the pack.
 async fn check_references(
-    tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+    tx: &mut sqlx::AnyConnection,
     p: &PackRun<'_>,
     game: &Game,
 ) -> anyhow::Result<Vec<String>> {
@@ -328,7 +354,7 @@ async fn check_references(
     )
     .bind(&p.tables.schema_name)
     .bind(&game.schema)
-    .fetch_all(&mut **tx)
+    .fetch_all(&mut *tx)
     .await?;
     let mut blocking = Vec::new();
     let mut warnings = Vec::new();
@@ -355,7 +381,7 @@ async fn check_references(
     }
     if !blocking.is_empty() {
         anyhow::bail!(
-            "{}\nnone of the migrations were applied",
+            "{}\nnone of its migrations were applied",
             blocking.join("\n")
         );
     }
@@ -368,7 +394,7 @@ async fn check_references(
 /// `id = 1`. Returns whether it made one. An echo table the pack no longer names is left:
 /// its rows are the pack's.
 async fn echo_table(
-    tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+    tx: &mut sqlx::AnyConnection,
     p: &PackRun<'_>,
     game: &Game,
     t: &str,
@@ -378,7 +404,7 @@ async fn echo_table(
     let original = format!("{base}.{}", ident(t));
     let theirs: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
         .bind(&original)
-        .fetch_one(&mut **tx)
+        .fetch_one(&mut *tx)
         .await?;
     if theirs.is_none() {
         anyhow::bail!(
@@ -388,7 +414,7 @@ async fn echo_table(
     }
     let ours: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
         .bind(&copy)
-        .fetch_one(&mut **tx)
+        .fetch_one(&mut *tx)
         .await?;
     if ours.is_some() {
         return Ok(false);
@@ -405,7 +431,7 @@ async fn echo_table(
     )
     .bind(&game.schema)
     .bind(t)
-    .fetch_all(&mut **tx)
+    .fetch_all(&mut *tx)
     .await?;
     for r in defaults {
         let (name, def): (String, String) = (r.try_get("name")?, r.try_get("def")?);

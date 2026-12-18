@@ -116,7 +116,7 @@ chain above. The steps are that doc's parts.
 | T4 | `tables/pg-migrations` | The migration runner: `migrations/postgres/`, the applied table with checksums, run in `install` (rolled back with a failed check) and `update`; the start refuses a pack whose migrations don't match |
 | T5 | `tables/pg-echo` | `[db] echo`: the content tables it names (or `"all"`), columns only, no foreign keys or `id` sequences |
 | T6 | `tables/pg-checks` | The install checks, each with its `docs/pack-tables.md` section; `silvermere backup` / `restore` keep the pack schemas |
-| T7 | `tables/pg-store` | `sm.store` at the memory level, written behind under `SET LOCAL ROLE`, with size limits. In silvermere-modules, `mock_sm` gets `sm.store` |
+| T7 | `tables/pg-store` | `sm.store` at the memory level, written behind as the pack (its own login, or `SET LOCAL ROLE` for silvermere-made SQL only), with size limits. In silvermere-modules, `mock_sm` gets `sm.store` |
 | T8 | `tables/sqlite` | SQLite: `data/packs/<pack>/<pack>.db`, silvermere's database attached read-only for the pack's work, the same runner, echo and store; `database = "postgres"` refused; backups copy `data/packs/` |
 | T9 | `tables/character-level` | The `character` load level, and `max_load` |
 | T10 | `tables/sharing` | `depends` with `tables = "read"` / `"write"`, shared stores, the grants, `between_packs`. After packs load in dependency order ([#88](https://github.com/jyurkiw/silvermere-lua/issues/88)) |

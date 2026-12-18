@@ -2,6 +2,7 @@
 //! against `[scripts.tables]` and the database, at start and at install. Each problem
 //! names the pack and the field. See docs/pack-tables.md.
 
+pub mod login;
 pub mod migrations;
 pub mod postgres;
 
@@ -24,6 +25,8 @@ pub struct SpaceArgs {
     pub print_sql: bool,
     /// `scripts.dir`, where the packs' migrations are read from.
     pub scripts_dir: PathBuf,
+    /// `data_dir`, where the packs' passwords are kept ([`login`]).
+    pub data_dir: PathBuf,
 }
 
 /// A pack whose space can't be made because a role or schema is in the way.
@@ -101,21 +104,40 @@ async fn make_missing(
     out: &mut dyn Write,
 ) -> anyhow::Result<Vec<Blocked>> {
     let game = postgres::game(db).await?;
+    let database = postgres::database(db).await?;
     let mut missing = Vec::new();
     let mut blocked = Vec::new();
     for m in packs {
         let Some(t) = &m.tables else { continue };
         match postgres::state(db, t).await? {
-            postgres::State::Ready => {
-                let _ = writeln!(
-                    out,
-                    "pack `{}`: its space `{}` is ready",
-                    m.name, t.schema_name
-                );
-            }
+            postgres::State::Ready => match logs_in(db, &args.data_dir, t).await {
+                Ok(()) => {
+                    let _ = writeln!(
+                        out,
+                        "pack `{}`: its space `{}` is ready",
+                        m.name, t.schema_name
+                    );
+                }
+                Err(why) => missing.push(Work {
+                    pack: m.name.as_str(),
+                    sql: vec![postgres::login_sql(
+                        t,
+                        &login::verifier(&login::password(&args.data_dir, &t.username)?),
+                    )],
+                    what: "the login",
+                    done: format!(
+                        "pack `{}`: its role `{}` logs in again ({why})",
+                        m.name, t.username
+                    ),
+                }),
+            },
             postgres::State::Missing => missing.push(Work {
                 pack: m.name.as_str(),
-                sql: postgres::space_sql(t, &game),
+                sql: postgres::space_sql(
+                    t,
+                    &game,
+                    &login::verifier(&login::password(&args.data_dir, &t.username)?),
+                ),
                 what: "the space",
                 done: format!(
                     "pack `{}`: made its space, schema `{}` owned by role `{}`",
@@ -129,6 +151,7 @@ async fn make_missing(
                     &game,
                     role_exists,
                     &postgres::owned(db, &t.schema_name).await?,
+                    &login::verifier(&login::password(&args.data_dir, &t.username)?),
                 ),
                 what: "the repair of the restored space",
                 done: format!(
@@ -143,7 +166,7 @@ async fn make_missing(
         }
     }
     if missing.is_empty() {
-        migrate(db, &game, packs, &blocked, args, out).await?;
+        migrate(&game, &database, packs, &blocked, args, out).await?;
         return Ok(blocked);
     }
     if args.print_sql {
@@ -168,11 +191,28 @@ async fn make_missing(
             .map_err(|e| anyhow::anyhow!("pack `{}`: {} failed: {e:#}", w.pack, w.what))?;
         let _ = writeln!(out, "{}", w.done);
     }
-    migrate(db, &game, packs, &blocked, args, out).await?;
+    migrate(&game, &database, packs, &blocked, args, out).await?;
     Ok(blocked)
 }
 
-/// SQL an admin has to run for one pack: a new space, or a restored one handed back.
+/// Whether the role of `t` logs in with the kept password; why not when it doesn't.
+async fn logs_in(
+    db: &Db,
+    data_dir: &std::path::Path,
+    t: &silvermere_script::pack::Tables,
+) -> Result<(), String> {
+    let Some(password) = login::existing(data_dir, &t.username) else {
+        return Err(format!(
+            "no password kept in {}",
+            login::secret_path(data_dir, &t.username).display()
+        ));
+    };
+    let database = postgres::database(db).await.map_err(|e| e.to_string())?;
+    login::check(&login::url(db.url(), &database, &t.username, &password)).await
+}
+
+/// SQL an admin has to run for one pack: a new space, its login, or a restored one handed
+/// back.
 struct Work<'a> {
     pack: &'a str,
     sql: Vec<String>,
@@ -191,11 +231,11 @@ fn pack_migrations(
         .map_err(|e| anyhow::anyhow!("pack `{pack}`: {e}. See docs/pack-tables.md#migrations"))
 }
 
-/// Runs the pending migrations of `packs` that have a space (not `blocked`), all in one
-/// transaction.
+/// Runs the pending migrations of `packs` that have a space (not `blocked`), each logged in
+/// as its pack.
 async fn migrate(
-    db: &Db,
     game: &postgres::Game,
+    database: &str,
     packs: &[&Manifest],
     blocked: &[Blocked],
     args: &SpaceArgs,
@@ -213,15 +253,22 @@ async fn migrate(
             pack_migrations(&args.scripts_dir, &m.name)?,
         ));
     }
-    let runs: Vec<migrations::PackRun> = files
-        .iter()
-        .map(|(pack, tables, files)| migrations::PackRun {
+    let mut runs = Vec::new();
+    for (pack, tables, files) in &files {
+        let password = login::existing(&args.data_dir, &tables.username).ok_or_else(|| {
+            anyhow::anyhow!(
+                "pack `{pack}`: no password kept for its role in {}: run `silvermere scripts db init {pack}` with --admin-url or --print-sql",
+                login::secret_path(&args.data_dir, &tables.username).display()
+            )
+        })?;
+        runs.push(migrations::PackRun {
             pack,
             tables,
             files,
-        })
-        .collect();
-    for done in migrations::run(db, game, &runs).await? {
+            url: login::url(&args.database_url, database, &tables.username, &password),
+        });
+    }
+    for done in migrations::run(game, &runs).await? {
         let _ = writeln!(out, "{done}");
     }
     Ok(())
@@ -233,12 +280,20 @@ pub async fn check_spaces(
     db: &Db,
     packs: &[Manifest],
     scripts_dir: &std::path::Path,
+    data_dir: &std::path::Path,
 ) -> anyhow::Result<()> {
     let mut problems = Vec::new();
     for m in packs {
         let Some(t) = &m.tables else { continue };
         match postgres::state(db, t).await? {
             postgres::State::Ready => {
+                if let Err(why) = logs_in(db, data_dir, t).await {
+                    problems.push(format!(
+                        "pack `{}`: its role `{}` can't log in ({why}): run `silvermere scripts db init {}` with --admin-url or --print-sql. See docs/pack-tables.md#the-packs-login",
+                        m.name, t.username, m.name
+                    ));
+                    continue;
+                }
                 let files = match migrations::read(
                     &scripts_dir.join(PACKS_DIR).join(&m.name),
                     migrations::POSTGRES,

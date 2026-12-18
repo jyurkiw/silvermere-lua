@@ -194,7 +194,7 @@ pub async fn check_spaces(
     let Ok(packs) = silvermere_script::read_packs(&cfg.scripts.dir) else {
         return Ok(());
     };
-    crate::pack_tables::check_spaces(db, &packs, &cfg.scripts.dir).await
+    crate::pack_tables::check_spaces(db, &packs, &cfg.scripts.dir, &cfg.data_dir).await
 }
 
 /// The start's definitions: nothing when scripts are off.
