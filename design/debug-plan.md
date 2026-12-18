@@ -116,12 +116,18 @@ chain above. The steps are that doc's parts.
 | T4 | `tables/pg-migrations` | The migration runner: `migrations/postgres/`, the applied table with checksums, run in `install` (rolled back with a failed check) and `update`; the start refuses a pack whose migrations don't match |
 | T5 | `tables/pg-echo` | `[db] echo`: the content tables it names (or `"all"`), columns only, no foreign keys or `id` sequences |
 | T6 | `tables/pg-checks` | The install checks, each with its `docs/pack-tables.md` section; `silvermere backup` / `restore` keep the pack schemas |
-| T7 | `tables/pg-store` | `sm.store` at the memory level, written behind as the pack (its own login, or `SET LOCAL ROLE` for silvermere-made SQL only), with size limits. In silvermere-modules, `mock_sm` gets `sm.store` |
+| T7 | `tables/pg-store` | `sm.store` at the memory level: keys of one or more columns, rows checked against the table's own columns (types, NOT NULL, lengths) and the size limits, JSONB as Lua tables, written behind (silvermere-made SQL only, bound values). In silvermere-modules, `mock_sm` gets `sm.store` |
 | T8 | `tables/sqlite` | SQLite: `data/packs/<pack>/<pack>.db`, silvermere's database attached read-only for the pack's work, the same runner, echo and store; `database = "postgres"` refused; backups copy `data/packs/` |
-| T9 | `tables/character-level` | The `character` load level, and `max_load` |
+| T9 | `tables/character-level` | The `character` load level: `character = "<column>"` names the column pointing at `characters (id)`; a character's rows load at login with the character, the writer fills in the id, and they're dropped on delete and reroll. `max_load` |
 | T10 | `tables/sharing` | `depends` with `tables = "read"` / `"write"`, shared stores, the grants, `between_packs`. After packs load in dependency order ([#88](https://github.com/jyurkiw/silvermere-lua/issues/88)) |
 | T11 | `hooks/character-deleted` and on | `character_deleted`, then `character_saving` / `character_saved`, then room events, one PR each |
 | T12 | docs | `docs/pack-tables.md` finished; in silvermere-modules, the book chapter (the term is "pack tables", not "mods") and the skills |
+
+**Done, on PostgreSQL** (merged 2026-12-18, #97 to #107): T0 to T6, and three steps the
+review added. A restored space is handed back to its pack (`scripts db init`). CI runs the
+pack-table live tests against PostgreSQL 16, with a real backup-and-restore round trip. A
+pack's SQL runs logged in as the pack's own role, so it can't step out with `RESET ROLE`.
+Next: T7, then T9, which the quest tracker needs. T8 (SQLite) waits; PostgreSQL first.
 
 **Lairs for tools** (the doc's part 9) needs no pack tables and can go any time:
 **T-L1** in silvermere-modules, `commons.spawns` keeps each room's spec and returns them
@@ -138,14 +144,14 @@ silvermere-lua; the engine steps here are support work.
 
 | # | Where | What |
 |---|---|---|
-| Q1 | silvermere-modules `systems/quest_tracker` | The tracker system pack: `kill` / `kill_named` objectives, progress lines, `QUESTS`, storage in `sm.saved` behind one interface. Credit is the killer alone until E6 |
+| Q1 | silvermere-modules `systems/quest_tracker` | The tracker system pack, on its pack tables from the start ([tables.md](https://github.com/jyurkiw/silvermere-modules/blob/main/systems/quest_tracker/design/tables.md)): the start-up sync, `kill` / `kill_named` objectives, progress lines, `QUESTS`. Credit is the killer alone until E6. After T7 and T9 |
 | Q2 | silvermere-modules `commons` | `commons.quests.hand_in`: the classic check-take-give answer, written as stock clause lines |
 | E5 | silvermere-lua, [#93](https://github.com/jyurkiw/silvermere-lua/issues/93) | `sm.define.trainer` (class, levels, markup, optional `refuse`), given to rooms with `trainer =`. Pack classes get a way to level 11 |
 | Q3 | silvermere-modules `commons` | `trainer =` in `commons.rooms` specs |
 | E6 | silvermere-lua, [#94](https://github.com/jyurkiw/silvermere-lua/issues/94) | `p:group()` from Lua |
 | Q4 | silvermere-modules `systems/quest_tracker` | Group credit, through each quest's `credit` function |
 | Q5 | silvermere-modules `systems/quest_tracker` | `carry` and `visit` objectives |
-| Q6 | silvermere-modules `systems/quest_tracker` | The tracker's storage moves to a pack tables store (after T7) |
+
 
 Pack work after it: Janus's leg 1 (after Q1), Old Forde's quest (after his pack and Q2).
 
@@ -154,6 +160,6 @@ Pack work after it: Janus's leg 1 (after Q1), Old Forde's quest (after his pack 
 E1 → E2 → D1 → D2 → E4 → D3 (screen) → E3 → D3 (file) → D4 → verify in game → D6 docs → War Mage feeds (merged and working: blocks everything after) → B1 → B2 →
 Armsman feeds → M1 → M2 → M3 → M4 → M5 → F1 → F2 → F3 → phase 8 (debug log on pack files, file output by default) → the survey's gaps one at a time (D5 once the spawn hooks exist).
 
-Pack tables (phase 9) runs on its own: T-L1 → T-L2 any time; T0 → T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 (after #88) → T11 → T12.
+Pack tables (phase 9) runs on its own: T-L1 → T-L2 any time; T0 to T6 done; T7 → T9 → T8 → T10 (after #88) → T11 → T12.
 
-Quest support (phase 10) runs on its own too: Q1 → Q2 → E5 → Q3 → E6 → Q4 → Q5; Q6 after T7.
+Quest support (phase 10) follows pack tables: T7 → T9 → Q1 → Q2 → E5 → Q3 → E6 → Q4 → Q5.
