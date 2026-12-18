@@ -95,6 +95,99 @@ fn a_manifest_reads_and_refuses_what_it_should() {
     }
 }
 
+#[test]
+fn pack_tables_are_read_from_data_and_db() {
+    use silvermere_script::pack::{DatabaseNeed, Echo, LoadLevel, TableAccess};
+    let m = Manifest::parse(
+        r#"
+        name = "war-core"
+        version = "1"
+        requires = ">=1"
+        depends = [{ name = "caravans", tables = "read" }, { name = "x", source = "a/b" }]
+        [data]
+        db_support = true
+        database = "postgres"
+        [data.stores]
+        cargo = { key = "id" }
+        journals = { key = "id", load = "character" }
+        [db]
+        echo = ["rooms", "room_exits", "rooms"]
+        "#,
+    )
+    .unwrap();
+    let t = m.tables.as_ref().unwrap();
+    // the defaults, with the pack name's `-` as `_`
+    assert_eq!(t.username, "war_core_db_user");
+    assert_eq!(t.schema_name, "war_core");
+    assert_eq!(t.database, DatabaseNeed::Postgres);
+    assert_eq!(t.stores["cargo"].load, LoadLevel::Memory);
+    assert_eq!(t.load(), LoadLevel::Character);
+    assert_eq!(t.echo.tables(), ["rooms", "room_exits"]);
+    assert_eq!(m.depends[0].tables(), Some(TableAccess::Read));
+    assert_eq!(m.depends[1].source(), Some("a/b"));
+    assert_eq!(m.depends[1].tables(), None);
+    // "all", and names set by hand
+    let m = Manifest::parse(
+        "name = \"a\"\nversion = \"1\"\nrequires = \">=1\"\n[data]\ndb_support = true\nusername = \"a_role\"\nschema_name = \"a_space\"\n[db]\necho = \"all\"",
+    )
+    .unwrap();
+    let t = m.tables.unwrap();
+    assert_eq!(
+        (t.username.as_str(), t.schema_name.as_str()),
+        ("a_role", "a_space")
+    );
+    assert_eq!(t.echo, Echo::All);
+    assert_eq!(
+        t.echo.tables().len(),
+        silvermere_script::pack::ECHO_TABLES.len()
+    );
+    // without db_support the rest is ignored
+    let m = Manifest::parse(
+        "name = \"a\"\nversion = \"1\"\nrequires = \">=1\"\n[data]\nusername = \"a_role\"\n[db]\necho = \"all\"",
+    )
+    .unwrap();
+    assert_eq!(m.tables, None);
+    let head = "name = \"a\"\nversion = \"1\"\nrequires = \">=1\"\n";
+    for (text, why) in [
+        (
+            "[data]\ndb_support = true\nschema_name = \"Bad\"",
+            "schema_name = \"Bad\"",
+        ),
+        (
+            "[data]\ndb_support = true\nusername = \"pg_mine\"",
+            "username = \"pg_mine\"",
+        ),
+        (
+            "[data]\ndb_support = true\ndatabase = \"mysql\"",
+            "database = \"mysql\"",
+        ),
+        (
+            "[data]\ndb_support = true\n[data.stores]\nc = { key = \"id\", load = \"lazy\" }",
+            "load = \"lazy\"",
+        ),
+        (
+            "[data]\ndb_support = true\n[db]\necho = [\"characters\"]",
+            "`characters` isn't one of silvermere's content tables",
+        ),
+        (
+            "[data]\ndb_support = true\n[db]\necho = \"some\"",
+            "\"all\"",
+        ),
+        ("[data]\ndb_support = true\ncolour = 1", "colour"),
+        (
+            "depends = [{ name = \"b\", tables = \"own\" }]",
+            "tables = \"own\"",
+        ),
+        (
+            "depends = [{ name = \"b\", colour = 1 }]",
+            "unknown key `colour`",
+        ),
+    ] {
+        let e = Manifest::parse(&format!("{head}{text}")).unwrap_err();
+        assert!(e.contains(why), "{text}: {e}");
+    }
+}
+
 struct TempDir(PathBuf);
 
 impl TempDir {
