@@ -163,6 +163,7 @@ jobs:
       - name: postgres 16 client
         if: ${{ !cancelled() }}
         run: |
+          sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends postgresql-client-16
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
       - name: test (postgres subset)
