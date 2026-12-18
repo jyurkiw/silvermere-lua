@@ -1039,3 +1039,234 @@ pub fn swing(world: &mut World, id: SessionId, mon: ActiveMonsterId, n: u32) -> 
     }
     true
 }
+
+/// Where a monster's cast comes from, as the `monster_cast` hooks name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonsterCastKind {
+    /// A spell attack: one of its attack slots.
+    Attack,
+    /// An attack's hit spell, after a hit that did damage.
+    Hit,
+    /// Its spell list, after a combat round.
+    Spells,
+    /// Its create spell, as it spawns.
+    Create,
+    /// Its death spell, as it dies.
+    Death,
+}
+
+impl MonsterCastKind {
+    /// The word a script sees in `c.kind`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Attack => "attack",
+            Self::Hit => "hit",
+            Self::Spells => "spells",
+            Self::Create => "create",
+            Self::Death => "death",
+        }
+    }
+}
+
+/// What the `monster_cast` hooks left of a monster's cast: the spell and the cast level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonsterCastPlan {
+    pub spell: SpellNo,
+    pub level: i32,
+    /// Added to the cast roll's chance, in percent (a cast at a player).
+    pub chance_add: i32,
+}
+
+/// `monster_cast(monster, target, spell, c)` before a monster's cast, before its cast roll.
+/// `c.kind` is where the cast comes from (`attack`, `hit`, `spells`, `create`, `death`);
+/// `c.chance_add` (0) is added to the cast roll's chance, in percent, for a cast at a
+/// player (the hooks' changes add up); `c.spell` and `c.level` may be changed (not for a spell attack, whose spell, chance and
+/// level are its attack slot's: they're shown, and a change is ignored). Any hook returning
+/// `false` cancels the cast: None. With no hook the plan is the cast as given.
+pub fn monster_cast_hook(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    target: Option<SessionId>,
+    kind: MonsterCastKind,
+    plan: MonsterCastPlan,
+) -> Option<MonsterCastPlan> {
+    if !has_hooks("monster_cast") {
+        return Some(plan);
+    }
+    let tables: std::cell::RefCell<Vec<Table>> = std::cell::RefCell::new(Vec::new());
+    let answers = fire(world, "monster_cast", Tier::Action, |h, lua| {
+        let c = lua.create_table()?;
+        c.set("kind", kind.word())?;
+        c.set("spell", i64::from(plan.spell.0))?;
+        c.set("level", plan.level)?;
+        c.set("chance_add", 0)?;
+        tables.borrow_mut().push(c.clone());
+        let t = match target {
+            Some(id) => h.player(id)?,
+            None => Value::Nil,
+        };
+        (h.monster(mon)?, t, i64::from(plan.spell.0), c).into_lua_multi(lua)
+    });
+    if answers.iter().any(|v| matches!(v, Value::Boolean(false))) {
+        return None;
+    }
+    let tables = tables.into_inner();
+    let mut out = plan;
+    for c in &tables {
+        let add = c
+            .get::<Option<i64>>("chance_add")
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        out.chance_add = out.chance_add.saturating_add(add.clamp(-1000, 1000) as i32);
+    }
+    if kind == MonsterCastKind::Attack {
+        return Some(out);
+    }
+    // each hook saw its own table: the last change made wins
+    for c in tables {
+        if let Some(s) = c.get::<Option<i64>>("spell").ok().flatten()
+            && s != i64::from(plan.spell.0)
+            && let Ok(s) = i16::try_from(s)
+            && world.spells.contains_key(&SpellNo(s))
+        {
+            out.spell = SpellNo(s);
+        }
+        if let Some(l) = c.get::<Option<i64>>("level").ok().flatten()
+            && l != i64::from(plan.level)
+        {
+            out.level = l.clamp(-128, 127) as i32;
+        }
+    }
+    Some(out)
+}
+
+/// `monster_cast_done(monster, target, spell, r)` after a monster's cast went off or was
+/// stopped: `r.kind` as `monster_cast`'s; `r.outcome` "applied", "resisted", "failed",
+/// "tired" (too little energy: nothing happened) or "nothing" (nothing cast); `r.damage`
+/// the hit points the target player lost; `r.killed` whether the cast killed them.
+#[allow(clippy::too_many_arguments)]
+pub fn monster_cast_done(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    target: Option<SessionId>,
+    spell: SpellNo,
+    kind: MonsterCastKind,
+    outcome: &str,
+    damage: i32,
+    killed: bool,
+) {
+    if !has_hooks("monster_cast_done") {
+        return;
+    }
+    fire(world, "monster_cast_done", Tier::Action, |h, lua| {
+        let r = lua.create_table()?;
+        r.set("kind", kind.word())?;
+        r.set("outcome", outcome)?;
+        r.set("damage", damage)?;
+        r.set("killed", killed)?;
+        let t = match target {
+            Some(id) => h.player(id)?,
+            None => Value::Nil,
+        };
+        let m = h.monster(mon).unwrap_or(Value::Nil);
+        (m, t, i64::from(spell.0), r).into_lua_multi(lua)
+    });
+}
+
+/// A player's resistance to `element` in percent, as its damage is cut (100 and above: none
+/// gets through; a kang's racial Poison Immunity is 100): the ability with the scripts'
+/// resistance mod, as a monster spell's damage is cut. None for a player not in the game.
+pub fn player_resist(world: &World, id: SessionId, element: &str) -> Result<Option<i32>, String> {
+    let ability = element_ability(element).ok_or_else(|| format!("no element `{element}`"))?;
+    Ok(crate::combat::player(world, id).map(|p| {
+        crate::combat::user_ability(world, p, ability)
+            + world.script_mods.get(&p.userid).map_or(0, |m| m.resist)
+    }))
+}
+
+/// Deals `amount` damage to the player, cut by their resistance to `element` when one is
+/// given ([`player_resist`]). Nothing is said: the script tells them; their prompt is sent.
+/// A player taken from above 0 to below it is knocked out, and one past death dies, by the
+/// engine's own paths (as a poison tick's). Returns the damage dealt and whether they died.
+pub fn damage_player(
+    world: &mut World,
+    id: SessionId,
+    amount: i32,
+    element: Option<&str>,
+) -> Result<(i32, bool), String> {
+    let mut dealt = amount.max(0);
+    if let Some(e) = element {
+        let Some(resist) = player_resist(world, id, e)? else {
+            return Ok((0, false));
+        };
+        dealt = silvermere_rules::spells::resist::apply_element_resistance(dealt, resist).max(0);
+    }
+    let Some(p) = crate::combat::player_mut(world, id) else {
+        return Ok((0, false));
+    };
+    if dealt == 0 {
+        return Ok((0, false));
+    }
+    let wasup = p.hp > 0;
+    p.hp = p.hp.saturating_sub(dealt.min(i32::from(i16::MAX)) as i16);
+    let knocked_out = wasup && p.hp < 0;
+    world.touch(id);
+    if let Some(s) = world.session_mut(id) {
+        s.push_prompt();
+    }
+    if knocked_out {
+        crate::combat::knock_out_user(world, id);
+    }
+    let died = crate::combat::check_kill_user(world, id).died();
+    Ok((dealt, died))
+}
+
+/// Ends a lasting spell on the player as its last round would: the slot cleared, the
+/// ending line, its undo and its "cast on ending" spell. Returns whether they had it.
+pub fn end_player_spell(world: &mut World, id: SessionId, spell: SpellNo) -> bool {
+    let Some(spl) = world.spells.get(&spell).cloned() else {
+        return false;
+    };
+    let Some(p) = crate::combat::player_mut(world, id) else {
+        return false;
+    };
+    let Some(i) = p.spells.iter().position(|&s| s == spell && spell.0 != 0) else {
+        return false;
+    };
+    let power = i32::from(p.spellvals[i]);
+    p.spells[i] = SpellNo(0);
+    p.spellvals[i] = 0;
+    p.spellrnds[i] = 0;
+    crate::spells::active::end_player_spell(world, id, &spl, power, true);
+    true
+}
+
+/// A monster's ability by name (`Spellcasting`, `Mute`, as `sm.define` names them): its
+/// total from the record, its items and the spells on it, and whether it has it at all.
+/// (0, false) for a monster that's gone.
+pub fn monster_ability_named(
+    world: &World,
+    mon: ActiveMonsterId,
+    name: &str,
+) -> Result<(i32, bool), String> {
+    use silvermere_types::enums::Ability;
+    let squash = |s: &str| -> String {
+        s.chars()
+            .filter(|c| !matches!(c, ' ' | '-' | '_'))
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let want = squash(name);
+    let ability = Ability::ALL
+        .iter()
+        .copied()
+        .find(|a| *a != Ability::None && squash(&format!("{a:?}")) == want)
+        .ok_or_else(|| format!("no ability `{name}`"))?;
+    Ok(world.active_monsters.peek(mon).map_or((0, false), |m| {
+        (
+            crate::combat::monster_ability(world, m, ability),
+            crate::combat::monster_has(world, m, ability),
+        )
+    }))
+}

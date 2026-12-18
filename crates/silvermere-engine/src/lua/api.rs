@@ -166,6 +166,19 @@ function Player.book(p)
   local rows, kai = op('book', rawget(p, 'id'))
   return rows, kai
 end
+-- damage from a script: { amount, element }; returns the damage dealt and whether they died
+function Player.damage(p, spec)
+  if type(spec) == 'number' then spec = { amount = spec } end
+  if math.type(spec.amount) ~= 'integer' or spec.amount < 0 then
+    error('p:damage{ amount = whole number, 0 or more, element = ... }', 2)
+  end
+  return op('player_damage', rawget(p, 'id'), spec.amount, spec.element)
+end
+function Player.resist(p, element) return op('player_resist', rawget(p, 'id'), element) end
+function Player.end_spell(p, n)
+  if math.type(n) ~= 'integer' then error('p:end_spell(spell number)', 2) end
+  return op('end_player_spell', rawget(p, 'id'), n)
+end
 function Player.heal(p, amount)
   if math.type(amount) ~= 'integer' or amount < 0 then error('p:heal(whole number, 0 or more)', 2) end
   return op('player_heal', rawget(p, 'id'), amount)
@@ -221,6 +234,12 @@ function Monster.add_spell(m, spell, rounds, value)
     error('m:add_spell(spell number, rounds 1 or more, value or nil)', 2)
   end
   return op('monster_add_spell', rawget(m, 'id'), spell, rounds, value)
+end
+-- an ability's total on the monster (its record, items and the spells on it), and whether
+-- it has it: m:ability('Spellcasting')
+function Monster.ability(m, name)
+  if type(name) ~= 'string' then error('m:ability(ability name)', 2) end
+  return op('monster_ability', rawget(m, 'id'), name)
 end
 function Monster.resist(m, element) return op('monster_resist', rawget(m, 'id'), element) end
 
@@ -1246,6 +1265,8 @@ fn tier_needed(op: &str) -> Tier {
         | "knock_down" | "stun" | "queue_counter" | "script_tier" | "after_blow"
         | "script_warn" | "debug_write" | "now" | "store_get" | "store_rows" => Tier::Blow,
         "spell_get" | "item_available" | "spell_rounds" | "monster_resist" | "book" => Tier::Blow,
+        "player_resist" | "monster_ability" => Tier::Blow,
+        "player_damage" | "end_player_spell" => Tier::Action,
         "give_item" | "give_coins" | "take_item" | "drop_item" | "add_exp" => Tier::Action,
         "monster_heal" | "monster_walk" | "player_walk" | "player_heal" | "add_mana" | "spend_mana"
         | "monster_add_spell" => Tier::Action,
@@ -1470,6 +1491,37 @@ impl Host for EngineHost<'_> {
                     .and_then(|p| w.classes.get(&p.class))
                     .is_some_and(|c| c.magery == silvermere_types::enums::Magery::Kai);
                 (rows, kai).into_lua_multi(lua)
+            }
+            "player_damage" => {
+                let id = session_arg(lua, &args, op)?;
+                let amount: i64 = arg(lua, &args, 1, op)?;
+                let element: Option<String> = arg(lua, &args, 2, op)?;
+                let amount = amount.clamp(0, i64::from(i16::MAX)) as i32;
+                let (dealt, died) = super::combat::damage_player(w, id, amount, element.as_deref())
+                    .map_err(silvermere_script::mlua::Error::runtime)?;
+                (dealt, died).into_lua_multi(lua)
+            }
+            "monster_ability" => {
+                let n = monster_arg(lua, &args, op)?;
+                let name: String = arg(lua, &args, 1, op)?;
+                let (value, has) = super::combat::monster_ability_named(w, n, &name)
+                    .map_err(silvermere_script::mlua::Error::runtime)?;
+                (value, has).into_lua_multi(lua)
+            }
+            "player_resist" => {
+                let id = session_arg(lua, &args, op)?;
+                let element: String = arg(lua, &args, 1, op)?;
+                super::combat::player_resist(w, id, &element)
+                    .map_err(silvermere_script::mlua::Error::runtime)?
+                    .into_lua_multi(lua)
+            }
+            "end_player_spell" => {
+                let id = session_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                let ended = i16::try_from(n).is_ok_and(|n| {
+                    super::combat::end_player_spell(w, id, silvermere_types::ids::SpellNo(n))
+                });
+                ended.into_lua_multi(lua)
             }
             "player_heal" => {
                 let id = session_arg(lua, &args, op)?;

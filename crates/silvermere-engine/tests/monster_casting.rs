@@ -1124,13 +1124,34 @@ fn a_death_spell_casts_on_death() {
 #[test]
 fn by_number_needs_a_player_for_a_single_spell() {
     let (mut w, id, _, m) = scene(SHAMAN);
-    cast_by_number(&mut w, m, SpellNo(12), 1, None);
+    cast_by_number(
+        &mut w,
+        m,
+        SpellNo(12),
+        1,
+        None,
+        silvermere_engine::lua::combat::MonsterCastKind::Spells,
+    );
     assert!(text(&mut w, id).is_empty());
     assert_eq!(plr(&mut w, id).hp, 100);
-    cast_by_number(&mut w, m, SpellNo(12), 1, Some(id));
+    cast_by_number(
+        &mut w,
+        m,
+        SpellNo(12),
+        1,
+        Some(id),
+        silvermere_engine::lua::combat::MonsterCastKind::Spells,
+    );
     assert!(plr(&mut w, id).hp < 100);
     // an unknown spell does nothing
-    cast_by_number(&mut w, m, SpellNo(31000), 1, Some(id));
+    cast_by_number(
+        &mut w,
+        m,
+        SpellNo(31000),
+        1,
+        Some(id),
+        silvermere_engine::lua::combat::MonsterCastKind::Spells,
+    );
 }
 
 // The dark monk heals and buffs itself after the round: way of the swan
@@ -1170,7 +1191,14 @@ fn a_buff_caster_casts_on_itself() {
     let m = place(&mut w, 911);
     text(&mut w, id);
     // tiger at level 12: 2 + 12*1/10 = 3
-    cast_by_number(&mut w, m, SpellNo(38), 12, Some(id));
+    cast_by_number(
+        &mut w,
+        m,
+        SpellNo(38),
+        12,
+        Some(id),
+        silvermere_engine::lua::combat::MonsterCastKind::Spells,
+    );
     assert_eq!(mon(&mut w, m).spells[0].spell, SpellNo(38));
     assert_eq!(mon(&mut w, m).spells[0].rounds, 60);
     assert_eq!(mon(&mut w, m).spells[0].value, 3);
@@ -1178,6 +1206,13 @@ fn a_buff_caster_casts_on_itself() {
     let lines = text(&mut w, id);
     assert!(lines.iter().any(|l| l.contains("on itself")), "{lines:?}");
     // the instant swan does not add a slot
-    cast_by_number(&mut w, m, SpellNo(36), 12, Some(id));
+    cast_by_number(
+        &mut w,
+        m,
+        SpellNo(36),
+        12,
+        Some(id),
+        silvermere_engine::lua::combat::MonsterCastKind::Spells,
+    );
     assert_eq!(mon(&mut w, m).spells[1].spell, SpellNo(0));
 }

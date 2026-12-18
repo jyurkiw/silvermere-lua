@@ -410,3 +410,310 @@ fn a_pack_monster_casts_a_monster_school_spell_no_player_can_have() {
     );
     lua::stop();
 }
+
+const TOAD: &str = "
+    sm.define.spell{ id = 'toad_venom', like = 25, name = 'toad venom', short = 'tven',
+      magic = 'Mon-0', element = 'poison', duration = 7, minval = 0, maxval = 0,
+      abilities = { { name = 'Poison', value = 0 } } }
+    sm.define.monster{
+      id = 'cane_toad', name = 'cane toad', level = 2, maxhp = 40, energy = 1000,
+      attacks = { { pct = 100, min = 2, max = 4, energy = 1000,
+                    hitspell = sm.id.spell('toad_venom') } },
+    }
+    VENOM = sm.id.spell('toad_venom')
+    LET_IT, CURE, DEALT = false, false, 0
+    KINDS, OUTCOMES = {}, {}
+    sm.on('monster_cast', function(m, p, spell, c)
+      KINDS[#KINDS + 1] = c.kind
+      if spell == VENOM and c.kind == 'hit' and not LET_IT then return false end
+    end)
+    sm.on('monster_cast_done', function(m, p, spell, r)
+      OUTCOMES[#OUTCOMES + 1] = r.outcome
+    end)
+    sm.on('round_tick', function()
+      for _, p in ipairs(sm.players()) do
+        if p:has_spell(VENOM) then
+          local dealt = p:damage{ amount = 2, element = 'poison' }
+          DEALT = DEALT + dealt
+          if CURE then p:end_spell(VENOM) end
+        end
+      end
+    end)
+    sm.on('set_flag', function(k, v) _G[k] = v end)
+    sm.on('poison_first', function(amount)
+      local p = sm.players()[1]
+      -- one answer: the resistance, and the damage dealt in the units
+      return p:resist('poison') * 1000 + (p:damage{ amount = amount, element = 'poison' })
+    end)
+    sm.on('spawn_toad', function(map, room)
+      local m = sm.room.spawn(map, room, { monster = sm.id.monster('cane_toad') })
+      return m and m.id or false
+    end)
+";
+
+/// A hit spell a pack's Lua decides on: `monster_cast` cancels it, or lets it land; the
+/// lasting venom is ticked from `round_tick` with `p:damage` and ended with `p:end_spell`;
+/// Poison Immunity (a kang's) keeps both the spell and the damage off.
+#[test]
+fn a_hit_spell_runs_through_the_monster_cast_hooks_and_scripted_poison() {
+    use silvermere_engine::combat::monster_cast;
+    use silvermere_rules::abilities::Ability;
+
+    let mut w = world();
+    w.script_setup = Some(Arc::new(ScriptSetup {
+        sources: vec![("packs/toads/toads.lua".into(), TOAD.into())],
+        memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
+        lock: IdLock::default(),
+    }));
+    lua::define_into_world(&mut w).expect("the definitions apply");
+    lua::start(&mut w).expect("the pack starts");
+    let venom = *w
+        .spells
+        .keys()
+        .find(|n| w.spells[n].name == "toad venom")
+        .unwrap();
+    let id = druid(&mut w, "Ayla", 5);
+    w.rooms.get_mut(&RoomKey::new(1, ROOM)).unwrap().maxmonsters = 2;
+    let got = lua::fire(&mut w, "spawn_toad", Tier::Action, |_, lua| {
+        (1, ROOM).into_lua_multi(lua)
+    });
+    let Some(Value::Integer(n)) = got.into_iter().next() else {
+        panic!("no toad spawned")
+    };
+    let mon = ActiveMonsterId(n as i32);
+    let has = |w: &World| {
+        w.session(id)
+            .unwrap()
+            .player()
+            .unwrap()
+            .spells
+            .contains(&venom)
+    };
+    let flag = |w: &mut World, k: &'static str, v: bool| {
+        lua::fire(w, "set_flag", Tier::Action, |_, lua| {
+            (k, v).into_lua_multi(lua)
+        });
+    };
+    // the hook says no: nothing is cast
+    assert_eq!(monster_cast(&mut w, mon, None, id, i32::from(venom.0)), 0);
+    assert!(!has(&w));
+    let firsts = lua::host()
+        .unwrap()
+        .global::<silvermere_script::mlua::Table>("KINDS")
+        .unwrap()
+        .get::<String>(1)
+        .unwrap();
+    assert_eq!(firsts, "hit");
+    let outcome = lua::host()
+        .unwrap()
+        .global::<silvermere_script::mlua::Table>("OUTCOMES")
+        .unwrap()
+        .get::<String>(1)
+        .unwrap();
+    assert_eq!(outcome, "nothing");
+
+    // let through: over a few tries one lands (the cast roll and the resistance)
+    flag(&mut w, "LET_IT", true);
+    for _ in 0..40 {
+        if let Some(m) = w.active_monsters.peek_mut(mon) {
+            m.energy = 1000;
+        }
+        monster_cast(&mut w, mon, None, id, i32::from(venom.0));
+        if has(&w) {
+            break;
+        }
+    }
+    assert!(has(&w), "the venom never landed");
+
+    // each round the script's tick does its damage
+    let hp_of = |w: &World| w.session(id).unwrap().player().unwrap().hp;
+    let hp = hp_of(&w);
+    lua::fire(&mut w, "round_tick", Tier::Action, |_, lua| {
+        ().into_lua_multi(lua)
+    });
+    assert_eq!(hp_of(&w), hp - 2);
+
+    // the script ends it early
+    flag(&mut w, "CURE", true);
+    lua::fire(&mut w, "round_tick", Tier::Action, |_, lua| {
+        ().into_lua_multi(lua)
+    });
+    assert!(!has(&w), "p:end_spell left the venom on");
+    assert_eq!(hp_of(&w), hp - 4);
+
+    // a kang: racial Poison Immunity 100 keeps the spell off, and poison damage
+    let race = w.session(id).unwrap().player().unwrap().race;
+    w.races.get_mut(&race).unwrap().abilities[0] = (Ability::PoisonImmune, 100);
+    for _ in 0..40 {
+        if let Some(m) = w.active_monsters.peek_mut(mon) {
+            m.energy = 1000;
+        }
+        monster_cast(&mut w, mon, None, id, i32::from(venom.0));
+    }
+    assert!(!has(&w), "a poison-immune player took the venom");
+    let hp = hp_of(&w);
+    let got = lua::fire(&mut w, "poison_first", Tier::Action, |_, lua| {
+        5.into_lua_multi(lua)
+    });
+    assert_eq!(
+        got,
+        [Value::Integer(100_000)],
+        "resistance 100, nothing dealt"
+    );
+    assert_eq!(hp_of(&w), hp, "poison damage got through immunity");
+    lua::stop();
+}
+
+const HEXER: &str = "
+    sm.define.spell{ id = 'shadow_bolt', like = 25, name = 'shadow bolt', short = 'shbo',
+      magic = 'Mon-0' }
+    sm.define.monster{
+      id = 'goblin_hexer', name = 'goblin hexer', level = 6, maxhp = 500, energy = 1000,
+      spells = { { spell = sm.id.spell('shadow_bolt'), pct = 100, level = 10 } },
+    }
+    -- the mute rule a pack gives monsters (the original lets a muted monster cast as
+    -- before): its Spellcasting penalty, tripled, counts against its cast roll
+    sm.on('monster_cast', function(m, p, spell, c)
+      local _, muted = m:ability('Mute')
+      if muted then
+        c.chance_add = c.chance_add + 3 * m:ability('Spellcasting')
+      end
+    end)
+    FAILED, CAST = 0, 0
+    sm.on('monster_cast_done', function(m, p, spell, r)
+      CAST = CAST + 1
+      if r.outcome == 'failed' then FAILED = FAILED + 1 end
+    end)
+    sm.on('spawn_hexer', function(map, room)
+      local m = sm.room.spawn(map, room, { monster = sm.id.monster('goblin_hexer') })
+      return m and m.id or false
+    end)
+";
+
+/// A mage mutes a pack monster that casts a pack Mon-0 spell: the monster's casts fail far
+/// more often, by the mute spell's Spellcasting penalty through a pack's `monster_cast` rule.
+#[test]
+fn a_muted_pack_caster_fails_its_lua_spells() {
+    use crate::fixtures::casting::{MAGE, spell};
+    use silvermere_engine::monsters::cast::cast_random;
+    use silvermere_engine::spells::cast::{CastOpts, CastTarget, Caster, cast};
+    use silvermere_rules::abilities::Ability;
+    use silvermere_types::enums::{Magery, SpellTarget, SpellType};
+    use silvermere_types::ids::SpellNo;
+
+    let mut w = world();
+    // the stock mute: Mage, at one monster or player, Spellcasting -20 to -40 and Mute
+    const MUTE: SpellNo = SpellNo(68);
+    w.spells.insert(
+        MUTE,
+        spell(
+            68,
+            "mute",
+            "mute",
+            SpellType::from_code(3),
+            SpellTarget::MonsterOrSingle,
+            Magery::Mage,
+            10,
+            400,
+            8,
+            (-40, -20),
+            (0, 0, 0, 0),
+            -15,
+            20,
+            0,
+            &[(Ability::Spellcasting, 0), (Ability::Mute, 0)],
+        ),
+    );
+    w.script_setup = Some(Arc::new(ScriptSetup {
+        sources: vec![("packs/hexers/hexers.lua".into(), HEXER.into())],
+        memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
+        lock: IdLock::default(),
+    }));
+    lua::define_into_world(&mut w).expect("the definitions apply");
+    lua::start(&mut w).expect("the pack starts");
+
+    let id = druid(&mut w, "Merlin", 15);
+    {
+        let c = w.session_mut(id).unwrap().character.as_mut().unwrap();
+        c.class = MAGE;
+        c.spellbook[3] = MUTE;
+        (c.mana, c.maxmana) = (500, 500);
+        c.spellcast = 300;
+    }
+    w.rooms.get_mut(&RoomKey::new(1, ROOM)).unwrap().maxmonsters = 2;
+    let got = lua::fire(&mut w, "spawn_hexer", Tier::Action, |_, lua| {
+        (1, ROOM).into_lua_multi(lua)
+    });
+    let Some(Value::Integer(n)) = got.into_iter().next() else {
+        panic!("no goblin hexer spawned")
+    };
+    let mon = ActiveMonsterId(n as i32);
+
+    // `casts` rounds of the hexer's spell at the player: its failure rate
+    let failure_rate = |w: &mut World, casts: i64| -> f64 {
+        let count = |k: &str| lua::host().unwrap().global::<i64>(k).unwrap();
+        let (f0, c0) = (count("FAILED"), count("CAST"));
+        for _ in 0..casts {
+            let p = w.session_mut(id).unwrap().character.as_mut().unwrap();
+            (p.hp, p.maxhp) = (500, 500);
+            if let Some(m) = w.active_monsters.peek_mut(mon) {
+                m.energy = 1000;
+            }
+            cast_random(w, mon, id);
+        }
+        let (f, c) = (count("FAILED") - f0, count("CAST") - c0);
+        assert_eq!(c, casts, "every round cast its one spell");
+        f as f64 / c as f64
+    };
+
+    let before = failure_rate(&mut w, 200);
+    assert!(before < 0.05, "an unmuted hexer fails {before}");
+
+    // the mage mutes it
+    for _ in 0..20 {
+        {
+            let c = w.session_mut(id).unwrap().character.as_mut().unwrap();
+            (c.mana, c.energy) = (500, 1000);
+            // one cast a round: a new round each try
+            c.settings |= silvermere_types::flags::PlayerSettings::CANCAST;
+        }
+        let r = cast(
+            &mut w,
+            Caster::Player(id),
+            MUTE,
+            CastTarget::Monster(mon),
+            CastOpts::default(),
+        );
+        let _ = (r, lines(&mut w, id));
+        if w.active_monsters
+            .peek(mon)
+            .is_some_and(|m| m.spells.iter().any(|s| s.spell == MUTE))
+        {
+            break;
+        }
+    }
+    let m = w.active_monsters.peek(mon).unwrap().clone();
+    assert!(
+        m.spells.iter().any(|s| s.spell == MUTE),
+        "the mute never took"
+    );
+    assert!(silvermere_engine::combat::monster_has(
+        &w,
+        &m,
+        Ability::Mute
+    ));
+    let penalty = silvermere_engine::combat::monster_ability(&w, &m, Ability::Spellcasting);
+    assert!(
+        (-40..=-20).contains(&penalty),
+        "mute's Spellcasting is {penalty}"
+    );
+
+    let after = failure_rate(&mut w, 200);
+    assert!(
+        after > 0.5,
+        "a muted hexer still casts: {after} failed (before {before}, Spellcasting {penalty})"
+    );
+    lua::stop();
+}

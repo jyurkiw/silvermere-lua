@@ -145,7 +145,14 @@ pub fn check_kill_monster_with(
     if let Some(kmon) = world.monsters.get(&mon.knownnum).cloned() {
         // the death spell, at level 1, at nobody
         if kmon.deathspell.0 != 0 {
-            crate::monsters::cast::cast_by_number(world, monnum, kmon.deathspell, 1, None);
+            crate::monsters::cast::cast_by_number(
+                world,
+                monnum,
+                kmon.deathspell,
+                1,
+                None,
+                crate::lua::combat::MonsterCastKind::Death,
+            );
         }
         // the death message's room text, to everyone there
         if kmon.deathmsg.0 != 0

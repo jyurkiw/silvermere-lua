@@ -664,7 +664,7 @@ pub fn monster_cast(
     id: SessionId,
     spell: i32,
 ) -> i32 {
-    crate::monsters::cast::cast_at_player(world, monster, slot, id, spell).code()
+    crate::monsters::cast::hooked_at_player(world, monster, slot, id, spell).code()
 }
 
 /// A monster's random spell at the player ([`crate::monsters::cast::cast_random`], T-052).
