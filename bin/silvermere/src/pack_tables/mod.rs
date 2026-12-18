@@ -2,9 +2,11 @@
 //! against `[scripts.tables]` and the database, at start and at install. Each problem
 //! names the pack and the field. See docs/pack-tables.md.
 
+pub mod migrations;
 pub mod postgres;
 
 use std::io::Write;
+use std::path::PathBuf;
 
 use silvermere_db::{Db, Dialect};
 use silvermere_script::pack::{DatabaseNeed, LoadLevel, Manifest, PACKS_DIR, TableAccess};
@@ -20,6 +22,8 @@ pub struct SpaceArgs {
     pub database_url: String,
     pub admin_url: Option<String>,
     pub print_sql: bool,
+    /// `scripts.dir`, where the packs' migrations are read from.
+    pub scripts_dir: PathBuf,
 }
 
 /// A pack whose space can't be made because a role or schema is in the way.
@@ -117,6 +121,7 @@ async fn make_missing(
         }
     }
     if missing.is_empty() {
+        migrate(db, &game, packs, &blocked, args, out).await?;
         return Ok(blocked);
     }
     if args.print_sql {
@@ -145,17 +150,92 @@ async fn make_missing(
             m.name, t.schema_name, t.username
         );
     }
+    migrate(db, &game, packs, &blocked, args, out).await?;
     Ok(blocked)
+}
+
+/// Each pack's migrations, read from its folder; an error names the pack.
+fn pack_migrations(
+    dir: &std::path::Path,
+    pack: &str,
+) -> anyhow::Result<Vec<migrations::Migration>> {
+    migrations::read(&dir.join(PACKS_DIR).join(pack), migrations::POSTGRES)
+        .map_err(|e| anyhow::anyhow!("pack `{pack}`: {e}. See docs/pack-tables.md#migrations"))
+}
+
+/// Runs the pending migrations of `packs` that have a space (not `blocked`), all in one
+/// transaction.
+async fn migrate(
+    db: &Db,
+    game: &postgres::Game,
+    packs: &[&Manifest],
+    blocked: &[Blocked],
+    args: &SpaceArgs,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let mut files = Vec::new();
+    for m in packs {
+        let Some(t) = &m.tables else { continue };
+        if blocked.iter().any(|b| b.pack == m.name) {
+            continue;
+        }
+        files.push((
+            m.name.as_str(),
+            t,
+            pack_migrations(&args.scripts_dir, &m.name)?,
+        ));
+    }
+    let runs: Vec<migrations::PackRun> = files
+        .iter()
+        .map(|(pack, tables, files)| migrations::PackRun {
+            pack,
+            tables,
+            files,
+        })
+        .collect();
+    for done in migrations::run(db, game, &runs).await? {
+        let _ = writeln!(out, "applied {done}");
+    }
+    Ok(())
 }
 
 /// At start, on PostgreSQL: every installed pack with pack tables has its space ready, or
 /// the start stops, saying why and what to run.
-pub async fn check_spaces(db: &Db, packs: &[Manifest]) -> anyhow::Result<()> {
+pub async fn check_spaces(
+    db: &Db,
+    packs: &[Manifest],
+    scripts_dir: &std::path::Path,
+) -> anyhow::Result<()> {
     let mut problems = Vec::new();
     for m in packs {
         let Some(t) = &m.tables else { continue };
         match postgres::state(db, t).await? {
-            postgres::State::Ready => {}
+            postgres::State::Ready => {
+                let files = match migrations::read(
+                    &scripts_dir.join(PACKS_DIR).join(&m.name),
+                    migrations::POSTGRES,
+                ) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        problems.push(format!("pack `{}`: {e}", m.name));
+                        continue;
+                    }
+                };
+                let applied = migrations::applied(db, &t.schema_name).await?;
+                match migrations::pending(&files, &applied) {
+                    Ok(todo) if todo.is_empty() => {}
+                    Ok(todo) => problems.push(format!(
+                        "pack `{}` has migrations not applied yet ({}): run `silvermere scripts db init {}`",
+                        m.name,
+                        todo.iter().map(|m| m.file.as_str()).collect::<Vec<_>>().join(", "),
+                        m.name
+                    )),
+                    Err(e) => problems.push(format!(
+                        "pack `{}`: {e} (docs/pack-tables.md#migrations)",
+                        m.name
+                    )),
+                }
+            }
             postgres::State::Missing => problems.push(format!(
                 "pack `{}` has no database space (schema `{}`): run `silvermere scripts db init {}`",
                 m.name, t.schema_name, m.name
