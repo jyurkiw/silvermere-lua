@@ -227,10 +227,139 @@ pub async fn run(db: &Db, game: &Game, packs: &[PackRun<'_>]) -> anyhow::Result<
             .await?;
             done.push(format!("applied {}: {}", p.pack, m.file));
         }
+        done.extend(check_references(&mut tx, p, game).await?);
         tx.execute("RESET ROLE").await?;
     }
     tx.commit().await?;
     Ok(done)
+}
+
+/// Silvermere's tables whose rows are deleted and written again, and when: a pack row keyed
+/// by one is lost each time (docs/pack-tables.md#tables-that-get-rewritten).
+pub const REWRITTEN: &[(&str, &str)] = &[
+    (
+        "character_inventory",
+        "at every save of the character, every 60 s in play",
+    ),
+    (
+        "character_keys",
+        "at every save of the character, every 60 s in play",
+    ),
+    (
+        "character_spellbook",
+        "at every save of the character, every 60 s in play",
+    ),
+    (
+        "character_worn",
+        "at every save of the character, every 60 s in play",
+    ),
+    (
+        "character_trail",
+        "at every save of the character, every 60 s in play",
+    ),
+    (
+        "character_abilities",
+        "at every save of the character, every 60 s in play",
+    ),
+    ("room_floor_items", "whenever the room's contents change"),
+    ("room_monsters", "whenever the room's contents change"),
+    (
+        "active_monsters",
+        "when the monster dies, and its numbers are reused",
+    ),
+    (
+        "active_monster_trail",
+        "every 60 s for each changed monster",
+    ),
+    (
+        "active_monster_hunters",
+        "every 60 s for each changed monster",
+    ),
+    (
+        "active_monster_items",
+        "every 60 s for each changed monster",
+    ),
+    (
+        "active_monster_spells",
+        "every 60 s for each changed monster",
+    ),
+    ("shop_stock", "at every sale or purchase"),
+    (
+        "shop_items",
+        "when a gang shop's stock changes, or at an import",
+    ),
+    ("account_roles", "when a role is granted or revoked"),
+    ("room_exits", "when content is imported or rewritten"),
+    ("room_placed_items", "when content is imported or rewritten"),
+    ("item_abilities", "when content is imported or rewritten"),
+    ("item_classes", "when content is imported or rewritten"),
+    ("item_races", "when content is imported or rewritten"),
+    ("item_negates", "when content is imported or rewritten"),
+    ("monster_abilities", "when content is imported or rewritten"),
+    ("monster_attacks", "when content is imported or rewritten"),
+    ("monster_items", "when content is imported or rewritten"),
+    ("monster_spells", "when content is imported or rewritten"),
+    ("class_abilities", "when content is imported or rewritten"),
+    ("race_abilities", "when content is imported or rewritten"),
+    ("spell_abilities", "when content is imported or rewritten"),
+    ("action_texts", "when content is imported or rewritten"),
+];
+
+/// The pack's foreign keys into silvermere's schema: one that would block silvermere's
+/// deletes (`NO ACTION` or `RESTRICT`) is an error, since silvermere's own saves would then
+/// fail; one into a table silvermere rewrites is a warning, returned as a line, since it
+/// hurts only the pack.
+async fn check_references(
+    tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+    p: &PackRun<'_>,
+    game: &Game,
+) -> anyhow::Result<Vec<String>> {
+    let rows = sqlx::query(
+        "SELECT cl.relname::text AS tbl, a.attname::text AS col, fcl.relname::text AS target, \
+                c.confdeltype::text AS on_delete \
+         FROM pg_constraint c \
+         JOIN pg_class cl ON cl.oid = c.conrelid \
+         JOIN pg_namespace n ON n.oid = cl.relnamespace \
+         JOIN pg_class fcl ON fcl.oid = c.confrelid \
+         JOIN pg_namespace fns ON fns.oid = fcl.relnamespace \
+         JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] \
+         WHERE c.contype = 'f' AND n.nspname = $1 AND fns.nspname = $2 \
+         ORDER BY cl.relname, a.attname",
+    )
+    .bind(&p.tables.schema_name)
+    .bind(&game.schema)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut blocking = Vec::new();
+    let mut warnings = Vec::new();
+    for r in rows {
+        let (tbl, col, target, on_delete): (String, String, String, String) = (
+            r.try_get("tbl")?,
+            r.try_get("col")?,
+            r.try_get("target")?,
+            r.try_get("on_delete")?,
+        );
+        // a: NO ACTION, r: RESTRICT; c: CASCADE, n: SET NULL, d: SET DEFAULT
+        if matches!(on_delete.as_str(), "a" | "r") {
+            blocking.push(format!(
+                "pack `{}`: table `{tbl}`, column `{col}` references `{target}` without ON DELETE CASCADE or SET NULL, so silvermere could never delete a `{target}` row it points at. See docs/pack-tables.md#references-into-silvermere",
+                p.pack
+            ));
+        }
+        if let Some((_, when)) = REWRITTEN.iter().find(|(t, _)| *t == target) {
+            warnings.push(format!(
+                "warning: pack `{}`: table `{tbl}`, column `{col}` references `{target}`, which silvermere rewrites {when}; the rows pointing at it go each time. See docs/pack-tables.md#tables-that-get-rewritten",
+                p.pack
+            ));
+        }
+    }
+    if !blocking.is_empty() {
+        anyhow::bail!(
+            "{}\nnone of the migrations were applied",
+            blocking.join("\n")
+        );
+    }
+    Ok(warnings)
 }
 
 /// Makes the pack's copy of silvermere's table `t`, as the pack (the role is already set),
@@ -363,6 +492,22 @@ mod tests {
             let d = pack(&files);
             let e = read(&d.0, POSTGRES).unwrap_err();
             assert!(e.contains(why), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_rewritten_tables_are_silvermeres() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations/postgres");
+        let mut sql = String::new();
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            sql.push_str(&std::fs::read_to_string(e.path()).unwrap());
+        }
+        for (t, _) in REWRITTEN {
+            assert!(
+                sql.contains(&format!("CREATE TABLE {t} ("))
+                    || sql.contains(&format!("CREATE TABLE IF NOT EXISTS {t} (")),
+                "{t} isn't one of silvermere's tables"
+            );
         }
     }
 

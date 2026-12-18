@@ -186,3 +186,41 @@ SELECT map, room, name FROM caravans.rooms    -- the pack's, same columns
 - **They start empty, and the pack fills them.** The engine never writes a pack's records
   into them: rebuild them at each start, or keep rows between starts.
 - **When silvermere's schema changes**, nothing updates the copies.
+
+## References into silvermere
+
+A pack's tables may point at silvermere's rows with foreign keys (its role has
+`REFERENCES`), but only with **`ON DELETE CASCADE`** or **`ON DELETE SET NULL`**:
+
+```sql
+CREATE TABLE caravans.cargo (
+  id     BIGINT PRIMARY KEY,
+  owner  BIGINT REFERENCES public.characters (id) ON DELETE CASCADE
+);
+```
+
+With the default (`NO ACTION`) or `RESTRICT`, silvermere could never delete the row it
+points at, so silvermere's own saves would fail, for everyone. The install checks every
+foreign key from the pack's schema into silvermere's after its migrations; one that would
+block a delete **stops the install**, names the table, column and silvermere table, and none
+of the migrations is kept.
+
+## Tables that get rewritten
+
+Some of silvermere's tables are written by deleting a parent's rows and inserting them
+again, so a pack row keyed by one of their rows is lost each time. A foreign key into one of
+them is allowed, with a **warning** at install naming the table and how often:
+
+- `character_inventory`, `character_keys`, `character_spellbook`, `character_worn`,
+  `character_trail`, `character_abilities`: every save of the character (every 60 s in play).
+- `room_floor_items`, `room_monsters`: whenever the room's contents change.
+- `active_monsters` (deleted on death, numbers reused), `active_monster_trail`,
+  `active_monster_hunters`, `active_monster_items`, `active_monster_spells`.
+- `shop_stock` (every trade), `shop_items` (gang shops, imports), `account_roles`.
+- `room_exits`, `room_placed_items`, `item_*`, `monster_*` (not `monsters`),
+  `class_abilities`, `race_abilities`, `spell_abilities`, `action_texts`: when content is
+  imported or rewritten.
+
+Parents (`accounts`, `characters`, `rooms`, `items`, `monsters`, `classes`, ...) are updated
+in place, so references to them are safe. For the rest, key by the game's own numbers
+instead, or keep your own copy.
