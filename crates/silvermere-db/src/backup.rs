@@ -312,7 +312,7 @@ fn version_hint(tool: &str) -> String {
         return String::new();
     };
     let v = String::from_utf8_lossy(&out.stdout);
-    let Some(v) = v.split_whitespace().last() else {
+    let Some(v) = version_of(&v) else {
         return String::new();
     };
     format!(
@@ -328,6 +328,17 @@ fn pg_tool(tool: &str, url: &str) -> Command {
         c.env("PGPASSWORD", password);
     }
     c
+}
+
+/// The version in `pg_restore (PostgreSQL) 18.7 (Ubuntu 18.7-1.pgdg26.04+5)`: the word
+/// after `(PostgreSQL)`, else the last one.
+fn version_of(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    let all: Vec<&str> = words.clone().collect();
+    words
+        .position(|w| w == "(PostgreSQL)")
+        .and_then(|i| all.get(i + 1).copied())
+        .or_else(|| all.last().copied())
 }
 
 fn sqlite_url(path: &Path, mode: &str) -> String {
@@ -572,6 +583,16 @@ pub fn restore_sqlite(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_is_read_from_debian_and_plain_lines() {
+        assert_eq!(
+            version_of("pg_restore (PostgreSQL) 18.7 (Ubuntu 18.7-1.pgdg26.04+5)\n"),
+            Some("18.7")
+        );
+        assert_eq!(version_of("pg_restore (PostgreSQL) 19.0\n"), Some("19.0"));
+        assert_eq!(version_of(""), None);
+    }
 
     #[test]
     fn names_use_utc_and_sort_by_time() {
