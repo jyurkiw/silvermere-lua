@@ -158,6 +158,27 @@ pub fn save_lock(dir: &Path, lock: &IdLock) {
     }
 }
 
+/// Refuses to start when an installed pack asks for pack tables that `[scripts.tables]` or
+/// the database can't give (docs/pack-tables.md). Nothing to check when scripts are off, and
+/// packs that can't be read at all are reported by [`prepare`].
+pub fn check_tables(cfg: &crate::config::Config) -> anyhow::Result<()> {
+    if !cfg.scripts.enabled {
+        return Ok(());
+    }
+    let Ok(packs) = silvermere_script::read_packs(&cfg.scripts.dir) else {
+        return Ok(());
+    };
+    let dialect = silvermere_db::Dialect::from_url(&cfg.database.url)?;
+    let problems = crate::pack_tables::problems(&packs, &cfg.scripts.tables, dialect);
+    if !problems.is_empty() {
+        anyhow::bail!(
+            "script packs can't run with these pack tables settings:\n{}",
+            problems.join("\n")
+        );
+    }
+    Ok(())
+}
+
 /// The start's definitions: nothing when scripts are off.
 pub fn prepare(
     scripts: &ScriptsCfg,

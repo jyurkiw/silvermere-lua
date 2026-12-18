@@ -53,6 +53,52 @@ pub struct ScriptsCfg {
     pub store: StoreCfg,
     /// `[scripts.debug]`: the server-side debug files scripts write (`sm.debug_write`).
     pub debug: DebugCfg,
+    /// `[scripts.tables]`: pack tables, a database space for each pack that asks.
+    pub tables: TablesCfg,
+}
+
+/// `[scripts.tables]`: pack tables (docs/pack-tables.md). Off by default; a pack that asks
+/// for a space (`[data] db_support = true`) can't run without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TablesCfg {
+    /// Let packs have pack tables.
+    pub enabled: bool,
+    /// The highest load level a pack's stores may have: `"character"` allows every pack,
+    /// `"memory"` refuses packs with character-level stores.
+    pub max_load: silvermere_script::pack::LoadLevel,
+    /// What packs may ask of each other's tables: `"declared"` (what `depends` asks),
+    /// `"read"` (no write access) or `"none"`.
+    pub between_packs: BetweenPacks,
+    /// The most one store row may be, in KiB.
+    pub row_kb: u32,
+    /// The most one store may hold, keys and rows together, in MiB.
+    pub store_mb: u32,
+}
+
+/// `scripts.tables.between_packs`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BetweenPacks {
+    /// What each pack's `depends` asks for.
+    #[default]
+    Declared,
+    /// Read access at most.
+    Read,
+    /// No pack uses another's tables.
+    None,
+}
+
+impl Default for TablesCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_load: silvermere_script::pack::LoadLevel::Character,
+            between_packs: BetweenPacks::Declared,
+            row_kb: 64,
+            store_mb: 64,
+        }
+    }
 }
 
 /// `[scripts.debug]`: the debug files scripts append to with `sm.debug_write`, in
@@ -209,6 +255,7 @@ impl Default for ScriptsCfg {
             packs: PacksCfg::default(),
             store: StoreCfg::default(),
             debug: DebugCfg::default(),
+            tables: TablesCfg::default(),
         }
     }
 }
@@ -790,6 +837,12 @@ impl Config {
         }
         if self.scripts.debug.file_kb == 0 {
             return Err("scripts.debug.file_kb = 0 is too small; at least 1".into());
+        }
+        let tb = self.scripts.tables;
+        for (key, v) in [("row_kb", tb.row_kb), ("store_mb", tb.store_mb)] {
+            if v == 0 {
+                return Err(format!("scripts.tables.{key} = 0 is too small; at least 1"));
+            }
         }
         for (i, t) in self.admin.tokens.iter().enumerate() {
             if t.name.trim().is_empty() || t.scopes.is_empty() {

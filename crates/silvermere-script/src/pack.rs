@@ -16,11 +16,29 @@
 //!
 //! [settings]                      # the pack's own settings, read with sm.settings()
 //! change_rounds = 5
+//!
+//! [data]                          # pack tables: a database space of the pack's own
+//! db_support = true
+//! username = "armsman_db_user"    # PostgreSQL role; default {pack}_db_user
+//! schema_name = "armsman"         # PostgreSQL schema; default {pack}
+//! database = "any"                # or "postgres"
+//!
+//! [data.stores]
+//! cargo = { key = "id" }                          # load = "memory", the default
+//! journals = { key = "id", load = "character" }
+//!
+//! [db]
+//! echo = ["rooms", "room_exits"]  # or "all": copies of silvermere's content tables
 //! ```
+//!
+//! A dependency may also ask for its tables: `{ name = "caravans", tables = "read" }`.
+//! Pack tables are designed in silvermere-modules' `systems/pack_tables/design/pack_tables.md`.
 
 use std::path::Path;
 
-use serde::Deserialize;
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 /// The script API this build gives. Bumped when a hook or API call changes in a way that
 /// breaks scripts written for the version before; a pack names the versions it works with
@@ -64,24 +82,178 @@ pub struct Manifest {
     /// `[settings]`: the pack's own settings, which its scripts read with `sm.settings()`
     /// and a sysop may change.
     pub settings: toml::Table,
+    /// `[data]` and `[db]`: the pack's tables, when it asks for a space (`db_support`).
+    pub tables: Option<Tables>,
 }
 
 /// A pack another one needs.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Depend {
     /// By name, from the same place the pack came from.
     Name(String),
-    /// By name, with where to get it.
-    Source { name: String, source: String },
+    /// A table: the name, and where to get it or what of its tables this pack uses.
+    Full {
+        name: String,
+        source: Option<String>,
+        tables: Option<TableAccess>,
+    },
 }
 
 impl Depend {
     pub fn name(&self) -> &str {
         match self {
-            Depend::Name(n) | Depend::Source { name: n, .. } => n,
+            Depend::Name(n) | Depend::Full { name: n, .. } => n,
         }
     }
+
+    /// Where to get it, when the manifest says.
+    pub fn source(&self) -> Option<&str> {
+        match self {
+            Depend::Full {
+                source: Some(s), ..
+            } => Some(s),
+            _ => None,
+        }
+    }
+
+    /// What of its tables this pack uses, when the manifest says.
+    pub fn tables(&self) -> Option<TableAccess> {
+        match self {
+            Depend::Full { tables, .. } => *tables,
+            Depend::Name(_) => None,
+        }
+    }
+}
+
+/// `tables = "read"` or `"write"` on a dependency: the access to its stores and tables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TableAccess {
+    Read,
+    Write,
+}
+
+/// `database` in `[data]`: the databases the pack's SQL is written for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DatabaseNeed {
+    /// PostgreSQL or SQLite.
+    #[default]
+    Any,
+    /// PostgreSQL only.
+    Postgres,
+}
+
+/// A store's load level: when its rows are in memory. Ordered, so the pack's level is the
+/// highest of its stores'.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoadLevel {
+    /// Every row, loaded at start.
+    #[default]
+    Memory,
+    /// A character's rows, loaded when they enter and dropped when they leave.
+    Character,
+}
+
+/// One `[data.stores]` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreSpec {
+    /// The column rows are keyed by.
+    pub key: String,
+    pub load: LoadLevel,
+}
+
+/// `[db] echo`: which of silvermere's content tables the pack gets copies of.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Echo {
+    #[default]
+    None,
+    /// The tables named.
+    Tables(Vec<String>),
+    /// Every table in [`ECHO_TABLES`].
+    All,
+}
+
+impl Echo {
+    /// The tables copied, in [`ECHO_TABLES`]'s order.
+    pub fn tables(&self) -> Vec<&'static str> {
+        match self {
+            Echo::None => Vec::new(),
+            Echo::All => ECHO_TABLES.to_vec(),
+            Echo::Tables(t) => ECHO_TABLES
+                .iter()
+                .copied()
+                .filter(|e| t.iter().any(|n| n == e))
+                .collect(),
+        }
+    }
+}
+
+/// Silvermere's content tables, the ones `[db] echo` may copy: the tables that describe the
+/// world, never accounts, characters or live state.
+pub const ECHO_TABLES: &[&str] = &[
+    "rooms",
+    "room_exits",
+    "room_placed_items",
+    "items",
+    "item_abilities",
+    "item_classes",
+    "item_races",
+    "item_negates",
+    "monsters",
+    "monster_abilities",
+    "monster_attacks",
+    "monster_items",
+    "monster_spells",
+    "spells",
+    "spell_abilities",
+    "classes",
+    "class_abilities",
+    "races",
+    "race_abilities",
+    "shops",
+    "shop_items",
+    "actions",
+    "action_texts",
+    "messages",
+    "text_blocks",
+    "help_topics",
+];
+
+/// A pack's tables: `[data]` with `db_support = true`, and `[db]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tables {
+    /// The PostgreSQL role, `{pack}_db_user` unless set (a `-` in the pack's name is `_`).
+    pub username: String,
+    /// The PostgreSQL schema, `{pack}` unless set (`-` as `_`).
+    pub schema_name: String,
+    pub database: DatabaseNeed,
+    /// `[data.stores]`, by name.
+    pub stores: BTreeMap<String, StoreSpec>,
+    pub echo: Echo,
+}
+
+impl Tables {
+    /// The pack's load level: the highest of its stores', `memory` with none.
+    pub fn load(&self) -> LoadLevel {
+        self.stores
+            .values()
+            .map(|s| s.load)
+            .max()
+            .unwrap_or_default()
+    }
+}
+
+/// Whether `name` can be a PostgreSQL role, schema, table or column name without quoting:
+/// lower-case letters, digits and `_`, starting with a letter or `_`, at most 63 bytes, and
+/// not starting `pg_`, which PostgreSQL keeps for itself.
+pub fn valid_sql_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c == '_')
+        && name.len() <= 63
+        && !name.starts_with("pg_")
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// `requires`: the script API versions a pack works with, `">=1"` or `">=1, <3"`.
@@ -140,11 +312,167 @@ struct RawManifest {
     description: String,
     requires: String,
     #[serde(default)]
-    depends: Vec<Depend>,
+    depends: Vec<RawDepend>,
     #[serde(default)]
     origin: Option<String>,
     #[serde(default)]
     settings: toml::Table,
+    #[serde(default)]
+    data: Option<RawData>,
+    #[serde(default)]
+    db: Option<RawDb>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawDepend {
+    Name(String),
+    Full(toml::Table),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawData {
+    #[serde(default)]
+    db_support: bool,
+    username: Option<String>,
+    schema_name: Option<String>,
+    #[serde(default)]
+    database: Option<String>,
+    #[serde(default)]
+    stores: BTreeMap<String, RawStore>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStore {
+    key: String,
+    #[serde(default)]
+    load: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDb {
+    #[serde(default)]
+    echo: Option<toml::Value>,
+}
+
+/// One `depends` entry: a name, or `{ name, source, tables }`.
+fn depend(raw: RawDepend) -> Result<Depend, String> {
+    let mut t = match raw {
+        RawDepend::Name(n) => return Ok(Depend::Name(n)),
+        RawDepend::Full(t) => t,
+    };
+    let text = |t: &mut toml::Table, key: &str| -> Result<Option<String>, String> {
+        match t.remove(key) {
+            None => Ok(None),
+            Some(toml::Value::String(s)) => Ok(Some(s)),
+            Some(_) => Err(format!("depends: `{key}` is text")),
+        }
+    };
+    let name = text(&mut t, "name")?.ok_or("depends: a table entry needs `name`")?;
+    let source = text(&mut t, "source")?;
+    let tables = match text(&mut t, "tables")?.as_deref() {
+        None => None,
+        Some("read") => Some(TableAccess::Read),
+        Some("write") => Some(TableAccess::Write),
+        Some(other) => {
+            return Err(format!(
+                "depends: `{name}`: tables = \"{other}\": it's \"read\" or \"write\""
+            ));
+        }
+    };
+    if let Some(key) = t.keys().next() {
+        return Err(format!(
+            "depends: `{name}`: unknown key `{key}` (name, source and tables are known)"
+        ));
+    }
+    Ok(Depend::Full {
+        name,
+        source,
+        tables,
+    })
+}
+
+/// `[data]` and `[db]`, for the pack `pack`: `None` unless `db_support = true`. Without it
+/// the rest is ignored.
+fn tables(pack: &str, data: Option<RawData>, db: Option<RawDb>) -> Result<Option<Tables>, String> {
+    let Some(data) = data.filter(|d| d.db_support) else {
+        return Ok(None);
+    };
+    let base = pack.replace('-', "_");
+    let username = data.username.unwrap_or_else(|| format!("{base}_db_user"));
+    let schema_name = data.schema_name.unwrap_or(base);
+    for (key, v) in [("username", &username), ("schema_name", &schema_name)] {
+        if !valid_sql_name(v) {
+            return Err(format!(
+                "[data] {key} = \"{v}\": lower-case letters, digits and _, starting with a letter, at most 63, not starting pg_"
+            ));
+        }
+    }
+    let database = match data.database.as_deref() {
+        None | Some("any") => DatabaseNeed::Any,
+        Some("postgres") => DatabaseNeed::Postgres,
+        Some(other) => {
+            return Err(format!(
+                "[data] database = \"{other}\": it's \"any\" or \"postgres\""
+            ));
+        }
+    };
+    let mut stores = BTreeMap::new();
+    for (name, s) in data.stores {
+        if !valid_sql_name(&name) {
+            return Err(format!(
+                "[data.stores] `{name}`: a store name is lower-case letters, digits and _, starting with a letter"
+            ));
+        }
+        if !valid_sql_name(&s.key) {
+            return Err(format!(
+                "[data.stores] {name}: key = \"{}\" isn't a column name",
+                s.key
+            ));
+        }
+        let load = match s.load.as_deref() {
+            None | Some("memory") => LoadLevel::Memory,
+            Some("character") => LoadLevel::Character,
+            Some(other) => {
+                return Err(format!(
+                    "[data.stores] {name}: load = \"{other}\": it's \"memory\" or \"character\""
+                ));
+            }
+        };
+        stores.insert(name, StoreSpec { key: s.key, load });
+    }
+    let echo = match db.and_then(|d| d.echo) {
+        None => Echo::None,
+        Some(toml::Value::String(s)) if s == "all" => Echo::All,
+        Some(toml::Value::Array(list)) => {
+            let mut names = Vec::new();
+            for v in list {
+                let toml::Value::String(n) = v else {
+                    return Err("[db] echo: a list of table names, or \"all\"".into());
+                };
+                if !ECHO_TABLES.contains(&n.as_str()) {
+                    return Err(format!(
+                        "[db] echo: `{n}` isn't one of silvermere's content tables, so it can't be copied (see docs/pack-tables.md)"
+                    ));
+                }
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            Echo::Tables(names)
+        }
+        Some(_) => return Err("[db] echo: a list of table names, or \"all\"".into()),
+    };
+    Ok(Some(Tables {
+        username,
+        schema_name,
+        database,
+        stores,
+        echo,
+    }))
 }
 
 impl Manifest {
@@ -157,17 +485,23 @@ impl Manifest {
                 raw.name
             ));
         }
-        for d in &raw.depends {
+        let depends = raw
+            .depends
+            .into_iter()
+            .map(depend)
+            .collect::<Result<Vec<_>, _>>()?;
+        for d in &depends {
             if !valid_pack_name(d.name()) {
                 return Err(format!("depends: `{}` is not a pack name", d.name()));
             }
         }
         Ok(Manifest {
             requires: Requires::parse(&raw.requires)?,
+            tables: tables(&raw.name, raw.data, raw.db)?,
             name: raw.name,
             version: raw.version,
             description: raw.description,
-            depends: raw.depends,
+            depends,
             origin: raw.origin,
             settings: raw.settings,
         })

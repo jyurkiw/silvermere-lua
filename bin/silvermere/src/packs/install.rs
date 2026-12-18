@@ -114,13 +114,13 @@ impl Getter<'_> {
             Source::Repo(r) => Some(self.fetch(&Source::Repo(r.sibling(name)), Some(name))),
             Source::Archive { .. } => None,
         };
-        match (beside, dep) {
+        match (beside, dep.source()) {
             (Some(Ok(f)), _) => Ok(f),
-            (_, Depend::Source { source, .. }) => {
+            (_, Some(source)) => {
                 let src = source::parse(source, cfg)?;
                 self.fetch(&src, Some(name))
             }
-            (Some(Err(e)), Depend::Name(_))
+            (Some(Err(e)), None)
                 if e.downcast_ref::<ArchiveError>()
                     .is_some_and(|a| matches!(a, ArchiveError::NoFolder(_))) =>
             {
@@ -128,8 +128,8 @@ impl Getter<'_> {
                     "needs pack `{name}`, which isn't beside it in {from} and has no source in pack.toml"
                 )
             }
-            (Some(Err(e)), Depend::Name(_)) => Err(e),
-            (None, Depend::Name(_)) => {
+            (Some(Err(e)), None) => Err(e),
+            (None, None) => {
                 anyhow::bail!(
                     "needs pack `{name}`; an archive link's dependencies need a source in pack.toml"
                 )
