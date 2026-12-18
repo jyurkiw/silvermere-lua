@@ -194,7 +194,7 @@ async fn migrate(
         })
         .collect();
     for done in migrations::run(db, game, &runs).await? {
-        let _ = writeln!(out, "applied {done}");
+        let _ = writeln!(out, "{done}");
     }
     Ok(())
 }

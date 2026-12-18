@@ -65,8 +65,13 @@ impl Names {
     }
 
     fn manifest(&self, i: usize) -> Manifest {
+        // pack0 echoes silvermere's rooms
+        self.manifest_echo(i, if i == 0 { "[\"rooms\"]" } else { "[]" })
+    }
+
+    fn manifest_echo(&self, i: usize, echo: &str) -> Manifest {
         Manifest::parse(&format!(
-            "name = \"pack{i}\"\nversion = \"1\"\nrequires = \">=1\"\n[data]\ndb_support = true\nusername = \"{}\"\nschema_name = \"{}\"",
+            "name = \"pack{i}\"\nversion = \"1\"\nrequires = \">=1\"\n[data]\ndb_support = true\nusername = \"{}\"\nschema_name = \"{}\"\n[db]\necho = {echo}",
             self.roles[i], self.schemas[i]
         ))
         .unwrap()
@@ -107,7 +112,7 @@ async fn make_game(base: &str, n: &Names) -> anyhow::Result<String> {
         ),
         format!("CREATE SCHEMA {} AUTHORIZATION {}", n.base, n.game),
         format!(
-            "CREATE TABLE {}.rooms (id INTEGER PRIMARY KEY, name TEXT)",
+            "CREATE TABLE {}.rooms (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, light INTEGER NOT NULL DEFAULT 0)",
             n.base
         ),
         format!("ALTER TABLE {}.rooms OWNER TO {}", n.base, n.game),
@@ -238,6 +243,8 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
             && said.contains("applied pack1: 0001_routes.sql"),
         "{said}"
     );
+    ensure!(said.contains("made pack0: echo of rooms"), "{said}");
+    ensure!(!said.contains("pack1: echo"), "{said}");
     let mut out = Vec::new();
     set_up_spaces(&packs, &planned, &on(), &args(None, false), &mut out)?;
     let said = String::from_utf8_lossy(&out).into_owned();
@@ -255,6 +262,46 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         .fetch_one(&db.pool())
         .await?;
         ensure!(&owner == u0, "cargo is owned by {owner}");
+        // the echo: silvermere's columns, the pack's table, no sequence and no key on id
+        let owner: String = sqlx::query_scalar(
+            "SELECT tableowner::text FROM pg_tables WHERE schemaname = $1 AND tablename = 'rooms'",
+        )
+        .bind(s0)
+        .fetch_one(&db.pool())
+        .await?;
+        ensure!(&owner == u0, "the echo of rooms is owned by {owner}");
+        let id_default: Option<String> = sqlx::query_scalar(
+            "SELECT column_default::text FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'rooms' AND column_name = 'id'",
+        )
+        .bind(s0)
+        .fetch_one(&db.pool())
+        .await?;
+        ensure!(id_default.is_none(), "the echo's id kept a default: {id_default:?}");
+        ensure!(
+            as_role(&db, u0, &format!("INSERT INTO {s0}.rooms (id, name) VALUES (1, 'Tried')")).await,
+            "the pack writes its echo"
+        );
+        for sql in [
+            format!("INSERT INTO {s0}.rooms (id, name) VALUES (1, 'Pack Room')"),
+            format!("INSERT INTO {s0}.rooms (id, name) VALUES (1, 'Twin')"),
+        ] {
+            db.pool()
+                .execute(sqlx::AssertSqlSafe(sql.clone()))
+                .await
+                .with_context(|| sql.clone())?;
+        }
+        let light: i32 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT light FROM {s0}.rooms WHERE name = 'Pack Room'"
+        )))
+        .fetch_one(&db.pool())
+        .await?;
+        ensure!(light == 0, "the echo lost light's default");
+        let both: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM (SELECT id, name FROM {b}.rooms UNION ALL SELECT id, name FROM {s0}.rooms) u"
+        )))
+        .fetch_one(&db.pool())
+        .await?;
+        ensure!(both == 3, "union of rooms gave {both}");
         // silvermere's own user reads and writes a pack's tables directly, no SET ROLE
         for sql in [
             format!("INSERT INTO {s0}.cargo VALUES (17, 3)"),
@@ -371,6 +418,21 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
     );
     start(&packs)?;
 
+    // an echo of a table silvermere doesn't have is refused
+    let odd = n.manifest_echo(1, "[\"items\"]");
+    let e = set_up_spaces(
+        &[packs[0].clone(), odd.clone()],
+        &[&odd],
+        &on(),
+        &args(None, false),
+        &mut Vec::new(),
+    )
+    .unwrap_err();
+    ensure!(
+        format!("{e}").contains("echo names `items`, and silvermere's database has no such table"),
+        "{e}"
+    );
+
     // a role that's already there is in the way: the pack is reported blocked, nothing made
     rt.block_on(async {
         let mut c = admin(base).await?;
@@ -451,4 +513,67 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         r
     })?;
     Ok(())
+}
+
+/// `echo = "all"` over silvermere's real, migrated schema: every content table copies, with
+/// its real defaults, and none keeps a sequence.
+#[test]
+fn every_content_table_echoes_from_the_real_schema() {
+    let Some(base) = base_url() else {
+        eprintln!("skipped: SILVERMERE_DATABASE_URL names no PostgreSQL");
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let n = Names::new();
+    let test_db = rt
+        .block_on(silvermere_db::TestDb::postgres_schema(&base))
+        .unwrap();
+    let result = (|| -> anyhow::Result<()> {
+        let game_url = test_db.db().url().to_owned();
+        let all = Manifest::parse(&format!(
+            "name = \"pack0\"\nversion = \"1\"\nrequires = \">=1\"\n[data]\ndb_support = true\nusername = \"{}\"\nschema_name = \"{}\"\n[db]\necho = \"all\"",
+            n.roles[0], n.schemas[0]
+        )).map_err(anyhow::Error::msg)?;
+        let args = SpaceArgs {
+            database_url: game_url.clone(),
+            admin_url: Some(base.clone()),
+            print_sql: false,
+            scripts_dir: n.dir.clone(),
+        };
+        let mut out = Vec::new();
+        set_up_spaces(std::slice::from_ref(&all), &[&all], &on(), &args, &mut out)?;
+        let said = String::from_utf8_lossy(&out).into_owned();
+        let made = said.lines().filter(|l| l.contains(": echo of ")).count();
+        ensure!(
+            made == silvermere_script::pack::ECHO_TABLES.len(),
+            "{made} echo tables made:\n{said}"
+        );
+        let s0 = &n.schemas[0];
+        rt.block_on(async {
+            let db = Db::connect(&game_url).await?;
+            let sequences: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM information_schema.columns WHERE table_schema = $1 AND column_default LIKE 'nextval(%'",
+            )
+            .bind(s0)
+            .fetch_one(&db.pool())
+            .await?;
+            ensure!(sequences == 0, "{sequences} echo columns kept a sequence");
+            let keys: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM information_schema.table_constraints WHERE table_schema = $1 AND constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY', 'UNIQUE') AND table_name <> 'pack_migrations'",
+            )
+            .bind(s0)
+            .fetch_one(&db.pool())
+            .await?;
+            ensure!(keys == 0, "{keys} keys copied into the echo");
+            db.close().await;
+            anyhow::Ok(())
+        })
+    })();
+    rt.block_on(async {
+        clean(&base, &n).await;
+        test_db.close().await;
+    });
+    if let Err(e) = result {
+        panic!("{e:#}");
+    }
 }

@@ -163,7 +163,7 @@ pub struct PackRun<'a> {
 /// Applies every pack's pending migrations in one transaction: for each pack, as its role
 /// (`SET LOCAL ROLE`) with its schema first on the search path, so what it makes is the
 /// pack's and silvermere's tables are read-only to it. A failure anywhere rolls all of it
-/// back. Returns `pack: file` for each migration applied.
+/// back. Returns a line for each echo table made and each migration applied.
 pub async fn run(db: &Db, game: &Game, packs: &[PackRun<'_>]) -> anyhow::Result<Vec<String>> {
     let mut done = Vec::new();
     let mut tx = db.pool().begin().await?;
@@ -182,6 +182,12 @@ pub async fn run(db: &Db, game: &Game, packs: &[PackRun<'_>]) -> anyhow::Result<
             tx.execute(sqlx::AssertSqlSafe(sql.clone()))
                 .await
                 .map_err(|e| anyhow::anyhow!("pack `{}`: {sql}: {e}", p.pack))?;
+        }
+        // the echo first, so migrations can index the copies
+        for t in p.tables.echo.tables() {
+            if echo_table(&mut tx, p, game, t).await? {
+                done.push(format!("made {}: echo of {t}", p.pack));
+            }
         }
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT version, file, checksum FROM {table} ORDER BY version"
@@ -219,12 +225,69 @@ pub async fn run(db: &Db, game: &Game, packs: &[PackRun<'_>]) -> anyhow::Result<
             .bind(&m.checksum)
             .execute(&mut *tx)
             .await?;
-            done.push(format!("{}: {}", p.pack, m.file));
+            done.push(format!("applied {}: {}", p.pack, m.file));
         }
         tx.execute("RESET ROLE").await?;
     }
     tx.commit().await?;
     Ok(done)
+}
+
+/// Makes the pack's copy of silvermere's table `t`, as the pack (the role is already set),
+/// unless it has one: the columns, their types, NOT NULL and their defaults, without keys,
+/// foreign keys, indexes or a sequence default (`nextval`), so both sides can hold
+/// `id = 1`. Returns whether it made one. An echo table the pack no longer names is left:
+/// its rows are the pack's.
+async fn echo_table(
+    tx: &mut sqlx::Transaction<'static, sqlx::Any>,
+    p: &PackRun<'_>,
+    game: &Game,
+    t: &str,
+) -> anyhow::Result<bool> {
+    let (schema, base) = (ident(&p.tables.schema_name), ident(&game.schema));
+    let copy = format!("{schema}.{}", ident(t));
+    let original = format!("{base}.{}", ident(t));
+    let theirs: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
+        .bind(&original)
+        .fetch_one(&mut **tx)
+        .await?;
+    if theirs.is_none() {
+        anyhow::bail!(
+            "pack `{}`: [db] echo names `{t}`, and silvermere's database has no such table",
+            p.pack
+        );
+    }
+    let ours: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
+        .bind(&copy)
+        .fetch_one(&mut **tx)
+        .await?;
+    if ours.is_some() {
+        return Ok(false);
+    }
+    tx.execute(sqlx::AssertSqlSafe(format!(
+        "CREATE TABLE {copy} (LIKE {original})"
+    )))
+    .await
+    .map_err(|e| anyhow::anyhow!("pack `{}`: the echo of {t}: {e}", p.pack))?;
+    let defaults = sqlx::query(
+        "SELECT column_name::text AS name, column_default::text AS def FROM information_schema.columns \
+         WHERE table_schema = $1 AND table_name = $2 AND column_default IS NOT NULL \
+         AND column_default NOT LIKE 'nextval(%'",
+    )
+    .bind(&game.schema)
+    .bind(t)
+    .fetch_all(&mut **tx)
+    .await?;
+    for r in defaults {
+        let (name, def): (String, String) = (r.try_get("name")?, r.try_get("def")?);
+        tx.execute(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE {copy} ALTER COLUMN {} SET DEFAULT {def}",
+            ident(&name)
+        )))
+        .await
+        .map_err(|e| anyhow::anyhow!("pack `{}`: the echo of {t}: {e}", p.pack))?;
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
