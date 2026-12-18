@@ -179,6 +179,24 @@ pub fn check_tables(cfg: &crate::config::Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Refuses to start, on PostgreSQL, when an installed pack's database space isn't ready
+/// (`silvermere scripts db init` makes it).
+pub async fn check_spaces(
+    cfg: &crate::config::Config,
+    db: &silvermere_db::Db,
+) -> anyhow::Result<()> {
+    if !cfg.scripts.enabled
+        || !cfg.scripts.tables.enabled
+        || db.dialect() != silvermere_db::Dialect::Postgres
+    {
+        return Ok(());
+    }
+    let Ok(packs) = silvermere_script::read_packs(&cfg.scripts.dir) else {
+        return Ok(());
+    };
+    crate::pack_tables::check_spaces(db, &packs).await
+}
+
 /// The start's definitions: nothing when scripts are off.
 pub fn prepare(
     scripts: &ScriptsCfg,

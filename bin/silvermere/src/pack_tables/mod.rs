@@ -22,18 +22,40 @@ pub struct SpaceArgs {
     pub print_sql: bool,
 }
 
+/// A pack whose space can't be made because a role or schema is in the way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocked {
+    pub pack: String,
+    pub why: String,
+}
+
+/// What to tell the sysop about packs left without a space.
+pub fn blocked_message(blocked: &[Blocked]) -> String {
+    let mut s = String::new();
+    for b in blocked {
+        s.push_str(&format!(
+            "pack `{}` has no database space: {}.\n  Set [data] username / schema_name in scripts/packs/{}/pack.toml to free names, or remove what's in the way, then run `silvermere scripts db init {}`.\n",
+            b.pack, b.why, b.pack, b.pack
+        ));
+    }
+    s.push_str("The server won't start until it has one. See docs/pack-tables.md#when-something-is-in-the-way");
+    s
+}
+
 /// After an install or update has put the packs in place and their scripts passed the check:
 /// checks every installed pack against `[scripts.tables]` and the database, then makes each
-/// space that `packs` (the ones being installed or updated) ask for and don't have. Any
-/// error means the install changes nothing; with `--print-sql`, the SQL is written to `out`
-/// and the install stops, for the sysop to run it and install again.
+/// space that `packs` (the ones being installed or updated) ask for and don't have. An error
+/// means the install changes nothing; with `--print-sql`, the SQL is written to `out` and the
+/// install stops, for the sysop to run it and install again. Packs whose space is blocked
+/// by something already on the server are returned: they stay installed without one, for
+/// `scripts db init` once it's cleared.
 pub fn set_up_spaces(
     installed: &[Manifest],
     packs: &[&Manifest],
     cfg: &TablesCfg,
     args: &SpaceArgs,
     out: &mut dyn Write,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<Blocked>> {
     if args.database_url.is_empty() {
         // only tests leave the database out
         if let Some(m) = packs.iter().find(|m| m.tables.is_some()) {
@@ -42,7 +64,7 @@ pub fn set_up_spaces(
                 m.name
             );
         }
-        return Ok(());
+        return Ok(Vec::new());
     }
     let dialect = Dialect::from_url(&args.database_url)?;
     let found = problems(installed, cfg, dialect);
@@ -55,7 +77,7 @@ pub fn set_up_spaces(
         .filter(|m| m.tables.is_some())
         .collect();
     if wanted.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -73,9 +95,10 @@ async fn make_missing(
     packs: &[&Manifest],
     args: &SpaceArgs,
     out: &mut dyn Write,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<Blocked>> {
     let game = postgres::game(db).await?;
     let mut missing = Vec::new();
+    let mut blocked = Vec::new();
     for m in packs {
         let Some(t) = &m.tables else { continue };
         match postgres::state(db, t).await? {
@@ -87,14 +110,14 @@ async fn make_missing(
                 );
             }
             postgres::State::Missing => missing.push((*m, t)),
-            postgres::State::InTheWay(why) => anyhow::bail!(
-                "pack `{}`: can't make its space: {why}. Set [data] username / schema_name in its pack.toml to free names, or remove what's in the way. See docs/pack-tables.md#making-a-space",
-                m.name
-            ),
+            postgres::State::InTheWay(why) => blocked.push(Blocked {
+                pack: m.name.clone(),
+                why,
+            }),
         }
     }
     if missing.is_empty() {
-        return Ok(());
+        return Ok(blocked);
     }
     if args.print_sql {
         for (m, t) in &missing {
@@ -122,7 +145,62 @@ async fn make_missing(
             m.name, t.schema_name, t.username
         );
     }
-    Ok(())
+    Ok(blocked)
+}
+
+/// At start, on PostgreSQL: every installed pack with pack tables has its space ready, or
+/// the start stops, saying why and what to run.
+pub async fn check_spaces(db: &Db, packs: &[Manifest]) -> anyhow::Result<()> {
+    let mut problems = Vec::new();
+    for m in packs {
+        let Some(t) = &m.tables else { continue };
+        match postgres::state(db, t).await? {
+            postgres::State::Ready => {}
+            postgres::State::Missing => problems.push(format!(
+                "pack `{}` has no database space (schema `{}`): run `silvermere scripts db init {}`",
+                m.name, t.schema_name, m.name
+            )),
+            postgres::State::InTheWay(why) => problems.push(format!(
+                "pack `{}` has no database space: {why}; fix [data] username / schema_name in its pack.toml, then run `silvermere scripts db init {}`",
+                m.name, m.name
+            )),
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "{}\nSee docs/pack-tables.md#when-something-is-in-the-way",
+            problems.join("\n")
+        )
+    }
+}
+
+/// `scripts db init PACK`: makes the space of an installed pack, as its install would have.
+/// Already ready is fine; blocked is an error naming what's in the way.
+pub fn init(
+    installed: &[Manifest],
+    pack: &str,
+    cfg: &TablesCfg,
+    args: &SpaceArgs,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let m = installed
+        .iter()
+        .find(|m| m.name == pack)
+        .ok_or_else(|| anyhow::anyhow!("pack `{pack}` isn't installed"))?;
+    if m.tables.is_none() {
+        anyhow::bail!("pack `{pack}` doesn't ask for pack tables ([data] db_support = true)");
+    }
+    if Dialect::from_url(&args.database_url)? != Dialect::Postgres {
+        anyhow::bail!("pack tables are only built for PostgreSQL so far");
+    }
+    let blocked = set_up_spaces(installed, &[m], cfg, args, out)?;
+    if blocked.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!("{}", blocked_message(&blocked))
+    }
 }
 
 /// Every reason `packs` can't run with these settings on this database; empty when they can.

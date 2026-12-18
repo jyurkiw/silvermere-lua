@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{Context, ensure};
 use silvermere::config::TablesCfg;
 use silvermere::pack_tables::postgres::{self, Game, State};
-use silvermere::pack_tables::{SpaceArgs, set_up_spaces};
+use silvermere::pack_tables::{SpaceArgs, check_spaces, init, set_up_spaces};
 use silvermere_db::Db;
 use silvermere_script::Manifest;
 use sqlx::{Connection, Executor};
@@ -290,7 +290,7 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         anyhow::Ok(())
     })?;
 
-    // a role that's already there is in the way, and nothing is made
+    // a role that's already there is in the way: the pack is reported blocked, nothing made
     rt.block_on(async {
         let mut c = admin(base).await?;
         run(&mut c, &format!("CREATE ROLE {} NOLOGIN", n.roles[2])).await?;
@@ -298,19 +298,76 @@ fn body(rt: &tokio::runtime::Runtime, base: &str, n: &Names) -> anyhow::Result<(
         anyhow::Ok(())
     })?;
     let third = n.manifest(2);
-    let e = set_up_spaces(
-        std::slice::from_ref(&third),
+    let all = [packs[0].clone(), packs[1].clone(), third.clone()];
+    let blocked = set_up_spaces(
+        &all,
         &[&third],
+        &on(),
+        &args(Some(base), false),
+        &mut Vec::new(),
+    )?;
+    ensure!(
+        blocked.len() == 1 && blocked[0].pack == "pack2",
+        "{blocked:?}"
+    );
+    ensure!(
+        blocked[0]
+            .why
+            .contains(&format!("the role `{}` already exists", n.roles[2])),
+        "{blocked:?}"
+    );
+    let message = silvermere::pack_tables::blocked_message(&blocked);
+    ensure!(
+        message.contains("silvermere scripts db init pack2")
+            && message.contains("docs/pack-tables.md#when-something-is-in-the-way"),
+        "{message}"
+    );
+    // the start refuses while a pack has no space
+    let e = rt
+        .block_on(async {
+            let db = Db::connect(&game_url).await?;
+            let r = check_spaces(&db, &all).await;
+            db.close().await;
+            r
+        })
+        .unwrap_err();
+    ensure!(
+        format!("{e}").contains("pack `pack2` has no database space"),
+        "{e}"
+    );
+    // db init says the same while it's in the way
+    let e = init(
+        &all,
+        "pack2",
         &on(),
         &args(Some(base), false),
         &mut Vec::new(),
     )
     .unwrap_err();
-    let e = format!("{e}");
+    ensure!(format!("{e}").contains("already exists"), "{e}");
     ensure!(
-        e.contains(&format!("the role `{}` already exists", n.roles[2]))
-            && e.contains("docs/pack-tables.md#making-a-space"),
-        "{e}"
+        format!(
+            "{}",
+            init(&all, "nope", &on(), &args(None, false), &mut Vec::new()).unwrap_err()
+        )
+        .contains("isn't installed")
     );
+    // cleared, db init makes it, and the start goes ahead
+    rt.block_on(async {
+        let mut c = admin(base).await?;
+        run(&mut c, &format!("DROP ROLE {}", n.roles[2])).await?;
+        c.close().await?;
+        anyhow::Ok(())
+    })?;
+    let mut out = Vec::new();
+    init(&all, "pack2", &on(), &args(Some(base), false), &mut out)?;
+    let said = String::from_utf8_lossy(&out).into_owned();
+    ensure!(said.contains("pack `pack2`: made its space"), "{said}");
+    rt.block_on(async {
+        let db = Db::connect(&game_url).await?;
+        let r = check_spaces(&db, &all).await;
+        db.close().await;
+        r
+    })?;
     Ok(())
 }

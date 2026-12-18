@@ -314,8 +314,10 @@ pub async fn serve_snapshot_in_process(
         Some(s) => s,
         None => bridge::load_snapshot(&db).await?,
     };
-    // packs that ask for pack tables the settings or the database can't give stop here
+    // packs that ask for pack tables the settings or the database can't give, or whose
+    // space isn't ready, stop here
     script_world::check_tables(&cfg)?;
+    script_world::check_spaces(&cfg, &db).await?;
     // the scripts' records go in before the world loads, and again on a world reload
     let scripted = script_world::prepare(&cfg.scripts, &snapshot)?;
     if let Some(sw) = &scripted {

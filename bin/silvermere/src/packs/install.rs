@@ -168,19 +168,21 @@ pub fn install(
     let mut plan = vec![top];
     add_dependencies(&mut getter, &mut plan, &packs_dir, &scripts.packs)?;
     let out = getter.out;
+    let mut blocked = Vec::new();
     apply(
         scripts,
         stock,
         &plan,
         "installed",
         &mut |installed, planned| {
-            crate::pack_tables::set_up_spaces(
+            blocked.extend(crate::pack_tables::set_up_spaces(
                 installed,
                 planned,
                 &scripts.tables,
                 spaces,
                 &mut *out,
-            )
+            )?);
+            Ok(())
         },
     )?;
     let installed: Vec<Locked> = plan.into_iter().map(|f| f.locked).collect();
@@ -189,6 +191,9 @@ pub fn install(
         let _ = writeln!(out, "installed {}", describe(l));
     }
     lock.write(dir)?;
+    if !blocked.is_empty() {
+        anyhow::bail!("{}", crate::pack_tables::blocked_message(&blocked));
+    }
     let them = if installed.len() == 1 { "it" } else { "them" };
     let _ = writeln!(out, "restart the server to load {them}");
     if !scripts.enabled {

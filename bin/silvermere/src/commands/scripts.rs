@@ -64,6 +64,22 @@ pub enum ScriptsCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Pack tables: the database spaces packs ask for.
+    #[command(subcommand)]
+    Db(DbCmd),
+}
+
+/// `scripts db` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum DbCmd {
+    /// Make an installed pack's database space, as its install would have: after a role or
+    /// schema that was in the way is cleared, or names changed in its pack.toml.
+    Init {
+        /// The pack's name.
+        pack: String,
+        #[command(flatten)]
+        spaces: SpaceFlags,
+    },
 }
 
 /// How `scripts install` and `scripts update` make the database spaces packs ask for
@@ -199,6 +215,23 @@ pub fn run(cfg: &Config, action: &ScriptsCmd, base: &Path) -> anyhow::Result<Exi
             } else {
                 ExitCode::from(1)
             })
+        }
+        ScriptsCmd::Db(DbCmd::Init { pack, spaces }) => {
+            let installed = silvermere_script::read_packs(&cfg.scripts.dir)
+                .map_err(|p| anyhow::anyhow!("script packs can't be read:\n{}", p.join("\n")))?;
+            match crate::pack_tables::init(
+                &installed,
+                pack,
+                &cfg.scripts.tables,
+                &spaces.args(cfg),
+                &mut std::io::stdout(),
+            ) {
+                Ok(()) => Ok(ExitCode::SUCCESS),
+                Err(e) => {
+                    eprintln!("{e:#}");
+                    Ok(ExitCode::from(1))
+                }
+            }
         }
         ScriptsCmd::List => {
             crate::packs::install::list(&cfg.scripts.dir, &mut std::io::stdout())?;

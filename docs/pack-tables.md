@@ -98,10 +98,30 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "silvermere" IN SCHEMA "public"
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 ```
 
-**When something's in the way:** if the role or the schema already exists and isn't this
-pack's finished space (another pack's, or something else on the server), the install stops
-and names it. Set `username` / `schema_name` in the pack's `pack.toml` to free names, or
-remove what's in the way, and install again.
+## When something is in the way
+
+If the role or the schema a pack asks for already exists and isn't that pack's finished
+space (another pack's, or something else on the server), the install **keeps the pack but
+makes no space**, names what's in the way and exits 1. The server won't start until the
+pack has its space.
+
+Set `username` / `schema_name` in `scripts/packs/<pack>/pack.toml` to free names, or remove
+what's in the way, then make the space on its own:
+
+```sh
+silvermere scripts db init <pack> --admin-url postgres://postgres:secret@localhost/silvermere
+silvermere scripts db init <pack> --print-sql      # or print the SQL to run yourself
+```
+
+It does what the install would have. A space that's already ready is left as it is.
+
+> Editing `pack.toml` marks the pack edited since install, and `scripts update` warns before
+> replacing it: set the names again after an update, or the start will find no space under
+> the pack's default names.
+
+At start, on PostgreSQL with `scripts.tables.enabled`, each installed pack's space is
+checked; one that's missing or in the way stops the start, naming the pack and the
+command to run.
 
 **A pack's tables belong to its role.** Its migrations (coming next) run as the role, so
 what they make is the pack's; silvermere's user reaches it through the membership.
