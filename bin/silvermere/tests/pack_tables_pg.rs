@@ -690,3 +690,158 @@ fn every_content_table_echoes_from_the_real_schema() {
         panic!("{e:#}");
     }
 }
+
+/// `base` with database `db` instead, the same user.
+fn with_db(base: &str, db: &str) -> String {
+    let (scheme, rest) = base.split_once("://").unwrap();
+    let (auth, rest) = rest.rsplit_once('@').map_or(("", rest), |(a, r)| (a, r));
+    let host = rest.split(['/', '?']).next().unwrap();
+    let at = if auth.is_empty() { "" } else { "@" };
+    format!("{scheme}://{auth}{at}{host}/{db}")
+}
+
+/// A real `silvermere backup` and `silvermere restore` (pg_dump and pg_restore on PATH)
+/// onto a new server: a database of its own, made empty again, and the pack's role gone.
+/// Skipped without pg_dump.
+#[test]
+fn a_backup_restored_onto_a_new_server_is_handed_back_to_the_pack() {
+    let Some(base) = base_url() else {
+        eprintln!("skipped: SILVERMERE_DATABASE_URL names no PostgreSQL");
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let n = Names::new();
+    let db = n.base.replace("sm_test_base_", "sm_test_rt_");
+    let result = round_trip(&rt, &base, &n, &db);
+    rt.block_on(async {
+        if let Ok(mut c) = admin(&base).await {
+            let _ = run(
+                &mut c,
+                &format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"),
+            )
+            .await;
+            let _ = c.close().await;
+        }
+        clean(&base, &n).await;
+    });
+    if let Err(e) = result {
+        panic!("{e:#}");
+    }
+}
+
+fn round_trip(rt: &tokio::runtime::Runtime, base: &str, n: &Names, db: &str) -> anyhow::Result<()> {
+    let (s0, u0, b) = (&n.schemas[0], &n.roles[0], &n.base);
+    let rt_admin = with_db(base, db);
+    let new_database = |drop_role: bool| {
+        rt.block_on(async {
+            let mut c = admin(base).await?;
+            run(
+                &mut c,
+                &format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"),
+            )
+            .await?;
+            if drop_role {
+                run(&mut c, &format!("DROP ROLE {u0}")).await?;
+            } else {
+                run(
+                    &mut c,
+                    &format!(
+                        "CREATE ROLE {} LOGIN PASSWORD 'sm_test' NOSUPERUSER INHERIT",
+                        n.game
+                    ),
+                )
+                .await?;
+            }
+            run(&mut c, &format!("CREATE DATABASE {db} OWNER {}", n.game)).await?;
+            c.close().await?;
+            anyhow::Ok(())
+        })
+    };
+    new_database(false)?;
+    rt.block_on(async {
+        let mut c = admin(&rt_admin).await?;
+        for sql in [
+            format!("CREATE SCHEMA {b} AUTHORIZATION {}", n.game),
+            format!("CREATE TABLE {b}.rooms (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, light INTEGER NOT NULL DEFAULT 0)"),
+            format!("ALTER TABLE {b}.rooms OWNER TO {}", n.game),
+            format!("INSERT INTO {b}.rooms VALUES (1, 'Town Square')"),
+        ] {
+            run(&mut c, &sql).await?;
+        }
+        c.close().await?;
+        anyhow::Ok(())
+    })?;
+    let game_url = url_as(base, db, &n.game, "sm_test", b);
+    let plain_url = with_db(&url_as(base, db, &n.game, "sm_test", b), db);
+    let packs = [n.manifest(0)];
+    let args = SpaceArgs {
+        database_url: game_url.clone(),
+        admin_url: Some(rt_admin.clone()),
+        print_sql: false,
+        scripts_dir: n.dir.clone(),
+    };
+    n.migration(
+        0,
+        "0001_cargo.sql",
+        &format!("CREATE TABLE cargo (id INTEGER PRIMARY KEY, room BIGINT REFERENCES {b}.rooms (id) ON DELETE CASCADE);"),
+    );
+    set_up_spaces(&packs, &[&packs[0]], &on(), &args, &mut Vec::new())?;
+    rt.block_on(async {
+        let mut c = admin(&rt_admin).await?;
+        run(&mut c, &format!("INSERT INTO {s0}.cargo VALUES (7, 1)")).await?;
+        c.close().await?;
+        anyhow::Ok(())
+    })?;
+
+    let dump = n.dir.join("backup.dump");
+    match silvermere_db::backup::backup_postgres(&plain_url, &dump) {
+        Err(silvermere_db::backup::BackupError::ToolNotFound { .. }) => {
+            eprintln!("skipped: no pg_dump on PATH");
+            return Ok(());
+        }
+        r => r?,
+    }
+    new_database(true)?;
+    silvermere_db::backup::restore_postgres(&plain_url, &dump)?;
+
+    let t0 = packs[0].tables.clone().unwrap();
+    let state = rt.block_on(async {
+        let db = Db::connect(&game_url).await?;
+        let s = postgres::state(&db, &t0).await;
+        db.close().await;
+        s
+    })?;
+    ensure!(state == State::Restored { role_exists: false }, "{state:?}");
+    let mut out = Vec::new();
+    init(&packs, "pack0", &on(), &args, &mut out)?;
+    let said = String::from_utf8_lossy(&out).into_owned();
+    ensure!(
+        !said.contains("applied"),
+        "migrations ran again after a restore: {said}"
+    );
+    rt.block_on(async {
+        let db = Db::connect(&game_url).await?;
+        let owners: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT tableowner::text FROM pg_tables WHERE schemaname = $1",
+        )
+        .bind(s0)
+        .fetch_all(&db.pool())
+        .await?;
+        ensure!(
+            owners == [u0.clone()],
+            "after the repair, owners {owners:?}"
+        );
+        let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {s0}.cargo"
+        )))
+        .fetch_one(&db.pool())
+        .await?;
+        ensure!(rows == 1, "{rows} cargo rows after the restore");
+        ensure!(as_role(&db, u0, &format!("INSERT INTO {s0}.cargo VALUES (8, 1)")).await);
+        ensure!(as_role(&db, u0, &format!("SELECT * FROM {b}.rooms")).await);
+        ensure!(!as_role(&db, u0, &format!("DELETE FROM {b}.rooms")).await);
+        check_spaces(&db, &packs, &n.dir).await?;
+        db.close().await;
+        anyhow::Ok(())
+    })
+}

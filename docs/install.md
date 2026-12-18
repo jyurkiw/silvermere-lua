@@ -991,6 +991,12 @@ swap, a SQLite restore is undone (the restored copy is kept as
 `.pre-restore-*` copies are the undo of a restore and are not pruned: remove them when
 satisfied.
 
+On PostgreSQL, use the `pg_dump` and `pg_restore` of your server's major version (the
+ones on `PATH` are used). A newer `pg_restore` writes settings an older server doesn't have
+(`transaction_timeout`, new in 17, into a 16 server) and fails on them; the error names the
+version it found. Grants are not restored: with [pack tables](pack-tables.md#backups-and-restore)
+on, run `silvermere scripts db init <pack>` for each pack afterwards, as `restore` says.
+
 ## Upgrading
 
 `serve` applies the new version's migrations itself on its first start (`silvermere migrate`

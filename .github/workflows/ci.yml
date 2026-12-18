@@ -158,6 +158,15 @@ jobs:
         run: cargo test --workspace --doc --locked
         env:
           SILVERMERE_DATABASE_URL: "sqlite://"
+      # pg_dump / pg_restore of the service's version (16) for the backup round trip: the
+      # runner's own are newer, and a newer pg_restore fails on settings 16 doesn't have.
+      - name: postgres 16 client
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get install -y --no-install-recommends postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
       - name: test (postgres subset)
         if: ${{ !cancelled() }}
         run: cargo nextest run --workspace --locked --profile pg-pr --no-fail-fast
