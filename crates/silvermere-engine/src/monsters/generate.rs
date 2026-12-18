@@ -299,7 +299,14 @@ fn generate(
         // the new monster comes into the cache only here: it was written straight to
         // WCCACMSR (T-086)
         world.active_monsters.touch(number);
-        super::cast::cast_by_number(world, number, kmon.createspell, 1, None);
+        super::cast::cast_by_number(
+            world,
+            number,
+            kmon.createspell,
+            1,
+            None,
+            crate::lua::combat::MonsterCastKind::Create,
+        );
     }
     Some(number)
 }

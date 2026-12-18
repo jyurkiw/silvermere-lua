@@ -246,8 +246,9 @@ sm.define.monster{ id = 'orc_shaman', name = 'orc shaman', level = 6, maxhp = 40
   deathspell = sm.id.spell('rot_bolt') }    -- cast as it dies
 ```
 
-- **`spells`**: up to 5. Each round, one roll picks at most one of them: **`pct`** (required, 1-100) is each spell's own percent chance, and together they come to at most 100 (the rest of the time it casts nothing). **`level`** is the cast level, 0-127; left out, the monster's level (at most 127).
-- **`createspell`** and **`deathspell`**: one spell each.
+- **`spells`**: up to 5. Each round, one roll picks at most one of them: **`pct`** (required, 1-100) is each spell's own percent chance, and together they come to at most 100 (the rest of the time it casts nothing). **`level`** is the cast level, 0-127; left out, the monster's level (at most 127). As in the original, the level counts for a spell on the monster itself or the room: one cast at a single player is cast at level 0, its strength between the spell's minimum and maximum.
+- **`createspell`** and **`deathspell`** are cast at level 1 with no target: give them a spell on the monster itself or the room.
+- **`createspell`** and **`deathspell`**: one spell each (cast as it spawns and as it dies).
 - A spell named is a stock one or one a script defines, before or after the monster (`sm.id.spell('...')`).
 - A spell only monsters cast belongs to the **Monster school**: `magic = 'Mon-0'` in its definition ([Definitions](#definitions)). Monsters cast spells of any school.
 
@@ -367,6 +368,8 @@ With no such file, `https://github.com/jyurkiw/silvermere-modules` is searched. 
 | `counter` | player, monster, outcome, damage, killed | — (a counter queued with `p:counter{}` was made) |
 | `cast` | player, target or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
 | `cast_done` | player, target or nil, spell number, `r` | — (after the cast went off, below; Action tier) |
+| `monster_cast` | monster, target player or nil, spell number, `c` | change `c` in place (below); `false` cancels the cast |
+| `monster_cast_done` | monster, target player or nil, spell number, `r` | — (after a monster's cast, below; Action tier) |
 | `swing` | player, monster, blow number (1, 2, ...) | `false` ends the auto-combat round before this blow, with its energy spent |
 | `round_order` | player in auto-combat, before each combat round | a number: above 0 makes the player's round before the monsters' round and every other player's, highest first (ties in the ring's order), after backstabs. 0, nil or no hook leaves the stock order: a 60% roll puts the players before the monsters, in the order they joined the fight. The highest number any hook answers counts |
 | `monster_loot` | monster, killer or nil, pet or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`). A pet's kill names its owner as the killer, and the pet third |
@@ -452,6 +455,13 @@ These two hooks change the round the game makes. They don't replace it.
   - For reading: `c.auto` (an auto-combat cast), `c.at` (`"monster"`, `"player"`, `"room"`, `"item"`), `c.blow_energy` and `c.fast_bonus` (what the player's next weapon blow would cost, and the critical chance its speed adds).
   - Returning `false` cancels the cast with nothing spent. In auto-combat at a monster, the round is a melee round instead; by hand, the cast is refused without a word, so the script says why.
   - Each hook gets its own `c`, and their changes add up in the order the hooks registered.
+- **`monster_cast`** fires before every monster cast, before its cast roll: a spell attack, an attack's hit spell, its spell list after a round, its create and death spells. `c.kind` says which (`attack`, `hit`, `spells`, `create`, `death`).
+  - `c.chance_add` (0) is added to the cast roll's chance, in percent, for a cast at a player; every hook's change adds up. A monster's list spells and hit spells cast at 100, a spell attack at its attack's cast percent.
+  - `c.spell` and `c.level` may be changed (the last hook's change wins), except for a spell attack, whose spell and level are its attack's own. A spell from the list cast at one player is cast at level 0, as in the original: the slot's level counts for self and room spells.
+  - `false` from any hook cancels the cast: nothing is cast and nothing spent. A cancelled spell attack is a normal blow instead, as when the game casts nothing.
+  - The target is the player for a cast at one, else nil (a cast on itself or the room).
+  - The original ignores Mute and Spellcasting on a monster's cast. A pack gives them a meaning here: `local _, muted = m:ability('Mute'); if muted then c.chance_add = c.chance_add + 3 * m:ability('Spellcasting') end`.
+- **`monster_cast_done`** fires after it: `r.kind` as above; `r.outcome` `applied`, `resisted`, `failed`, `tired` (too little energy: nothing happened) or `nothing` (nothing cast, or cancelled); `r.damage` the hit points the target player lost; `r.killed` whether the cast killed them.
 - **`cast_done`** fires after a player's own cast went off, by hand or in auto-combat: a success, a failed roll or a resist. It doesn't fire for a cast that was refused or cancelled, for a hand cast that only started auto-combat (the cast comes in its round), or for item and chained casts.
   - `r.outcome`: `"success"` (the full mana was spent) or `"failed"`.
   - `r.damage`: the hit points a monster target lost; `r.killed`: whether the target died (its handle can't be read then); `r.auto`: an auto-combat cast.
@@ -541,6 +551,9 @@ A clause that returns `false` stops the line, as a failed check does.
     - `p:add_mana(n)`: mana back, never above the most. Returns what was given. An Action-tier call.
     - `p:spend_mana(n)`: takes `n` mana (Kai for a Kai class), as a spell's cost would. Returns `true`, or `false` with nothing taken when the player has less than `n`. So a command can charge for a power it does itself. An Action-tier call.
     - `p:walk(dir)`: the player walks through an exit (`'north'`, `'ne'`, `'up'`, ...) as a typed move does, with every check, line and room hook a typed move has, but made at once rather than after the move's delay. A member of a party who walks off leaves it, as a typed move does; a leader's party steps after them, every follower at once. Returns `true` and the way, or `false` and why not, the player having been told the stock line: `'held'`, `'no_exit'`, `'heavy'`, `'closed'`, `'locked'`, `'refused'` (anything else that stopped the move: an exit's rule, a room hook) or `'gone'`. An Action-tier call, and an error in a Blow hook (hand it to `sm.after_blow`) and in a `before_enter` or `before_exit` hook. The commons pack's `commons.walk` adds `on_done` and makes the hand-over itself.
+    - `p:damage{ amount, element }` (or `p:damage(n)`): hurts the player. `element` (`cold`, `fire`, `stone`, `poison`, `water`, `lightning`) cuts it by their resistance, as `p:resist` gives it, so a poison-immune kang takes none of a poison's. Nothing is said: the script tells them. A player taken below 0 is knocked out, and one past death dies, as a poison tick does. Returns the damage dealt and whether they died. An Action-tier call.
+    - `p:resist(element)`: their resistance to the element in percent (abilities and the scripts' resistance mod). 100 and above lets none through: a kang's racial Poison Immunity is 100.
+    - `p:end_spell(n)`: ends spell `n` on the player as its last round would: its ending line, its undo and its "cast on ending" spell. Returns whether they had it.
     - `p:heal(n)`: hit points back, never above the most. A player at 0 hit points or below is dying or dead, and isn't healed. Returns the hit points healed. An Action-tier call.
     - `p:book()`: the player's spellbook as SPELLS and POWERS list it, sorted by level then name, a spell gone from the game left out: a list of `{ spell, level, cost, short, name }`, and whether the class is Kai. It only reads: the stock lists still write their order back to the book. The commons pack's `commons.powers.show(p, what)` lays it out as the stock list, under the pack's own name for it (`'jutsu'`).
     - `p:set_mod(name, value)` and `p:mod(name)`: standing changes, such as `'resist'`, the player's resistance to spell damage.
@@ -564,6 +577,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `m:owner()`, `m:set_owner(p)` and `m:despawn(reason)`: [owned monsters](#owned-monsters).
   - `m:attack(target)`, `m:stop()` and `m:target()`: set a monster on another, [below](#fighting).
   - `m:add_spell(n, rounds, value)`: puts lasting spell `n` on the monster for `rounds` of its rounds, as a cast would (a stock confusion, 63, makes it lose actions). `value` is the spell's strength, its maximum value when nil. A spell already on it is renewed. Returns false when its five slots are full. An Action-tier call.
+  - `m:ability(name)`: an ability's total on the monster (its record, items and the spells on it, such as a player's Mute), and whether it has it: `local penalty, has = m:ability('Spellcasting')`. Names as `sm.define` writes them.
   - `m:resist(element)`: its resistance to the element in percent, as `m:damage` cuts it. 100 and above lets none through.
   - `m:heal(amount)`: heals the monster, never above its maximum. Returns the hit points healed. An Action-tier call.
   - `m:walk(dir, opts)`: the monster walks through an exit, as it would on its own: the same rules, the lines in the rooms it leaves and enters, and a group leader's group after it. `dir` is a direction (`'north'`, `'ne'`, `'up'`, ...) or a list of them, tried in order until one works. Returns `true` and the way it went, or `false` and why not (for a list, the last one's): `'no_exit'`, `'closed'`, `'locked'`, `'special'` (an exit no monster takes: a map change, a hidden, spell, item, toll or remote exit), `'refused'` (the room past it is another area's), `'full'`, `'held'`, `'slowed'`, `'down'`, `'waiting'` (for its group leader), `'stationary'` or `'gone'`. Options:

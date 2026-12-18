@@ -10,6 +10,7 @@
 //! The teleport room and map, the teleport halves and `added` live for one cast
 //! ([`MonsterCastState`]).
 
+use crate::lua::combat::{MonsterCastKind, MonsterCastPlan, monster_cast_done, monster_cast_hook};
 use silvermere_rules::Rng as _;
 use silvermere_rules::spells::apply_monster::{
     MonsterCast, MonsterCastState, MonsterCaster, apply_monster_cast, monster_duration,
@@ -52,6 +53,17 @@ pub enum MonsterCastResult {
 }
 
 impl MonsterCastResult {
+    /// The word the `monster_cast_done` hook gives as `r.outcome`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Applied | Self::KilledTarget => "applied",
+            Self::Resisted => "resisted",
+            Self::Failed => "failed",
+            Self::Tired => "tired",
+        }
+    }
+
     /// The result as a number: 0 nothing cast, 2 the player killed, 1 otherwise.
     pub fn code(self) -> i32 {
         match self {
@@ -97,12 +109,93 @@ fn lose_half_energy(world: &mut World, mon: ActiveMonsterId, cost: i32) {
 /// `slot` is the attack slot that casts (its accuracy the spell, its minimum the cast
 /// chance, its energy the cost, its maximum the level); `None` (no slot) casts
 /// `spellnum` at 100% for no energy at no level (a hit spell, a spell after the round).
+/// A player's hit points, 0 for one not in the game.
+fn player_hp(world: &World, id: SessionId) -> i32 {
+    combat::player(world, id).map_or(0, |p| i32::from(p.hp))
+}
+
+/// [`cast_at_player`] with the `monster_cast` hooks around it: a spell attack's slot
+/// (`slot`), or an attack's hit spell (`spellnum`, no slot). A cancelled cast is
+/// [`MonsterCastResult::Nothing`]: for a spell attack the monster then makes its first
+/// attack instead, as when the game casts nothing.
+pub fn hooked_at_player(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    slot: Option<usize>,
+    id: SessionId,
+    spellnum: i32,
+) -> MonsterCastResult {
+    if !crate::lua::has_hooks("monster_cast") && !crate::lua::has_hooks("monster_cast_done") {
+        return cast_at_player(world, mon, slot, id, spellnum);
+    }
+    let attack = slot.and_then(|s| {
+        let m = world.active_monsters.peek(mon)?;
+        world.monsters.get(&m.knownnum)?.attacks.get(s).copied()
+    });
+    let (kind, plan) = match attack {
+        Some(a) => (
+            MonsterCastKind::Attack,
+            MonsterCastPlan {
+                spell: SpellNo(a.accuracy),
+                level: i32::from(a.max),
+                chance_add: 0,
+            },
+        ),
+        None => (
+            MonsterCastKind::Hit,
+            MonsterCastPlan {
+                spell: SpellNo(spellnum as i16),
+                level: 0,
+                chance_add: 0,
+            },
+        ),
+    };
+    let Some(plan) = monster_cast_hook(world, mon, Some(id), kind, plan) else {
+        monster_cast_done(world, mon, Some(id), plan.spell, kind, "nothing", 0, false);
+        return MonsterCastResult::Nothing;
+    };
+    let hp = player_hp(world, id);
+    let r = cast_at_player_with(
+        world,
+        mon,
+        slot,
+        id,
+        i32::from(plan.spell.0),
+        plan.chance_add,
+    );
+    let lost = hp.saturating_sub(player_hp(world, id)).max(0);
+    monster_cast_done(
+        world,
+        mon,
+        Some(id),
+        plan.spell,
+        kind,
+        r.word(),
+        lost,
+        r == MonsterCastResult::KilledTarget,
+    );
+    r
+}
+
 pub fn cast_at_player(
     world: &mut World,
     mon: ActiveMonsterId,
     slot: Option<usize>,
     id: SessionId,
     spellnum: i32,
+) -> MonsterCastResult {
+    cast_at_player_with(world, mon, slot, id, spellnum, 0)
+}
+
+/// [`cast_at_player`] with `chance_add` added to the cast roll's chance (the `monster_cast`
+/// hooks' `c.chance_add`).
+fn cast_at_player_with(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    slot: Option<usize>,
+    id: SessionId,
+    spellnum: i32,
+    chance_add: i32,
 ) -> MonsterCastResult {
     use MonsterCastResult as R;
     // the cast roll comes first, whatever follows
@@ -130,7 +223,7 @@ pub fn cast_at_player(
     let Some(spl) = world.spells.get(&SpellNo(number)).cloned() else {
         return R::Nothing;
     };
-    let chance = attack.map_or(100, |a| i32::from(a.min));
+    let chance = attack.map_or(100, |a| i32::from(a.min)) + chance_add;
     // area spells are the room's. (sic) A cast from no slot reads the level from the word
     // in front of the attack maximums, which is the last attack's minimum.
     if !single_kind(spl.target) {
@@ -542,24 +635,60 @@ pub fn cast_self(world: &mut World, mon: ActiveMonsterId, spl: &Spell, level: i3
 /// A monster's cast by spell number: the spell's target kind decides: the monster itself,
 /// the player it fights (when there is one), or the room. `level` counts as a signed byte, so a
 /// level above 127 is negative.
+///
+/// `kind` is where the cast comes from, for the `monster_cast` hooks, which may change the
+/// spell and level or cancel the cast.
 pub fn cast_by_number(
     world: &mut World,
     mon: ActiveMonsterId,
     spellnum: SpellNo,
     level: u8,
     target: Option<SessionId>,
+    kind: MonsterCastKind,
 ) {
+    if !world.spells.contains_key(&spellnum) {
+        return;
+    }
+    let plan = MonsterCastPlan {
+        spell: spellnum,
+        level: i32::from(level as i8),
+        chance_add: 0,
+    };
+    let Some(plan) = monster_cast_hook(world, mon, target, kind, plan) else {
+        monster_cast_done(world, mon, target, spellnum, kind, "nothing", 0, false);
+        return;
+    };
+    let (spellnum, level) = (plan.spell, plan.level);
     let Some(spl) = world.spells.get(&spellnum).cloned() else {
         return;
     };
-    let level = i32::from(level as i8);
     match spl.target {
         TargetKind::OnSelf | TargetKind::SelfOrSingle | TargetKind::Monster => {
             cast_self(world, mon, &spl, level);
+            monster_cast_done(world, mon, None, spellnum, kind, "applied", 0, false);
         }
         TargetKind::Single | TargetKind::MonsterOrSingle => {
             if let Some(id) = target {
-                cast_at_player(world, mon, None, id, i32::from(spellnum.0));
+                let hp = player_hp(world, id);
+                let r = cast_at_player_with(
+                    world,
+                    mon,
+                    None,
+                    id,
+                    i32::from(spellnum.0),
+                    plan.chance_add,
+                );
+                let lost = hp.saturating_sub(player_hp(world, id)).max(0);
+                monster_cast_done(
+                    world,
+                    mon,
+                    Some(id),
+                    spellnum,
+                    kind,
+                    r.word(),
+                    lost,
+                    r == MonsterCastResult::KilledTarget,
+                );
             }
         }
         TargetKind::DivArea
@@ -571,7 +700,9 @@ pub fn cast_by_number(
         | TargetKind::FullArea
         | TargetKind::FullAttack
         | TargetKind::FullParty => {
-            monster_cast_area(world, mon, None, spellnum, level);
+            let r = monster_cast_area(world, mon, None, spellnum, level);
+            let outcome = if r == 0 { "nothing" } else { "applied" };
+            monster_cast_done(world, mon, None, spellnum, kind, outcome, 0, r == 2);
         }
         // target kinds above TGT_FULLPARTY do nothing
         _ => {}
@@ -594,6 +725,13 @@ pub fn cast_random(world: &mut World, mon: ActiveMonsterId, target: SessionId) {
     let spells = known.spells;
     let roll = world.rng.range(0, 100);
     if let Some(s) = spells.iter().find(|s| i32::from(s.pct) > roll) {
-        cast_by_number(world, mon, s.spell, s.level, Some(target));
+        cast_by_number(
+            world,
+            mon,
+            s.spell,
+            s.level,
+            Some(target),
+            MonsterCastKind::Spells,
+        );
     }
 }
