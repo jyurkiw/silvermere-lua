@@ -48,25 +48,25 @@ function Monster.walk(m, dir, opts)
     opts.forced and true or false, opts.quiet and true or false, followers)
 end
 -- a cast on purpose, as one from the monster's spell list: the spell's target kind decides
--- (itself, the player given, or the room); `level` left out is the monster's, up to 127.
--- Returns whether it went off, and how it ended: 'applied', 'killed', 'resisted', 'failed',
--- 'nothing' or 'not here'
-local cast_usage = 'm:cast(spell number, player or nil, level 0-127 or nil)'
+-- (itself, the player or monster given, or the room); `level` left out is the monster's, up
+-- to 127. Returns whether it went off, and how it ended: 'applied', 'killed', 'resisted',
+-- 'failed', 'nothing', 'not here' or 'gone'
+local cast_usage = 'm:cast(spell number, player, monster or nil, level 0-127 or nil)'
 function Monster.cast(m, spell, target, level)
   if math.type(spell) ~= 'integer' then error(cast_usage, 2) end
   if level ~= nil and math.type(level) ~= 'integer' then error(cast_usage, 2) end
-  local who
+  local who, at_monster
   if target ~= nil then
     local mt = getmetatable(target)
     if mt == P.monster_mt then
-      error("m:cast: casting at another monster isn't possible yet; a player or nil", 2)
+      at_monster = true
     elseif mt ~= P.player_mt then
       error(cast_usage, 2)
     end
     who = rawget(target, 'id')
   end
   not_in_a_blow('m:cast')
-  return op('monster_cast', rawget(m, 'id'), spell, level, who)
+  return op('monster_cast', rawget(m, 'id'), spell, level, who, at_monster)
 end
 function Monster.heal(m, amount)
   if math.type(amount) ~= 'integer' or amount < 0 then error('m:heal(whole number, 0 or more)', 2) end

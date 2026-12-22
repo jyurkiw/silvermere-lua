@@ -920,8 +920,20 @@ impl Host for EngineHost<'_> {
                         .get(&m.knownnum)
                         .map_or(0, |k| k.level.min(127) as u8),
                 };
-                let target = match target {
-                    None => None,
+                use crate::monsters::cast::CastAt;
+                let at_monster: Option<bool> = arg(lua, &args, 4, op)?;
+                let (at, there) = match target {
+                    None => (CastAt::Nobody, Some(here)),
+                    Some(t) if at_monster == Some(true) => {
+                        let t =
+                            silvermere_types::ids::ActiveMonsterId(i32::try_from(t).unwrap_or(0));
+                        let there = w
+                            .active_monsters
+                            .peek(t)
+                            .filter(|_| t != n)
+                            .map(|o| (o.map, o.room));
+                        (CastAt::Monster(t), there)
+                    }
                     Some(id) => {
                         let id = SessionId(u16::try_from(id).unwrap_or(0));
                         let there = w
@@ -929,18 +941,18 @@ impl Host for EngineHost<'_> {
                             .filter(|_| w.is_in_game(id))
                             .and_then(|s| s.player())
                             .map(|p| (p.map, p.room));
-                        if there != Some(here) {
-                            return (false, "not here").into_lua_multi(lua);
-                        }
-                        Some(id)
+                        (CastAt::Player(id), there)
                     }
                 };
-                let r = crate::monsters::cast::cast_by_number(
+                if there != Some(here) {
+                    return (false, "not here").into_lua_multi(lua);
+                }
+                let r = crate::monsters::cast::cast_by_number_at(
                     w,
                     n,
                     spell,
                     level,
-                    target,
+                    at,
                     super::combat::MonsterCastKind::Script,
                 );
                 use crate::monsters::cast::MonsterCastResult as R;
