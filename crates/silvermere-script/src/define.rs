@@ -191,6 +191,8 @@ pub struct ShopDef {
     pub like: Option<i64>,
     pub name: Option<String>,
     pub items: Vec<i64>,
+    /// Items a change takes out of the shop's slots, before `items` go in.
+    pub remove: Vec<i64>,
 }
 
 /// `sm.define.spell`: a new spell copied from one in the world (`like`), or a change to
@@ -1205,11 +1207,22 @@ impl Collector {
                 format!("at most {} items", silvermere_types::NSHOPITEMS),
             ));
         }
+        let remove: Vec<i64> = match opt::<Table>(t, w, "remove")? {
+            None => Vec::new(),
+            Some(list) => list.sequence_values::<i64>().collect::<mlua::Result<_>>()?,
+        };
+        if !remove.is_empty() && matches!(target, Target::New(_)) {
+            return Err(err(
+                w,
+                "`remove` is for a change: a new shop starts empty and sells only its `items`",
+            ));
+        }
         let def = ShopDef {
             target,
             like,
             name: opt(t, w, "name")?,
             items,
+            remove,
         };
         self.0.borrow_mut().defs.shops.push(def);
         Ok(())
@@ -2540,6 +2553,25 @@ impl Definitions {
                         regennum: 0,
                         regenpct: 0,
                     };
+                }
+            }
+            // taken out first, so one change can swap an item for another; the slot is free
+            for &item in &s.remove {
+                match rec.stock.iter_mut().find(|x| i64::from(x.item.0) == item) {
+                    Some(slot) => {
+                        *slot = ShopSlot {
+                            item: ItemNo(0),
+                            maxqty: 0,
+                            qty: 0,
+                            regentime: 0,
+                            regennum: 0,
+                            regenpct: 0,
+                        };
+                    }
+                    None => problems.push(format!(
+                        "shop {n}: remove {item}: the shop doesn't sell it (if another pack \
+                         adds it, put that pack in this one's `depends` so it loads first)"
+                    )),
                 }
             }
             for &item in &s.items {
