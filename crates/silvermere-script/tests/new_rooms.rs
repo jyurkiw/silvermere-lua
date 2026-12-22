@@ -3,7 +3,7 @@
 //! paragraph.
 
 use silvermere_script::define::{Definitions, StockNames, WorldRecords, install, wrap_desc};
-use silvermere_script::{IdLock, Kind, load_sources};
+use silvermere_script::{IdLock, Kind, Origin, Record, load_sources};
 use silvermere_types::enums::{ExitType, RoomType};
 use silvermere_types::ids::{RoomId, RoomKey};
 use silvermere_types::records::{Exit, Room};
@@ -472,5 +472,49 @@ fn a_run_of_rooms_from_a_list_of_steps_links_both_ways() {
         room(&rooms, 18, 6).exits[n].target.0,
         0,
         "the end of the run"
+    );
+}
+
+/// Each definition names its pack and whether it made its record or changed one; a loose
+/// script has no pack. A definition a script caught the error of isn't noted.
+#[test]
+fn definitions_name_their_pack_and_whether_they_made_the_record() {
+    let d = run_sources(&[
+        ("packs/old_trade_road/camp.lua", CAMP),
+        ("packs/old_forde/shop.lua", OLD_FORDE),
+        (
+            "loose.lua",
+            "sm.define.room{ change = { map = 1, room = 47 }, name = 'The Crossroads' }
+             sm.define.help{ words = 'Camp', text = 'Tents.' }
+             pcall(sm.define.room, { change = { map = 9, room = 9 }, name = 'Nowhere' })",
+        ),
+    ])
+    .unwrap();
+    let (map, camp) = (d.rooms[0].map, d.rooms[0].room);
+    let pack = |p: &str| Some(p.to_string());
+    assert_eq!(
+        d.origins,
+        vec![
+            Origin {
+                record: Record::Room(map, camp),
+                pack: pack("old_trade_road"),
+                new: true
+            },
+            Origin {
+                record: Record::Room(map, camp),
+                pack: pack("old_forde"),
+                new: false
+            },
+            Origin {
+                record: Record::Room(1, 47),
+                pack: None,
+                new: false
+            },
+            Origin {
+                record: Record::Help("Camp".into()),
+                pack: None,
+                new: true
+            },
+        ]
     );
 }
