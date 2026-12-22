@@ -708,6 +708,10 @@ requires = \"{requires}\"
     fn the_start_defines_nothing_when_scripts_are_off() {
         let cfg = ScriptsCfg::default();
         let snapshot = silvermere_engine::WorldSnapshot::default();
-        assert!(script_world::prepare(&cfg, &snapshot).unwrap().is_none());
+        assert!(
+            script_world::prepare(&cfg, &snapshot, &Default::default())
+                .unwrap()
+                .is_none()
+        );
     }
 }

@@ -217,10 +217,12 @@ pub async fn pack_stores(
     crate::pack_tables::stores::load(db, &packs, &cfg.scripts.tables).await
 }
 
-/// The start's definitions: nothing when scripts are off.
+/// The start's definitions: nothing when scripts are off. `stores` are the packs' stores as
+/// just read, whose rows the scripts may build definitions from (`sm.store(name):at_start()`).
 pub fn prepare(
     scripts: &ScriptsCfg,
     snapshot: &WorldSnapshot,
+    stores: &silvermere_engine::pack_store::PackStores,
 ) -> anyhow::Result<Option<Arc<ScriptWorld>>> {
     if !scripts.enabled {
         return Ok(None);
@@ -228,7 +230,8 @@ pub fn prepare(
     for note in crate::packs::drift(&scripts.dir) {
         tracing::warn!("{note}");
     }
-    let sources = read_sources(&scripts.dir)?;
+    let mut sources = stores.at_start_sources();
+    sources.extend(read_sources(&scripts.dir)?);
     let (defs, lock) = define_sources(scripts, &scripts.dir, &sources, stock_names(snapshot))?;
     save_lock(&scripts.dir, &lock);
     tracing::info!(

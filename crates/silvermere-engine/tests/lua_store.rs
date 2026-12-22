@@ -404,3 +404,84 @@ fn a_character_stores_limit_is_each_characters_own() {
     }
     assert_eq!(s.bytes(Some(AccountId(7))), 36);
 }
+
+// `at_start`: the rows the server read at its start, for definitions built from them. The
+// same list while the definitions are made, when the scripts load to run and in play,
+// whatever the pack has put since.
+#[test]
+fn a_pack_builds_its_definitions_from_the_rows_at_the_start() {
+    let mut w = crate::casting::world();
+    stores(&mut w);
+    let row = |key: &str, name: &str, general: Cell| {
+        vec![
+            Cell::Int(1),
+            Cell::Text(key.into()),
+            Cell::Text(name.into()),
+            Cell::Bool(false),
+            general,
+        ]
+    };
+    let s = w.pack_stores.get_mut("tracker", "quests").unwrap();
+    s.load(None, row("b", "Second Cave", Cell::Null));
+    s.load(
+        None,
+        row(
+            "a",
+            "First Cave",
+            Cell::Json(serde_json::json!({ "lit": true })),
+        ),
+    );
+    let script = "
+        ROWS = sm.store('quests'):at_start()
+        for _, r in ipairs(ROWS) do
+          sm.define.room{ id = 'cave_' .. r.quest_key, map = sm.id.map('caves'),
+            name = r.quest_name, desc = 'A cave.' }
+        end
+        assert(#sm.store('progress'):at_start() == 0, 'kept by character')
+        sm.on('later', function(p)
+          sm.store('quests'):put{ pack_id = 1, quest_key = 'c', quest_name = 'Third Cave' }
+          local now = 0
+          for _ in sm.store('quests'):rows() do now = now + 1 end
+          local r = sm.store('quests'):at_start()
+          return table.concat({ now, #r, r[1].quest_name, tostring(r[1].general.lit),
+            tostring(r[2].general), tostring(r[2].retired) }, ' ')
+        end)";
+    // another pack sees none of it
+    let other = "assert(#sm.store('quests'):at_start() == 0)";
+    let mut sources = w.pack_stores.at_start_sources();
+    sources.push(("packs/tracker/t.lua".into(), script.into()));
+    sources.push(("packs/other/o.lua".into(), other.into()));
+    w.script_setup = Some(Arc::new(ScriptSetup {
+        sources,
+        memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
+        lock: IdLock::default(),
+    }));
+    lua::define_into_world(&mut w).expect("the definitions apply");
+    let names: Vec<_> = w
+        .rooms
+        .values()
+        .filter(|r| r.name.ends_with("Cave"))
+        .map(|r| r.name.clone())
+        .collect();
+    assert_eq!(names, ["First Cave", "Second Cave"], "in key order");
+    lua::start(&mut w).expect("the scripts start");
+    let id = player(&mut w, "Kasimir", 7);
+    let v = fire(&mut w, "later", Tier::Action, id);
+    assert_eq!(text(&v), "3 2 First Cave true nil false");
+    lua::stop();
+}
+
+// With no rows given (`scripts check`), the list is empty rather than an error.
+#[test]
+fn with_no_database_the_rows_at_the_start_are_none() {
+    let mut w = crate::casting::world();
+    scripted(
+        &mut w,
+        &[(
+            "packs/tracker/t.lua",
+            "assert(#sm.store('quests'):at_start() == 0)",
+        )],
+    );
+    lua::stop();
+}

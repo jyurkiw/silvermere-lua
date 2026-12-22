@@ -732,6 +732,28 @@ pub fn manifest_sources(dir: &Path) -> Vec<(String, String)> {
     out
 }
 
+/// The name a pack's stores' rows go by among the sources ([`crate::load_sources`]). The
+/// server makes it from the database; there's no such file in a pack.
+pub const STORED_ROWS: &str = "stored_rows.json";
+
+/// The source that carries `pack`'s stores' rows at the server's start: `rows` is an object by
+/// store name, each a list of rows by column name.
+pub fn stored_rows_source(pack: &str, rows: &serde_json::Value) -> (String, String) {
+    (
+        format!("{PACKS_DIR}/{pack}/{STORED_ROWS}"),
+        rows.to_string(),
+    )
+}
+
+/// The pack whose stores' rows `path` carries, if it does.
+pub fn stored_rows_of(path: &str) -> Option<&str> {
+    let (pack, file) = path
+        .strip_prefix(PACKS_DIR)?
+        .strip_prefix('/')?
+        .split_once('/')?;
+    (file == STORED_ROWS).then_some(pack)
+}
+
 /// The manifest's file name.
 pub const MANIFEST: &str = "pack.toml";
 

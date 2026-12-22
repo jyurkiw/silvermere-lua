@@ -26,7 +26,7 @@ const LAIR: &str = "
 async fn start(url: &str, scripts: &ScriptsCfg) -> usize {
     let db = Arc::new(Db::connect(url).await.unwrap());
     let mut snapshot = load_snapshot(&db).await.unwrap();
-    if let Some(sw) = script_world::prepare(scripts, &snapshot).unwrap() {
+    if let Some(sw) = script_world::prepare(scripts, &snapshot, &Default::default()).unwrap() {
         script_world::apply(&sw, &mut snapshot).unwrap();
     }
     let world = World::load(GameConfig::default(), 8, snapshot, 1_767_225_600).unwrap();

@@ -111,6 +111,17 @@ impl Cell {
         }
     }
 
+    fn json(&self) -> Json {
+        match self {
+            Cell::Null => Json::Null,
+            Cell::Int(n) => Json::from(*n),
+            Cell::Float(f) => Json::from(*f),
+            Cell::Text(s) => Json::from(s.as_str()),
+            Cell::Bool(b) => Json::from(*b),
+            Cell::Json(j) => j.clone(),
+        }
+    }
+
     fn key(&self) -> Option<KeyCell> {
         match self {
             Cell::Int(n) => Some(KeyCell::Int(*n)),
@@ -384,6 +395,30 @@ impl PackStores {
                 s.forget(account);
             }
         }
+    }
+
+    /// The memory-level stores' rows, as the sources that carry them to the scripts
+    /// (`sm.store(name):at_start()`), one a pack. A column with no value is left out.
+    pub fn at_start_sources(&self) -> Vec<(String, String)> {
+        let mut packs: BTreeMap<&str, serde_json::Map<String, Json>> = BTreeMap::new();
+        for s in self.stores.values().filter(|s| s.def.character.is_none()) {
+            let rows = s
+                .rows(None)
+                .map(|(_, row)| {
+                    let cells = s.def.columns.iter().zip(row);
+                    let cells = cells.filter(|(_, c)| **c != Cell::Null);
+                    Json::Object(cells.map(|(c, v)| (c.name.clone(), v.json())).collect())
+                })
+                .collect();
+            packs
+                .entry(&s.def.pack)
+                .or_default()
+                .insert(s.def.name.clone(), Json::Array(rows));
+        }
+        packs
+            .into_iter()
+            .map(|(p, rows)| silvermere_script::pack::stored_rows_source(p, &Json::Object(rows)))
+            .collect()
     }
 
     pub fn is_empty(&self) -> bool {
