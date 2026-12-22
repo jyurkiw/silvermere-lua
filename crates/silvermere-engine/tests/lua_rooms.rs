@@ -330,6 +330,45 @@ mod api {
     }
 
     #[test]
+    fn crowd_skips_only_the_rooms_limit() {
+        let mut w = scripted();
+        druid(&mut w, "Ayla", 5);
+        w.rooms.get_mut(&KEY).unwrap().maxmonsters = 1;
+        w.rooms.get_mut(&KEY).unwrap().regendelay = 30;
+        let rat = format!("{{ monster = {} }}", RAT.0);
+        let crowd = format!("{{ monster = {}, crowd = true }}", RAT.0);
+        let first = spawned(spawn_with(&mut w, Tier::Action, &rat));
+        assert!(first.is_some());
+        assert_eq!(spawned(spawn_with(&mut w, Tier::Action, &rat)), None);
+        let second = spawned(spawn_with(&mut w, Tier::Action, &crowd)).expect("one more");
+        assert!(in_room(&w, second));
+        // an ordinary wild monster, with its experience, and counted in the room
+        assert_eq!(
+            w.active_monsters.peek(second).unwrap().exp,
+            w.active_monsters.peek(first.unwrap()).unwrap().exp
+        );
+        assert_eq!(w.room_state.get(&KEY).unwrap().nummonsters, 2);
+        // the regeneration delay still holds
+        w.minute = w.boot_minute + 60;
+        w.room_state.get_mut(&KEY).unwrap().lastkill = w.minute_stamp() - 1;
+        assert_eq!(spawned(spawn_with(&mut w, Tier::Action, &crowd)), None);
+        w.room_state.get_mut(&KEY).unwrap().lastkill = 0;
+        // and the kind's own limit
+        w.monsters.get_mut(&RAT).unwrap().maxalive = 2;
+        w.monsters.get_mut(&RAT).unwrap().curalive = 2;
+        assert_eq!(spawned(spawn_with(&mut w, Tier::Action, &crowd)), None);
+        w.monsters.get_mut(&RAT).unwrap().maxalive = 0;
+        // until there's no place left
+        let mut made = 2;
+        while spawned(spawn_with(&mut w, Tier::Action, &crowd)).is_some() {
+            made += 1;
+            assert!(made < 100);
+        }
+        assert!(w.room_state[&KEY].monsters.iter().all(|m| m.0 != 0));
+        lua::stop();
+    }
+
+    #[test]
     fn a_spawn_is_an_action_not_a_blow() {
         let mut w = scripted();
         druid(&mut w, "Ayla", 5);

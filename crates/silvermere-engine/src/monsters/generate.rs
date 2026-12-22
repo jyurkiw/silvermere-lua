@@ -117,25 +117,36 @@ impl Request {
 /// A new active monster in `room`. Returns the new monster's number, or `None` when no
 /// monster was made.
 pub fn generate_monster(world: &mut World, room: RoomKey, req: Request) -> Option<ActiveMonsterId> {
-    generate(world, room, req, false)
+    generate(world, room, req, Skip::default())
 }
 
-/// [`generate_monster`] without the room's regeneration delay, as an Arena room spawns: a
-/// script's spawn (`sm.room.spawn{ no_delay = true }`). Every other rule still holds.
-pub fn generate_monster_no_delay(
-    world: &mut World,
-    room: RoomKey,
-    req: Request,
-) -> Option<ActiveMonsterId> {
-    generate(world, room, req, true)
+/// The rules a script's spawn may pass over (`sm.room.spawn`). Every other one still holds.
+#[derive(Debug, Clone, Copy, Default)]
+struct Skip {
+    /// The room's regeneration delay, as an Arena room spawns: `no_delay = true`.
+    delay: bool,
+    /// The room's `maxmonsters`: `crowd = true`.
+    limit: bool,
 }
 
-fn generate(
+/// [`generate_monster`] for a script's `sm.room.spawn`, which may pass over the room's
+/// regeneration delay (`no_delay`) and its `maxmonsters` (`crowd`). Every other rule still
+/// holds: the controlling room's area limit, the kind's alive limit and wait, and a free place.
+pub fn generate_monster_for_script(
     world: &mut World,
     room: RoomKey,
     req: Request,
     no_delay: bool,
+    crowd: bool,
 ) -> Option<ActiveMonsterId> {
+    let skip = Skip {
+        delay: no_delay,
+        limit: crowd,
+    };
+    generate(world, room, req, skip)
+}
+
+fn generate(world: &mut World, room: RoomKey, req: Request, skip: Skip) -> Option<ActiveMonsterId> {
     let Request {
         areatype,
         monnum,
@@ -155,7 +166,7 @@ fn generate(
     let rm = world.room(room)?.clone();
     let state = world.room_state.get(&room)?.clone();
     let own_specmon = monnum.0 != 0 && rm.specmon == monnum;
-    if state.nummonsters >= rm.maxmonsters && !own_specmon && !force {
+    if state.nummonsters >= rm.maxmonsters && !own_specmon && !force && !skip.limit {
         return None;
     }
     // a free monster slot
@@ -163,7 +174,11 @@ fn generate(
         return None;
     }
     // the regeneration delay
-    if rm.room_type != RoomType::Arena && !no_delay && !force && state.lastkill != 0 && !own_specmon
+    if rm.room_type != RoomType::Arena
+        && !skip.delay
+        && !force
+        && state.lastkill != 0
+        && !own_specmon
     {
         let now = world.minute_stamp();
         let regenmins = u16::try_from(world.config.regen_mins).unwrap_or(u16::MAX);
@@ -219,7 +234,16 @@ fn generate(
     let mut arrive = None;
     if crate::lua::rooms::spawn_hooked(room) {
         arrive = crate::lua::rooms::before_spawn(world, room, reason.word(), known_no);
-        if !still_room(world, room, &rm, ctl, known_no, own_specmon, force) {
+        if !still_room(
+            world,
+            room,
+            &rm,
+            ctl,
+            known_no,
+            own_specmon,
+            force,
+            skip.limit,
+        ) {
             return None;
         }
     }
@@ -312,9 +336,10 @@ fn generate(
 }
 
 /// Whether `room` can still take `known` after its `before_spawn` hooks ran, by the same
-/// rules as before them: a free slot, the room's limit and the controlling room `ctl`'s area
-/// limit (unless it's the room's own monster or the spawn is forced), the room's own monster
+/// rules as before them: a free slot, the room's limit (unless `crowd`) and the controlling room `ctl`'s
+/// area limit (neither for the room's own monster or a forced spawn), the room's own monster
 /// not already alive, and the kind's `maxalive`. The regeneration delay can't change in a hook.
+#[allow(clippy::too_many_arguments)] // the rules, one by one
 fn still_room(
     world: &World,
     room: RoomKey,
@@ -323,6 +348,7 @@ fn still_room(
     known: MonsterNo,
     own_specmon: bool,
     force: bool,
+    crowd: bool,
 ) -> bool {
     let Some(state) = world.room_state.get(&room) else {
         return false;
@@ -337,7 +363,7 @@ fn still_room(
         )
     });
     state.monsters.iter().take(NROOMMONS).any(|m| m.0 == 0)
-        && (own_specmon || force || state.nummonsters < rm.maxmonsters)
+        && (own_specmon || force || crowd || state.nummonsters < rm.maxmonsters)
         && (force || !area_full)
         && !(own_specmon && state.specalive)
         && (kmon.maxalive == 0 || kmon.curalive < kmon.maxalive)

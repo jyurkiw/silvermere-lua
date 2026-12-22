@@ -21,7 +21,7 @@ function sm.room.monsters(map, room)
   for i, n in ipairs(op('room_wild_monsters', map, room)) do out[i] = monster(n) end
   return out
 end
-local spawn_usage = 'sm.room.spawn(map, room, { group = n, minlevel = n, maxlevel = n, no_delay = true } or { monster = n })'
+local spawn_usage = 'sm.room.spawn(map, room, { group = n, minlevel = n, maxlevel = n, no_delay = true, crowd = true } or { monster = n })'
 function sm.room.spawn(map, room, spec)
   room_key(map, room, spawn_usage)
   if type(spec) ~= 'table' then error(spawn_usage, 2) end
@@ -34,7 +34,8 @@ function sm.room.spawn(map, room, spec)
     error('sm.room.spawn: give monster = n, or a level band with maxlevel above 0', 2)
   end
   local n = op('room_spawn', map, room, spec.group or -1, spec.minlevel or 0, spec.maxlevel or 0,
-               spec.monster or 0, spec.no_delay and true or false)
+               spec.monster or 0, spec.no_delay and true or false,
+               spec.crowd and true or false)
   if n == nil then return nil end
   return monster(n)
 end
