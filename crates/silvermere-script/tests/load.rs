@@ -112,6 +112,32 @@ fn a_missing_or_circular_require_is_an_error() {
 }
 
 #[test]
+fn a_file_that_failed_is_not_run_again_and_its_first_error_is_repeated() {
+    let vm = vm();
+    let errs = load_sources(
+        &vm,
+        &src(&[
+            // the bulls file fails part way; run again, it would trip over its own first
+            // half ("defined twice") and hide the real error
+            (
+                "bulls.lua",
+                "runs = (runs or 0) + 1 error('young_bull is wrong')",
+            ),
+            ("farm.lua", "sm.require('bulls')"),
+        ]),
+        &mut rng(),
+    )
+    .unwrap_err();
+    assert_eq!(vm.lua().globals().get::<i64>("runs").unwrap(), 1);
+    let farm = &errs.0.iter().find(|(f, _)| f == "farm.lua").unwrap().1;
+    let text = farm.to_string();
+    assert!(
+        text.contains("bulls.lua failed to load") && text.contains("young_bull is wrong"),
+        "{text}"
+    );
+}
+
+#[test]
 fn require_refuses_paths() {
     let vm = vm();
     let errs = load_sources(

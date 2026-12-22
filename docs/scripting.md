@@ -178,7 +178,7 @@ sm.define.room{ change = { map = 1, room = 47 }, exits = { west = 'road_1' } }
     north = { to = { map = 1, room = 1442 }, type = 'remote', words = 8319,
               action = 1, exit = 'down', message = 8336 } } }
   ```
-- **Descriptions:** a string `desc` is one paragraph. The definition breaks it into lines of up to 70 characters at the spaces, and a paragraph that needs more than 7 lines is an error. Don't indent: the game indents a description 4 spaces when it shows it, and joins its lines into one paragraph. A list of lines is kept as it is.
+- **Descriptions:** a string `desc` is one paragraph. The definition breaks it into lines of up to 70 characters at the spaces, and a paragraph that needs more than 7 lines (4 for a monster) is an error. The error names the words that didn't fit, so you know what to cut; as a rough guide, 7 lines hold about 420 characters and 4 lines about 240, depending on where the words break. Don't indent: the game indents a description 4 spaces when it shows it, and joins its lines into one paragraph. A list of lines is kept as it is.
 - **Live state:** a new room's monsters, floor items and last kill last until the server stops. They aren't saved, since the database has no such room.
 - **Removing the pack:** its rooms are gone at the next start, and its changes to the world's rooms with them.
 
