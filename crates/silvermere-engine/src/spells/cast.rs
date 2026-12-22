@@ -3003,8 +3003,30 @@ pub fn cast_monster_target(
                 }
                 // combat starts
                 if !opts.autocombat && spl.duration == 0 {
+                    // a script's say, after the game's own guard; asked before the lines, so
+                    // a refused cast starts no fight
+                    let guarded = mon;
+                    let guard = guard_redirect(world, id, mon, &kmon);
+                    let answer = if crate::lua::has_hooks("before_attack") {
+                        crate::lua::before_attack(world, id, guard.unwrap_or(mon), "cast")
+                    } else {
+                        crate::lua::AttackAnswer::Same
+                    };
+                    if answer == crate::lua::AttackAnswer::Refused {
+                        res.outcome = CastOutcome::Refused;
+                        return res;
+                    }
                     tell_user(world, id, Msg::CombatEngaged);
-                    mon = guard_redirect(world, id, mon, &kmon);
+                    if let Some(g) = guard {
+                        let (guard, who) = combat::attack::step_in(world, id, guarded, g);
+                        tell_user(world, id, Msg::CastMovesToProtect { guard, who });
+                        mon = g;
+                    }
+                    if let crate::lua::AttackAnswer::Moved(g) = answer {
+                        let (guard, who) = combat::attack::step_in(world, id, mon, g);
+                        tell_user(world, id, Msg::CastMovesToProtect { guard, who });
+                        mon = g;
+                    }
                     let Some(m) = combat::monster(world, mon) else {
                         res.outcome = CastOutcome::Refused;
                         return res;
@@ -3205,13 +3227,13 @@ fn turn_roll(world: &mut World, id: SessionId, mon: ActiveMonsterId) {
 }
 
 /// GUARDED: a monster with guards of a known kind in the room has the last of them step in;
-/// the caster is told.
+/// the caller tells the caster.
 fn guard_redirect(
     world: &mut World,
     id: SessionId,
     mon: ActiveMonsterId,
     kmon: &silvermere_types::records::KnownMonster,
-) -> ActiveMonsterId {
+) -> Option<ActiveMonsterId> {
     let guardnum = kmon
         .abilities
         .iter()
@@ -3220,15 +3242,12 @@ fn guard_redirect(
         .map(|(_, v)| *v)
         .unwrap_or(0);
     if guardnum == 0 {
-        return mon;
+        return None;
     }
     let name = plr(world, id)
         .map(|p| p.firstname.clone())
         .unwrap_or_default();
-    let Some(m) = combat::monster(world, mon) else {
-        return mon;
-    };
-    let protected = m.name.clone();
+    let m = combat::monster(world, mon)?;
     let key = RoomKey {
         map: m.map,
         room: m.room,
@@ -3254,21 +3273,7 @@ fn guard_redirect(
             protnum = Some(n);
         }
     }
-    let Some(guard) = protnum else {
-        return mon;
-    };
-    let gname = combat::monster(world, guard)
-        .map(|g| g.name.clone())
-        .unwrap_or_default();
-    tell_user(
-        world,
-        id,
-        Msg::CastMovesToProtect {
-            guard: gname,
-            who: protected,
-        },
-    );
-    guard
+    protnum
 }
 
 /// One slot of `cast_monster_target`. `true` when the monster died.

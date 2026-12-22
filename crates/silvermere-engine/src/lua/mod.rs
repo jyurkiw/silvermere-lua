@@ -763,6 +763,75 @@ pub fn on_round(world: &mut World) {
     rooms::run_queued(world);
 }
 
+/// Where a player's attack goes, after the `before_attack` hooks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttackAnswer {
+    /// At the monster it was aimed at.
+    Same,
+    /// At another monster in the room, which stepped in.
+    Moved(silvermere_types::ids::ActiveMonsterId),
+    /// Nowhere: refused, any line of the script's told.
+    Refused,
+}
+
+/// A player starts an attack on monster `mon` (`how`: `attack`, or `cast` for a spell that
+/// starts a fight): `before_attack(player, monster, how)` hooks, after the game's own guards.
+/// A monster returned takes the attack, `false` or a line refuses it. Any refusal wins; the
+/// first monster named is the one. Whoever steps in must be a wild monster in the same room.
+pub fn before_attack(
+    world: &mut World,
+    id: crate::SessionId,
+    mon: silvermere_types::ids::ActiveMonsterId,
+    how: &'static str,
+) -> AttackAnswer {
+    let answers = fire(world, "before_attack", Tier::Action, |h, lua| {
+        (h.player(id)?, h.monster(mon)?, how).into_lua_multi(lua)
+    });
+    let (mut refused, mut to) = (false, None);
+    for v in answers {
+        match v {
+            Value::Boolean(false) => refused = true,
+            Value::String(s) => {
+                refused = true;
+                let text = s.to_string_lossy();
+                crate::tell::tell_user(world, id, silvermere_text::Msg::ScriptText { text });
+            }
+            Value::Table(t) if to.is_none() => match guard_named(world, mon, &t) {
+                Some(g) => to = Some(g),
+                None => tracing::warn!(
+                    target: "silvermere::script",
+                    "before_attack: the answer isn't a wild monster in the room: ignored"
+                ),
+            },
+            _ => {}
+        }
+    }
+    match to {
+        _ if refused => AttackAnswer::Refused,
+        Some(g) if g != mon => AttackAnswer::Moved(g),
+        _ => AttackAnswer::Same,
+    }
+}
+
+/// The monster a `before_attack` hook returned, when it's one that may step in for `mon`.
+fn guard_named(
+    world: &World,
+    mon: silvermere_types::ids::ActiveMonsterId,
+    t: &Table,
+) -> Option<silvermere_types::ids::ActiveMonsterId> {
+    // a monster's handle, not a player's
+    let Value::Table(own) = host()?.monster(mon).ok()? else {
+        return None;
+    };
+    if t.metatable()? != own.metatable()? {
+        return None;
+    }
+    let n = i32::try_from(t.raw_get::<i64>("id").ok()?).ok()?;
+    let n = silvermere_types::ids::ActiveMonsterId(n);
+    let room = |n| world.active_monsters.peek(n).map(|m| (m.map, m.room));
+    (room(n)? == room(mon)? && !crate::monsters::owned::is_owned(world, n)).then_some(n)
+}
+
 /// A medium cycle ran (every `secmed` seconds, 3): `medium_tick` hooks, with no arguments,
 /// after the players' updates. The monsters' own updates of the cycle follow it.
 pub fn on_medium(world: &mut World) {
