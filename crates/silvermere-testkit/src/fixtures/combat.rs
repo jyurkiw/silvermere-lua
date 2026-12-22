@@ -284,7 +284,7 @@ pub fn world() -> World {
     s.races.push(kang);
     let mut config = test_config();
     config.death_hp = -10;
-    let mut w = World::load(config, 8, s).expect("world loads");
+    let mut w = World::load(config, 8, s, 0).expect("world loads");
     w.rng = SeededRng::new(7);
     w
 }

@@ -22,7 +22,7 @@ end)
 
 fn world() -> World {
     install_text();
-    let mut w = World::load(test_config(), 8, tiny_snapshot()).expect("world loads");
+    let mut w = World::load(test_config(), 8, tiny_snapshot(), 0).expect("world loads");
     w.script_setup = Some(Arc::new(ScriptSetup {
         sources: vec![("party.lua".into(), GROUP.into())],
         memory: 16 * 1024 * 1024,
