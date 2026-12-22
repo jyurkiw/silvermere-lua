@@ -325,7 +325,8 @@ pub async fn serve_snapshot_in_process(
     }
     script_world::set_active(scripted.clone());
     let max_sessions = u16::try_from(cfg.server.max_sessions).unwrap_or(u16::MAX);
-    let mut world = World::load(cfg.game.clone(), max_sessions, snapshot)?;
+    let wall = clock.wall().as_second();
+    let mut world = World::load(cfg.game.clone(), max_sessions, snapshot, wall)?;
     if let Some(sw) = &scripted {
         world.script_help = script_world::help(sw);
         world.script_monsters = script_world::monsters(sw);

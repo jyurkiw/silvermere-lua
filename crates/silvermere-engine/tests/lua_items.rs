@@ -51,7 +51,7 @@ fn world() -> World {
         c.weapon = WeaponClass::All;
         c.armour = ArmourType::Platemail;
     }
-    World::load(test_config(), 8, s).expect("world loads")
+    World::load(test_config(), 8, s, 0).expect("world loads")
 }
 
 fn scripted(world: &mut World, source: &str) {
