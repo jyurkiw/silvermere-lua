@@ -934,6 +934,12 @@ fn swap_door(world: &mut World, room: RoomKey, dir: Direction, exit: &Exit, door
         Lock::Open
     };
     set_lock(world, room, dir, exit, lock);
+    let event = if lock == Lock::Open {
+        "opened"
+    } else {
+        "locked"
+    };
+    crate::lua::exits::happened(world, event, room, dir, None, "action");
     let steps = door.open_steps;
     let steps = if steps < 0 { i32::MAX } else { steps.max(1) };
     add_exit_to_list(world, room, dir, steps);

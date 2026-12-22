@@ -19,6 +19,8 @@ use super::{HOOKS, direction, dirname};
 use crate::commands::dispatch::Handled;
 use crate::commands::parse::{CommandLine, parse_command};
 use crate::commands::pending::add_delay;
+use crate::lua::exits::{OpenAnswer, before_open, happened};
+use crate::lua::rooms::Who;
 use crate::scheduler::Rng;
 use crate::tell::tell_user;
 use crate::world::World;
@@ -130,7 +132,16 @@ pub fn cmd_open(world: &mut World, id: SessionId, line: &CommandLine) -> Handled
     match lock {
         Lock::Open => tell_user(world, id, Msg::DoorWasOpen { what }),
         Lock::Closed => {
+            match before_open(world, id, room, dir, "open") {
+                OpenAnswer::Try => {}
+                OpenAnswer::Refused => {
+                    tell_user(world, id, Msg::DoorIsLocked { what });
+                    return Handled::Done;
+                }
+                OpenAnswer::Told => return Handled::Done,
+            }
             set_lock(world, room, dir, &exit, Lock::Open);
+            happened(world, "opened", room, dir, Some(Who::Player(id)), "open");
             add_delay(world, id, 1);
             add_exit_to_list(world, room, dir, steps.max(1));
             // the other side: a door or gate leading straight back (a key exit too, for
@@ -139,6 +150,7 @@ pub fn cmd_open(world: &mut World, id: SessionId, line: &CommandLine) -> Handled
                 && let Some(back_steps) = opens_with(&exit, &back)
             {
                 set_lock(world, orm, rev, &back, Lock::Open);
+                happened(world, "opened", orm, rev, Some(Who::Player(id)), "open");
                 add_exit_to_list(world, orm, rev, back_steps);
                 let line = Msg::DoorRemoteOpened {
                     what: if back.kind == ExitType::Key {
@@ -205,6 +217,7 @@ pub fn cmd_close(world: &mut World, id: SessionId, line: &CommandLine) -> Handle
         return Handled::Done;
     }
     set_lock(world, room, dir, &exit, Lock::Closed);
+    happened(world, "closed", room, dir, Some(Who::Player(id)), "close");
     add_delay(world, id, 1);
     if let Some((orm, rev, back)) = other_side(world, room, dir, &exit) {
         let closes = match back.kind {
@@ -214,6 +227,7 @@ pub fn cmd_close(world: &mut World, id: SessionId, line: &CommandLine) -> Handle
         };
         if closes {
             set_lock(world, orm, rev, &back, Lock::Closed);
+            happened(world, "closed", orm, rev, Some(Who::Player(id)), "close");
             let line = Msg::DoorRemoteClosed {
                 what: what.clone(),
                 dir: dirname(world, rev),
@@ -273,10 +287,12 @@ pub fn cmd_lock(world: &mut World, id: SessionId, line: &CommandLine) -> Handled
         return Handled::Done;
     }
     set_lock(world, room, dir, &exit, Lock::Locked);
+    happened(world, "locked", room, dir, Some(Who::Player(id)), "lock");
     if let Some((orm, rev, back)) = other_side(world, room, dir, &exit)
         && back.kind == exit.kind
     {
         set_lock(world, orm, rev, &back, Lock::Locked);
+        happened(world, "locked", orm, rev, Some(Who::Player(id)), "lock");
     }
     tell_user(world, id, Msg::DoorNowLocked { what });
     add_delay(world, id, 1);
@@ -339,15 +355,25 @@ pub fn cmd_picklock(world: &mut World, id: SessionId, line: &CommandLine) -> Han
             return Handled::Done;
         }
     };
+    match before_open(world, id, room, dir, "pick") {
+        OpenAnswer::Try => {}
+        OpenAnswer::Refused => {
+            tell_user(world, id, Msg::PicklockFail);
+            return Handled::Done;
+        }
+        OpenAnswer::Told => return Handled::Done,
+    }
     // no skill, no roll
     if picklocks > 0 && world.rng.range(0, 100) < bonus.wrapping_add(picklocks) {
         set_lock(world, room, dir, &exit, Lock::Closed);
+        happened(world, "unlocked", room, dir, Some(Who::Player(id)), "pick");
         add_exit_to_list(world, room, dir, steps.max(1));
         // a Key exit over there is unlocked only from a Key exit
         if let Some((orm, rev, back)) = other_side(world, room, dir, &exit)
             && let Some(back_steps) = opens_with(&exit, &back)
         {
             set_lock(world, orm, rev, &back, Lock::Closed);
+            happened(world, "unlocked", orm, rev, Some(Who::Player(id)), "pick");
             add_exit_to_list(world, orm, rev, back_steps);
         }
         let seen = match dir {
@@ -414,6 +440,14 @@ pub fn cmd_bash_door(world: &mut World, id: SessionId, line: &CommandLine) -> Op
         tell_user(world, id, Msg::BashAlreadyOpen { what });
     } else {
         add_delay(world, id, 2);
+        match before_open(world, id, room, dir, "bash") {
+            OpenAnswer::Try => {}
+            OpenAnswer::Refused => {
+                tell_user(world, id, Msg::BashFail);
+                return Some(Handled::Done);
+            }
+            OpenAnswer::Told => return Some(Handled::Done),
+        }
         if world.rng.range(0, 100) < chance {
             open_door_by_force(world, room, dir, id);
             let seen = match dir {
@@ -478,6 +512,7 @@ pub fn open_door_by_force(world: &mut World, room: RoomKey, dir: Direction, unum
         return;
     };
     set_lock(world, room, dir, &door, Lock::Open);
+    happened(world, "opened", room, dir, Some(Who::Player(unum)), "bash");
     add_exit_to_list(world, room, dir, this.open_steps.max(1));
     let Some((orm, rev, back)) = other_side(world, room, dir, &exit) else {
         return;
@@ -487,6 +522,7 @@ pub fn open_door_by_force(world: &mut World, room: RoomKey, dir: Direction, unum
     };
     add_exit_to_list(world, orm, rev, far.open_steps.max(1));
     set_lock(world, orm, rev, &back, Lock::Open);
+    happened(world, "opened", orm, rev, Some(Who::Player(unum)), "bash");
     let what = door_word(exit.kind).to_owned();
     // (sic) "above" and "below" read reversed for the far room
     let line = match dir {

@@ -205,7 +205,10 @@ pub fn move_user_with(
             },
             room: exit.target,
         };
-        if !crate::lua::rooms::before_walk_out(world, id, room, to, dir) {
+        // then a script's on the exit
+        if !crate::lua::rooms::before_walk_out(world, id, room, to, dir)
+            || !crate::lua::exits::before_player_passes(world, id, room, dir)
+        {
             if how == 3 {
                 stop_following(world, leader, id);
             }
@@ -279,6 +282,16 @@ pub fn move_user_with(
                     prompt_after = false;
                 }
             }
+        }
+        if moved {
+            crate::lua::exits::happened(
+                world,
+                "after_pass",
+                room,
+                dir,
+                Some(crate::lua::rooms::Who::Player(id)),
+                "",
+            );
         }
         // the usual ending: the Cast exit's epilogue
         if finish && let ExitParams::Cast(cx) = exit.params() {

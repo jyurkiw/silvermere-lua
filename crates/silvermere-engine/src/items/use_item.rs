@@ -284,7 +284,17 @@ fn use_key(
         out.push(Msg::KeyNotLocked { what: what.into() });
         return true;
     }
-    unlock(world, room, dir, &exit, steps);
+    match crate::lua::exits::before_open(world, id, room, dir, "key") {
+        crate::lua::exits::OpenAnswer::Try => {}
+        crate::lua::exits::OpenAnswer::Refused => {
+            out.push(Msg::KeyNoFit {
+                item: itm.name.clone(),
+            });
+            return false;
+        }
+        crate::lua::exits::OpenAnswer::Told => return false,
+    }
+    unlock(world, id, room, dir, &exit, steps);
     // the same exit seen from the other room, if it leads straight back here and is of
     // the same family (Key for Key; Door or Gate for Door or Gate)
     if let Some(rev) = dir.reverse() {
@@ -297,7 +307,7 @@ fn use_key(
             && (back.kind == ExitType::Key) == fits_key_exit
             && let Some((_, back_steps)) = back.params().lock()
         {
-            unlock(world, orm, rev, &back, back_steps);
+            unlock(world, id, orm, rev, &back, back_steps);
         }
     }
     out.push(Msg::Unlocked { what: what.into() });
@@ -305,8 +315,17 @@ fn use_key(
 }
 
 /// One side of an exit unlocked and queued to lock again (`add_exit_to_list`).
-fn unlock(world: &mut World, room: RoomKey, dir: Direction, exit: &Exit, steps: i32) {
+fn unlock(
+    world: &mut World,
+    id: SessionId,
+    room: RoomKey,
+    dir: Direction,
+    exit: &Exit,
+    steps: i32,
+) {
     set_lock(world, room, dir, exit, Lock::Closed);
+    let who = Some(crate::lua::rooms::Who::Player(id));
+    crate::lua::exits::happened(world, "unlocked", room, dir, who, "key");
     add_exit_to_list(world, room, dir, i32::from(steps as i16).max(1));
 }
 

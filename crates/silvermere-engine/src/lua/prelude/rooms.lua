@@ -156,5 +156,21 @@ if sm.define and sm.define.room then
         sm.room.on(event, { map = map, rooms = { room } }, fn)
       end
     end
+    -- and an exit's own (`exits = { east = { to = ..., on = { ... } } }`) are hooks on that exit
+    if type(t) == 'table' and type(t.exits) == 'table' then
+      for dir, exit in pairs(t.exits) do
+        if type(exit) == 'table' and type(exit.on) == 'table' then
+          local map, room
+          if type(t.change) == 'table' then
+            map, room = t.change.map, t.change.room
+          elseif t.id ~= nil then
+            map, room = t.map, sm.id.room(t.id, t.map)
+          end
+          for event, fn in pairs(exit.on) do
+            sm.exit.on(event, { map = map, room = room, dir = dir }, fn)
+          end
+        end
+      end
+    end
   end
 end

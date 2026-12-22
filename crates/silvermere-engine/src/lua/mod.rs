@@ -14,6 +14,7 @@
 mod api;
 pub mod combat;
 mod commands;
+pub mod exits;
 pub mod rooms;
 mod stats;
 
@@ -69,6 +70,8 @@ pub struct Host {
     /// `sm.room.on` registrations: event to map to a list of
     /// `{ rooms, room_type, who, fn, file }` ([`rooms`]).
     pub(crate) room_hooks: Table,
+    /// The exit hooks: by event, map, room and direction code, a list of `{ fn, file }`.
+    pub(crate) exit_hooks: Table,
     /// Script tags on records (`tags = { "thrown" }` in a definition).
     pub(crate) tags: std::collections::BTreeMap<(Kind, i64), Vec<String>>,
     pub stats: RefCell<ScriptStats>,
@@ -280,6 +283,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     let run_command: Function = prelude.get("run_command").map_err(|e| e.to_string())?;
     let clauses: Table = prelude.get("clauses").map_err(|e| e.to_string())?;
     let room_hooks: Table = prelude.get("room_hooks").map_err(|e| e.to_string())?;
+    let exit_hooks: Table = prelude.get("exit_hooks").map_err(|e| e.to_string())?;
     let room_types: Table = prelude.get("room_types").map_err(|e| e.to_string())?;
     for t in silvermere_types::enums::RoomType::ALL {
         room_types
@@ -317,6 +321,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
         run_command,
         clauses,
         room_hooks,
+        exit_hooks,
         tags,
         stats: RefCell::new(ScriptStats::default()),
     };
@@ -344,6 +349,11 @@ impl Host {
         name: &str,
     ) -> silvermere_script::mlua::Result<T> {
         self.vm.lua().globals().get(name)
+    }
+
+    /// Runs a piece of Lua with no world lent to it, for a test to set its script's globals.
+    pub fn eval(&self, code: &str) -> silvermere_script::mlua::Result<()> {
+        self.vm.lua().load(code).exec()
     }
 }
 

@@ -93,7 +93,10 @@ pub fn search_for_hidden_exits(world: &mut World, id: SessionId, dir: Direction)
         [Some(id), None],
         Msg::SearchingExits { who: name },
     );
+    // a script on the exit may answer for the roll
+    let answer = crate::lua::exits::before_search(world, id, room, dir);
     let found = match exit.params() {
+        _ if answer == Some(false) => false,
         ExitParams::Hidden(h) if h.flags.contains(ExitFlags::NEEDSEARCH) => {
             let bonus = world
                 .exit_search_bonus
@@ -101,7 +104,7 @@ pub fn search_for_hidden_exits(world: &mut World, id: SessionId, dir: Direction)
                 .copied()
                 .unwrap_or(0);
             let threshold = (i32::from(perception) - 15 + i32::from(bonus)).max(3);
-            if world.rng.range(0, 100) < threshold {
+            if answer == Some(true) || world.rng.range(0, 100) < threshold {
                 let flags = ExitFlags::VISSEARCHED;
                 set_exit_state(
                     world,
@@ -121,12 +124,15 @@ pub fn search_for_hidden_exits(world: &mut World, id: SessionId, dir: Direction)
                     },
                 );
                 add_exit_to_list(world, room, dir, 1);
+                found_by(world, id, room, dir);
                 true
             } else {
                 false
             }
         }
-        ExitParams::Trap(_) if world.rng.range(0, 100) < i32::from(traps) => {
+        ExitParams::Trap(_)
+            if answer == Some(true) || world.rng.range(0, 100) < i32::from(traps) =>
+        {
             tell_user(
                 world,
                 id,
@@ -138,6 +144,7 @@ pub fn search_for_hidden_exits(world: &mut World, id: SessionId, dir: Direction)
                     },
                 },
             );
+            found_by(world, id, room, dir);
             true
         }
         _ => false,
@@ -155,4 +162,10 @@ pub fn search_for_hidden_exits(world: &mut World, id: SessionId, dir: Direction)
             },
         );
     }
+}
+
+/// The exit's `found` hooks, at the end of the event.
+fn found_by(world: &mut World, id: SessionId, room: RoomKey, dir: Direction) {
+    let who = Some(crate::lua::rooms::Who::Player(id));
+    crate::lua::exits::happened(world, "found", room, dir, who, "");
 }
