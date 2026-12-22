@@ -67,6 +67,9 @@ local store_methods = {}
 function store_methods.get(s, ...) return op('store_get', rawget(s, STORE), ...) end
 function store_methods.put(s, ...) return op('store_put', rawget(s, STORE), ...) end
 function store_methods.delete(s, ...) return op('store_delete', rawget(s, STORE), ...) end
+-- the rows as they were when the server started, for a pack that builds its definitions from
+-- them; the same list all run long
+function store_methods.at_start(s) return sm.__rows_at_start(rawget(s, STORE)) end
 function store_methods.rows(s, ...)
   local list = op('store_rows', rawget(s, STORE), ...)
   local i = 0

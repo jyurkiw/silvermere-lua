@@ -237,6 +237,27 @@ At start each store is checked, and the server doesn't start if:
 - the table has no primary key or unique constraint on exactly the key's columns (and the
   character column, for a character-level store), which the upsert needs.
 
+### Rows while the scripts load
+
+`get`, `put`, `delete` and `rows` are for play: while scripts load, they're errors. A pack
+that builds its definitions from its table (rooms whose exits are kept there, say) reads the
+rows with `at_start`:
+
+```lua
+for _, row in ipairs(sm.store('caves'):at_start()) do
+  sm.define.room{ id = 'cave_' .. row.id, map = MAP, name = row.name, desc = row.descr }
+end
+```
+
+- It's a list of every row by column name, in key order. A column that is null is left out.
+- **The rows are as they were when the server started.** The scripts load more than once in a
+  run, and each load, and any later call in play, gets the same list, so the definitions
+  don't change under a running world. What the pack `put`s in the meantime shows in `rows` at
+  once, and in `at_start` after the next start.
+- **The list may be empty:** on a pack's first start, and in `silvermere scripts check` and
+  `scripts install`, which run without the pack's tables. The scripts must load without it.
+- Only for a memory-level store. A character-level store's list is always empty.
+
 ### Rows kept by character
 
 A `load = "character"` store keeps each character's rows apart, and loads them when the

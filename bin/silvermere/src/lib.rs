@@ -319,7 +319,8 @@ pub async fn serve_snapshot_in_process(
     script_world::check_tables(&cfg)?;
     script_world::check_spaces(&cfg, &db).await?;
     // the scripts' records go in before the world loads, and again on a world reload
-    let scripted = script_world::prepare(&cfg.scripts, &snapshot)?;
+    let pack_stores = script_world::pack_stores(&cfg, &db).await?;
+    let scripted = script_world::prepare(&cfg.scripts, &snapshot, &pack_stores)?;
     if let Some(sw) = &scripted {
         script_world::apply(sw, &mut snapshot)?;
     }
@@ -332,7 +333,7 @@ pub async fn serve_snapshot_in_process(
         world.exit_search_bonus = sw.defs.exit_search_bonuses();
         world.script_setup = Some(std::sync::Arc::new(script_world::setup(sw)));
         world.script_store_limits = cfg.scripts.store_limits();
-        world.pack_stores = script_world::pack_stores(&cfg, &db).await?;
+        world.pack_stores = pack_stores;
         world.script_debug = cfg.scripts.debug_sink(&cfg.data_dir);
     }
     // The `FILE DESCRIPTION` room files (T-025); without them those rooms show no title.

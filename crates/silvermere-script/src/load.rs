@@ -159,13 +159,34 @@ pub fn load_sources(
             )),
         }
     }
+    // and their stores' rows, as the server read them at its start
+    let mut rows = RowsAtStart::default();
+    for (path, text) in sources {
+        let Some(pack) = crate::pack::stored_rows_of(path) else {
+            continue;
+        };
+        match serde_json::from_str(text) {
+            Ok(stores) => {
+                rows.0.insert(pack.to_string(), stores);
+            }
+            Err(e) => errors.0.push((
+                path.clone(),
+                ScriptError::from_lua(&mlua::Error::runtime(e), 0),
+            )),
+        }
+    }
+    if let Err(e) = install_rows_at_start(vm, rows) {
+        errors
+            .0
+            .push(("(loader)".into(), ScriptError::from_lua(&e, 0)));
+    }
     if let Err(e) = install_settings(vm, settings) {
         errors
             .0
             .push(("(loader)".into(), ScriptError::from_lua(&e, 0)));
     }
     for (path, _) in sources {
-        if crate::pack::manifest_of(path).is_some() {
+        if crate::pack::manifest_of(path).is_some() || crate::pack::stored_rows_of(path).is_some() {
             continue;
         }
         match vm.call::<Value>(&runner, path.as_str(), vm.budget(Tier::Load), rng) {
@@ -267,6 +288,35 @@ fn install_settings(vm: &Vm, settings: PackSettings) -> mlua::Result<()> {
     })?;
     let sm: Table = lua.globals().raw_get("sm")?;
     sm.raw_set("settings", f)
+}
+
+/// Each pack's stores' rows as they were at the server's start: by pack, then by store, a
+/// list of rows by column name.
+#[derive(Default)]
+struct RowsAtStart(
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<serde_json::Value>>>,
+);
+
+/// `sm.__rows_at_start(name)`: what `sm.store(name):at_start()` gives, a copy of the rows the
+/// calling pack's store held when the server started. The same at every load of the scripts in
+/// one run, so what a definition builds from them doesn't change under a running world. An
+/// empty list where there's no database to read (`scripts check`).
+fn install_rows_at_start(vm: &Vm, rows: RowsAtStart) -> mlua::Result<()> {
+    let lua = vm.lua();
+    lua.set_app_data(rows);
+    let f = lua.create_function(|lua, store: String| {
+        let out = lua.create_table()?;
+        let list = crate::define::script_pack(lua).and_then(|p| {
+            lua.app_data_ref::<RowsAtStart>()
+                .and_then(|r| r.0.get(&p).and_then(|s| s.get(&store)).cloned())
+        });
+        for row in list.unwrap_or_default() {
+            out.raw_push(crate::saved::json_to_lua(lua, &row)?)?;
+        }
+        Ok(out)
+    })?;
+    let sm: Table = lua.globals().raw_get("sm")?;
+    sm.raw_set("__rows_at_start", f)
 }
 
 /// A TOML value as Lua: strings, integers, floats and booleans as themselves, a date as its
