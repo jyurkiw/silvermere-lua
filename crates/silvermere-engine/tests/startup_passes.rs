@@ -5,6 +5,7 @@
 use crate::common;
 
 use common::{test_config, tiny_snapshot};
+use silvermere_engine::event_loop::{EngineOutput, PersistRequest};
 use silvermere_engine::monsters::active::remove_active_monster;
 use silvermere_engine::monsters::generate::{Request, generate_monster};
 use silvermere_engine::monsters::{MAXMISSROOMS, StartUp, preload_cycle, room_tries, room_walk};
@@ -587,4 +588,133 @@ fn the_draws_come_room_by_room_specific_monster_first() {
     };
     assert_eq!(all(&got), all(&want));
     assert_eq!(got.rng, want.rng);
+}
+
+// --- rooms scripts made ----------------------------------------------------------------
+
+/// A live monster as saved: of `kind`, from room `genroom`, standing in `at`. In the list
+/// of the room it stands in only when that is saved (`listed`).
+fn saved(s: &mut WorldSnapshot, number: i32, kind: MonsterNo, genroom: u32, at: u32, listed: bool) {
+    let mut m = blank::clear_active_monster(ActiveMonsterId(number));
+    m.knownnum = kind;
+    m.map = MapId(1);
+    m.room = RoomId(at);
+    m.genroom = RoomId(genroom);
+    m.hp = 12;
+    m.maxhp = 12;
+    m.target = -1;
+    s.active_monsters.push(m);
+    if listed {
+        let r = s.rooms.iter_mut().find(|r| r.key == key(at)).unwrap();
+        let slot = r.monsters.iter().position(|x| x.0 == 0).unwrap();
+        r.monsters[slot] = ActiveMonsterId(number);
+    }
+}
+
+fn deleted(w: &mut World) -> Vec<i32> {
+    w.take_outbox()
+        .iter()
+        .filter_map(|o| match o {
+            EngineOutput::Persist(PersistRequest::ActiveMonsterDelete(n)) => Some(n.0),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The monsters saved in a script's lair, whose own list wasn't saved, are removed before
+/// it fills: it holds its size and nothing is left over.
+#[test]
+fn a_scripts_lair_starts_without_the_monsters_saved_in_it() {
+    let mut s = snapshot();
+    for n in 101..=132 {
+        saved(&mut s, n, MonsterNo(1), SMALL_LAIR, SMALL_LAIR, false);
+    }
+    s.scripted.rooms.insert(key(SMALL_LAIR));
+    let mut w = load(s);
+    assert_eq!(deleted(&mut w), (101..=132).collect::<Vec<_>>());
+    let from = |w: &World| {
+        w.active_monsters
+            .values()
+            .filter(|m| m.genroom.0 == SMALL_LAIR)
+            .count()
+    };
+    assert_eq!(from(&w), 3, "the lair's own three");
+    assert_eq!(here(&w, SMALL_LAIR).len(), 3);
+    assert_eq!(w.room_state[&key(SMALL_LAIR)].nummonsters, 3);
+}
+
+/// A monster last in a room the world no longer has goes, and the stock lair it came from
+/// stops counting it, so the lair fills to its size.
+#[test]
+fn a_monster_in_a_room_that_is_gone_is_removed_and_its_lair_refills() {
+    let mut s = snapshot();
+    saved(&mut s, 200, MonsterNo(1), SMALL_LAIR, 777, false);
+    let r = s.rooms.iter_mut().find(|r| r.key == key(SMALL_LAIR));
+    r.unwrap().nummonsters = 1;
+    let mut w = load(s);
+    assert_eq!(deleted(&mut w), vec![200]);
+    assert_eq!(here(&w, SMALL_LAIR).len(), 3, "not one short");
+}
+
+/// A monster that wandered out of a script's lair into a room that is saved stays in the
+/// game, and the lair counts it: it isn't replaced.
+#[test]
+fn a_scripts_lair_counts_the_monsters_that_wandered_out_of_it() {
+    let mut s = snapshot();
+    saved(&mut s, 200, MonsterNo(1), SMALL_LAIR, NORMAL, true);
+    let lair = s.rooms.iter_mut().find(|r| r.key == key(SMALL_LAIR));
+    let lair = lair.unwrap();
+    lair.ctlroom = RoomId(SMALL_LAIR);
+    lair.areamax = 10;
+    s.scripted.rooms.insert(key(SMALL_LAIR));
+    let mut w = load(s);
+    assert!(deleted(&mut w).is_empty());
+    assert_eq!(here(&w, NORMAL), vec![ActiveMonsterId(200)]);
+    assert_eq!(here(&w, SMALL_LAIR).len(), 2);
+    let st = &w.room_state[&key(SMALL_LAIR)];
+    assert_eq!((st.nummonsters, st.areacount), (3, 3));
+}
+
+/// The same for a room's specific monster: one alive elsewhere isn't made again.
+#[test]
+fn a_scripts_rooms_specific_monster_alive_elsewhere_isnt_made_again() {
+    let mut s = snapshot();
+    alive_boss(&mut s, 200, SPEC, NORMAL);
+    s.scripted.rooms.insert(key(SPEC));
+    let w = load(s);
+    assert_eq!(bosses(&w).len(), 1);
+    assert_eq!(here(&w, NORMAL), vec![ActiveMonsterId(200)]);
+    assert!(here(&w, SPEC).is_empty());
+    assert_eq!(w.room_state[&key(SPEC)].nummonsters, 0);
+}
+
+/// A script's limited kind counts the ones still in the game: its live count isn't saved.
+#[test]
+fn a_scripts_limited_kind_counts_the_ones_still_alive() {
+    let mut s = snapshot();
+    let k = s.monsters.iter_mut().find(|m| m.number.0 == 2).unwrap();
+    k.maxalive = 5;
+    k.genindex = 0;
+    saved(&mut s, 200, MonsterNo(2), SMALL_LAIR, NORMAL, true);
+    s.scripted.monsters.insert(MonsterNo(2));
+    let w = load(s);
+    assert_eq!(w.monsters[&MonsterNo(2)].curalive, 1);
+}
+
+/// Stock rooms and kinds keep what was saved: nothing is removed or counted twice.
+#[test]
+fn stock_monsters_are_left_as_saved() {
+    let mut s = snapshot();
+    let k = s.monsters.iter_mut().find(|m| m.number.0 == 2).unwrap();
+    k.maxalive = 5;
+    k.curalive = 1;
+    k.genindex = 0;
+    saved(&mut s, 200, MonsterNo(2), SMALL_LAIR, SMALL_LAIR, true);
+    let lair = s.rooms.iter_mut().find(|r| r.key == key(SMALL_LAIR));
+    lair.unwrap().nummonsters = 1;
+    let mut w = load(s);
+    assert!(deleted(&mut w).is_empty());
+    assert_eq!(w.monsters[&MonsterNo(2)].curalive, 1);
+    assert_eq!(here(&w, SMALL_LAIR).len(), 3);
+    assert_eq!(w.room_state[&key(SMALL_LAIR)].nummonsters, 3);
 }

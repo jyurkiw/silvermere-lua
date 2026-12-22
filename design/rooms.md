@@ -302,7 +302,7 @@ say to start a new server if a pack must really go. What the engine does at the 
   (`reinc_room`, or `evil_reinc_room` for an outlaw);
 - the floor items and coins of rooms that no longer exist are deleted;
 - active monsters in rooms that no longer exist, or of monsters that no longer exist, are
-  dropped;
+  dropped (rooms: built, `settle_scripted` in `monsters/active.rs`);
 - each of these is logged.
 
 ## Pets and PvP

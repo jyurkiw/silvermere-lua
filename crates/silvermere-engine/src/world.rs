@@ -172,6 +172,18 @@ pub struct WorldSnapshot {
     /// The characters with the most experience, best first, for the top list
     /// (`top_by_exp(NTOPLIST)` in `silvermere-db`).
     pub top_characters: Vec<Character>,
+    /// Which of the records above the scripts made, when their definitions are in.
+    pub scripted: ScriptedRecords,
+}
+
+/// The records of a [`WorldSnapshot`] that scripts made: in the world but not in the
+/// database, so nothing of their live state was saved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScriptedRecords {
+    /// The rooms (`sm.define.room` with an `id`).
+    pub rooms: std::collections::BTreeSet<RoomKey>,
+    /// The monster kinds (`sm.define.monster`).
+    pub monsters: std::collections::BTreeSet<MonsterNo>,
 }
 
 slotmap::new_key_type! {
@@ -585,6 +597,8 @@ impl World {
         world.script_world_state = snapshot.script_world_state.iter().cloned().collect();
         world.topten = TopTen::rebuild(&snapshot.top_characters);
         world.replace_content(&snapshot);
+        world.script_monsters = snapshot.scripted.monsters.clone();
+        crate::monsters::active::settle_scripted(&mut world, &snapshot.scripted.rooms);
         world.room_cache_free =
             room_cache_free(world.rooms.keys().copied(), world.config.buffers.roombuf);
         world.check_special_rooms()?;

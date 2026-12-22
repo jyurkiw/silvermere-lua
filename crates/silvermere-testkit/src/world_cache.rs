@@ -75,6 +75,8 @@ impl From<WorldSnapshot> for Stored {
             script_state,
             script_world_state,
             top_characters,
+            // the stock world: nothing a script made
+            scripted: _,
         } = s;
         Self {
             rooms,
@@ -143,6 +145,7 @@ impl From<Stored> for WorldSnapshot {
             script_state,
             script_world_state,
             top_characters,
+            scripted: Default::default(),
         }
     }
 }

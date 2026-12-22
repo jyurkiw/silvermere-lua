@@ -627,6 +627,97 @@ pub fn remove_active_monster(world: &mut World, n: ActiveMonsterId, settime: boo
     delete_active_record(world, n);
 }
 
+/// At start: the live monsters brought in line with rooms whose live state wasn't saved.
+/// A room a script made (`scripted`) isn't in the database, so it starts empty, while each
+/// monster's own record is saved wherever it stood.
+///
+/// - A monster last in such a room, or in a room the world no longer has (its pack was
+///   removed, or changed its layout), is in no room's list, so it isn't in the game: it's
+///   removed and its record deleted. Kept, it would never be seen or killed, a stock lair
+///   it came from would count it for good, and a script's lair would leave more of them
+///   at every start.
+/// - A monster still in the game is counted again where the count wasn't saved: by the
+///   scripted room it came from (its lair, its area, its `specmon`), and by its kind when a
+///   script made that.
+///
+/// Called before the rooms are filled. Does nothing in a world without scripts whose
+/// monsters are all in rooms it has.
+pub fn settle_scripted(world: &mut World, scripted: &BTreeSet<RoomKey>) {
+    let mut gone = Vec::new();
+    let mut kept = Vec::new();
+    for m in world.active_monsters.values() {
+        let here = RoomKey {
+            map: m.map,
+            room: m.room,
+        };
+        if scripted.contains(&here) || world.room(here).is_none() {
+            gone.push((m.number, here));
+        } else {
+            let from = RoomKey {
+                map: m.map,
+                room: m.genroom,
+            };
+            kept.push((m.knownnum, from));
+        }
+    }
+    gone.sort_unstable_by_key(|(n, _)| *n);
+    let mut by_room: BTreeMap<RoomKey, usize> = BTreeMap::new();
+    for (n, here) in gone {
+        remove_active_monster(world, n, false);
+        *by_room.entry(here).or_default() += 1;
+    }
+    for (room, count) in by_room {
+        if scripted.contains(&room) {
+            tracing::debug!(
+                map = room.map.0,
+                room = room.room.0,
+                count,
+                "a script's room starts empty: its saved monsters removed"
+            );
+        } else {
+            tracing::info!(
+                map = room.map.0,
+                room = room.room.0,
+                count,
+                "saved monsters removed: the world has no such room"
+            );
+        }
+    }
+    for (kind, from) in kept {
+        if world.script_monsters.contains(&kind)
+            && let Some(k) = world.monsters.get_mut(&kind)
+            && k.maxalive > 0
+        {
+            k.curalive += 1;
+        }
+        let Some((ctl, specmon)) = world.room(from).map(|r| (r.ctlroom, r.specmon)) else {
+            continue;
+        };
+        if specmon == kind {
+            if scripted.contains(&from)
+                && let Some(s) = world.room_state.get_mut(&from)
+            {
+                s.specalive = true;
+            }
+            continue;
+        }
+        if scripted.contains(&from)
+            && let Some(s) = world.room_state.get_mut(&from)
+        {
+            s.nummonsters = s.nummonsters.saturating_add(1);
+        }
+        let ctl = RoomKey {
+            map: from.map,
+            room: ctl,
+        };
+        if scripted.contains(&ctl)
+            && let Some(s) = world.room_state.get_mut(&ctl)
+        {
+            s.areacount += 1;
+        }
+    }
+}
+
 /// The end of [`remove_active_monster`] and `check_kill_monster`: the record is deleted
 /// and its number goes to the head of the free list (65535, `NOACTNUM`, has no record and
 /// is not freed).

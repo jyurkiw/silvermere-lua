@@ -12,11 +12,13 @@ use std::sync::{Arc, RwLock};
 
 use anyhow::Context as _;
 use silvermere_engine::WorldSnapshot;
+use silvermere_engine::world::ScriptedRecords;
 use silvermere_rules::rng::SeededRng;
 use silvermere_script::define::install;
 use silvermere_script::{
     Definitions, IdLock, Kind, Limits, StockNames, Vm, WorldRecords, load_sources, script_files,
 };
+use silvermere_types::ids::RoomKey;
 
 use crate::config::ScriptsCfg;
 
@@ -262,7 +264,20 @@ pub fn apply(sw: &ScriptWorld, snapshot: &mut WorldSnapshot) -> anyhow::Result<(
             rooms: &mut snapshot.rooms,
             monsters: &mut snapshot.monsters,
         })
-        .map_err(|e| anyhow::anyhow!("script definitions don't fit the world:\n{}", e.join("\n")))
+        .map_err(|e| {
+            anyhow::anyhow!("script definitions don't fit the world:\n{}", e.join("\n"))
+        })?;
+    snapshot.scripted = ScriptedRecords {
+        rooms: sw
+            .defs
+            .rooms
+            .iter()
+            .filter(|r| r.new)
+            .map(|r| RoomKey::new(r.map, r.room))
+            .collect(),
+        monsters: monsters(sw),
+    };
+    Ok(())
 }
 
 /// What the engine needs to run the scripts on its thread.
@@ -275,8 +290,8 @@ pub fn setup(sw: &ScriptWorld) -> silvermere_engine::lua::ScriptSetup {
     }
 }
 
-/// The monster kinds the scripts defined, for `World::script_monsters`.
-pub fn monsters(sw: &ScriptWorld) -> std::collections::BTreeSet<silvermere_types::ids::MonsterNo> {
+/// The monster kinds the scripts defined.
+fn monsters(sw: &ScriptWorld) -> std::collections::BTreeSet<silvermere_types::ids::MonsterNo> {
     sw.defs
         .monsters
         .iter()
