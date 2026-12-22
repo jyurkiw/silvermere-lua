@@ -1,7 +1,7 @@
 //! Definitions: the records scripts add to the world, or change in it, at start.
 //!
-//! While the scripts load, `sm.define.class`, `.item`, `.shop`, `.spell`, `.monster`, `.text`,
-//! `.message`, `.help` and `.room` collect what each script asks for; `sm.id.<kind>(name)` gives the number of a
+//! While the scripts load, `sm.define.class`, `.item`, `.shop`, `.trainer`, `.spell`,
+//! `.monster`, `.text`, `.message`, `.help` and `.room` collect what each script asks for; `sm.id.<kind>(name)` gives the number of a
 //! named record (from `ids.lock`, or a new one) and `sm.stock.<kind>(name)` the number of a
 //! stock record by its name in the imported world. Nothing touches the world during the
 //! load: [`Definitions::apply`] builds the records afterwards, onto the records the world was
@@ -193,6 +193,20 @@ pub struct ShopDef {
     pub items: Vec<i64>,
     /// Items a change takes out of the shop's slots, before `items` go in.
     pub remove: Vec<i64>,
+    /// `sm.define.trainer`: a new shop of the Training type, built from nothing.
+    pub training: Option<Training>,
+}
+
+/// What a trainer trains: TRAIN's checks read these from the shop record
+/// (`progression/train.rs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Training {
+    /// The class it trains; 0 trains every class.
+    pub trainclass: i64,
+    pub minlevel: u16,
+    pub maxlevel: u16,
+    /// Percent added to the fee.
+    pub markup: u16,
 }
 
 /// `sm.define.spell`: a new spell copied from one in the world (`like`), or a change to
@@ -634,6 +648,17 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
             c.shop(&t)
         })?,
     )?;
+    let c = col.clone();
+    define.raw_set(
+        "trainer",
+        lua.create_function(move |lua, t: Table| {
+            // the running world's prelude wraps this one, for `refuse`: look past it
+            c.0.borrow_mut().pack = script_pack(lua);
+            c.trainer(&t)
+        })?,
+    )?;
+    // a trainer is a shop: named, numbered and kept in ids.lock as one
+    id.raw_set("trainer", id.raw_get::<mlua::Function>(Kind::Shop.word())?)?;
     let c = col.clone();
     define.raw_set(
         "spell",
@@ -1230,9 +1255,78 @@ impl Collector {
             name: opt(t, w, "name")?,
             items,
             remove,
+            training: None,
         };
         self.0.borrow_mut().defs.shops.push(def);
         Ok(())
+    }
+
+    /// `sm.define.trainer`: a shop of the Training type, so TRAIN, its fee and its level
+    /// checks work on it unchanged. Returns its shop number (the prelude files `refuse`
+    /// under it).
+    fn trainer(&self, t: &Table) -> mlua::Result<i64> {
+        let w = "trainer";
+        if opt::<Value>(t, w, "change")?.is_some() {
+            return Err(err(
+                w,
+                "changing a trainer isn't possible yet: give `id` for a new one",
+            ));
+        }
+        let name: String = opt(t, w, "name")?.ok_or_else(|| err(w, "a trainer needs a `name`"))?;
+        if name.trim().is_empty() || name.len() > 39 {
+            return Err(err(w, "a trainer's name is 1-39 characters"));
+        }
+        let level = |key: &str| -> mlua::Result<u16> {
+            let v: i64 = opt(t, w, key)?
+                .ok_or_else(|| err(w, format!("a trainer needs `{key}`, a level")))?;
+            u16::try_from(v)
+                .ok()
+                .filter(|l| *l >= 1)
+                .ok_or_else(|| err(w, format!("`{key}` is a level, 1 to {}, not {v}", u16::MAX)))
+        };
+        let (minlevel, maxlevel) = (level("minlevel")?, level("maxlevel")?);
+        if minlevel > maxlevel {
+            return Err(err(
+                w,
+                format!("minlevel {minlevel} is above maxlevel {maxlevel}"),
+            ));
+        }
+        let markup: u16 = ranged(t, w, "markup", 0, i64::from(u16::MAX), 0)?;
+        let trainclass: i64 = match opt::<i64>(t, w, "trainclass")? {
+            None | Some(0) => 0,
+            Some(c)
+                if self.0.borrow().stock.has(Kind::Class, c)
+                    || self.defined_number(Kind::Class, c) =>
+            {
+                c
+            }
+            Some(c) => return Err(err(w, format!("trainclass = {c}: no such class"))),
+        };
+        match opt::<Value>(t, w, "refuse")? {
+            None | Some(Value::Function(_)) => {}
+            Some(_) => {
+                return Err(err(
+                    w,
+                    "`refuse` is a function(player) returning a line to refuse with, or nil",
+                ));
+            }
+        }
+        let target = self.target(t, Kind::Shop, w)?;
+        let number = target.number();
+        self.0.borrow_mut().defs.shops.push(ShopDef {
+            target,
+            like: None,
+            name: Some(name),
+            items: Vec::new(),
+            remove: Vec::new(),
+            training: Some(Training {
+                trainclass,
+                minlevel,
+                maxlevel,
+                markup,
+            }),
+        });
+        Ok(number)
     }
 
     fn spell(&self, t: &Table) -> mlua::Result<()> {
@@ -1882,6 +1976,19 @@ impl Collector {
                 Some(items)
             }
         };
+        // `trainer = n`: the room is that trainer's shop (`room_type = 'Shop', shopnum = n`)
+        let mut shopnum: Option<i32> = self.reference(t, w, "shopnum", Kind::Shop)?;
+        let mut room_type = room_type;
+        if let Some(n) = self.reference::<i32>(t, w, "trainer", Kind::Shop)? {
+            if shopnum.is_some() {
+                return Err(err(w, "give `trainer` or `shopnum`, not both"));
+            }
+            if room_type.is_some_and(|r| r != RoomType::Shop) {
+                return Err(err(w, "a trainer's room is a Shop: leave `room_type` out"));
+            }
+            shopnum = Some(n);
+            room_type = Some(RoomType::Shop);
+        }
         let def = RoomDef {
             map,
             room,
@@ -1893,7 +2000,7 @@ impl Collector {
             room_type,
             flags,
             light: opt(t, w, "light")?,
-            shopnum: self.reference(t, w, "shopnum", Kind::Shop)?,
+            shopnum,
             ganghouse,
             mongroup: opt(t, w, "mongroup")?,
             minlevel,
@@ -2547,6 +2654,10 @@ impl Definitions {
         }
         for s in &self.shops {
             let n = s.target.number();
+            if let Some(tr) = &s.training {
+                replace_or_push(w.shops, trainer_shop(n, s.name.clone(), tr), |x| x.number);
+                continue;
+            }
             let base_number = match &s.target {
                 Target::Change(c) => *c,
                 Target::New(_) => s.like.unwrap_or(0),
@@ -2802,6 +2913,31 @@ impl Definitions {
         } else {
             Err(problems)
         }
+    }
+}
+
+/// The shop record of `sm.define.trainer`: the Training type, no stock, no description.
+fn trainer_shop(number: i64, name: Option<String>, tr: &Training) -> Shop {
+    let empty = ShopSlot {
+        item: ItemNo(0),
+        maxqty: 0,
+        qty: 0,
+        regentime: 0,
+        regennum: 0,
+        regenpct: 0,
+    };
+    Shop {
+        number: ShopNo(number as i32),
+        name: name.unwrap_or_default(),
+        desc: Default::default(),
+        shop_type: silvermere_types::enums::ShopType::Training,
+        minlevel: tr.minlevel,
+        maxlevel: tr.maxlevel,
+        markup: tr.markup,
+        ownable: 0,
+        expandable: 0,
+        trainclass: ClassNo(tr.trainclass as _),
+        stock: [empty; silvermere_types::NSHOPITEMS],
     }
 }
 

@@ -48,10 +48,15 @@ pub fn train_level(world: &mut World, id: SessionId) -> bool {
     if shop.shop_type != ShopType::Training {
         return refuse(world, id, Msg::TrainWrongRoom);
     }
-    if shop.trainclass.0 > 0 && shop.trainclass != plr.class {
+    let (shopnum, trainclass, class) = (room.shopnum, shop.trainclass, plr.class);
+    let (minlevel, maxlevel, markup) = (shop.minlevel, shop.maxlevel, shop.markup);
+    // A pack's trainer may refuse first (`refuse` in sm.define.trainer: a quest unlocks it)
+    if let Some(text) = crate::lua::trainer_refusal(world, id, shopnum) {
+        return refuse(world, id, Msg::ScriptText { text });
+    }
+    if trainclass.0 > 0 && trainclass != class {
         return refuse(world, id, Msg::TrainWrongClass);
     }
-    let (minlevel, maxlevel, markup) = (shop.minlevel, shop.maxlevel, shop.markup);
     // A Kai class catches up on its powers
     if is_kai(world, id) {
         crate::spells::spellbook::update_kai_powers(world, id);

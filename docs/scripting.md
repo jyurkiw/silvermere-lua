@@ -110,7 +110,7 @@ sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, exp = 30, ma
   - **Rooms:** `change = { map = m, room = r }` changes a room of the world, by number (room names aren't unique). It can also change a room another pack defined: name it by number, or by its pack-qualified name, `change = { map = MAP, room = sm.id.room('old_trade_road:warmage_camp', MAP) }`. Put that pack in your `depends`, so it loads first and your change goes over its definition (see [Packs](#packs)). `id = 'name', map = m` makes a new room (see [New rooms and maps](#new-rooms-and-maps)). The fields are:
     - text: `name` (up to 52 characters), `desc` (one paragraph, or a list of up to 7 lines of 70; the lines not given are cleared), `mapfile` (up to 12 characters);
     - `exits`: `{ west = 'road_2', east = { map = 1, room = 47 }, north = false }`, below;
-    - kind: `room_type` (`Normal`, `Shop`, `Arena`, `Lair`, `Hotel`, `Colliseum`, `Jail`, `Library`), `flags`, `light`, `shopnum`, `ganghouse` (`None`, `Red`, ... `Black`);
+    - kind: `room_type` (`Normal`, `Shop`, `Arena`, `Lair`, `Hotel`, `Colliseum`, `Jail`, `Library`), `flags`, `light`, `shopnum`, `trainer` (a [trainer](#trainers): the room becomes its shop, so leave out `shopnum` and `room_type`), `ganghouse` (`None`, `Red`, ... `Black`);
     - spawning: `mongroup`, `minlevel`, `maxlevel`, `genmonster`, `specmon`, `maxmonsters` (up to 15), `regendelay`, `areamax`, `ctlroom`;
     - spells and text: `roomspell`, `picktrap`, `cmdtext`, `protmsg`;
     - `deathroom`, `huproom` and `placed` (up to 10 item numbers);
@@ -268,6 +268,28 @@ sm.define.monster{ id = 'tame_toad', ..., group = 100, grouprole = 'Follower', m
 Random-event text isn't supported yet: a definition that gives `randtext` is refused with a clear error, not silently cut down. `arrivemsg`, `deathmsg`, `talktext` and `namelist` name records a script defines (`sm.id.message('...')`, `sm.id.text('...')`), before or after their definitions, or stock ones.
 
 A script's monster is in the world, not the database: its count alive and last kill time aren't saved, and start fresh each time the server starts. Remove the pack and the kind is gone at the next start.
+
+### Trainers
+
+A pack's class needs somewhere to train. Stock trains levels 1-10 at the Training Room (shop 38) and 12 and up at trainers that take every class, but level 11 only ever at a class's own Super trainer. `sm.define.trainer` makes one:
+
+```lua
+local trainer = sm.define.trainer{
+  id = 'armsman_super', name = 'Super Armsman Trainer',
+  trainclass = sm.id.class('armsman'),   -- left out: every class
+  minlevel = 11, maxlevel = 11,          -- the levels it trains to
+  markup = 500,                          -- percent on the fee; left out: 0
+  refuse = function(p)                   -- optional
+    if not sm.saved(p).janus_done then return "You haven't progressed far enough to use this trainer." end
+  end,
+}
+sm.define.room{ change = { map = 1, room = 2150 }, trainer = sm.id.trainer('armsman_super') }
+```
+
+- **It's a shop** of the Training type, so TRAIN works on it as on a stock trainer: the class check, the level range (the level the player would reach must be from `minlevel` to `maxlevel`), the experience and the fee (level × 5 silver plus `markup` percent). It has no stock or description.
+- **Its number:** a trainer is named and numbered as a shop. `sm.id.trainer` is `sm.id.shop`, the name sits in `ids.lock` as a shop, and `sm.define.trainer` returns the number. A room takes it with `trainer =`.
+- **`refuse(player)`** runs first, as soon as the player types TRAIN in its room, before the class and level checks. Return a line to refuse with it (for a trainer a quest unlocks); return nothing to go on to the stock checks. It runs at the Action tier.
+- Only new trainers for now: `change` is refused. Changing a stock trainer's levels or class isn't possible yet.
 
 ### Names and numbers
 

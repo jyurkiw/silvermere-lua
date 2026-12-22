@@ -15,7 +15,7 @@ use crate::{SessionId, World};
 /// entry and `P`, a table the prelude files share (and scripts never see): a file takes
 /// what earlier files put in `P` (`P.Player`, `P.not_in_a_blow`, ...), so each reads on its
 /// own in an editor. After the last, `P` holds the pieces the engine keeps (see `start`).
-pub(super) const PRELUDE: [(&str, &str); 11] = [
+pub(super) const PRELUDE: [(&str, &str); 12] = [
     ("hooks", include_str!("prelude/hooks.lua")),
     ("handles", include_str!("prelude/handles.lua")),
     ("player", include_str!("prelude/player.lua")),
@@ -25,6 +25,7 @@ pub(super) const PRELUDE: [(&str, &str); 11] = [
     ("saved", include_str!("prelude/saved.lua")),
     ("loot", include_str!("prelude/loot.lua")),
     ("rooms", include_str!("prelude/rooms.lua")),
+    ("trainers", include_str!("prelude/trainers.lua")),
     ("session", include_str!("prelude/session.lua")),
     ("rng_guard", include_str!("prelude/rng_guard.lua")),
 ];
