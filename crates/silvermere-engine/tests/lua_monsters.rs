@@ -415,7 +415,7 @@ fn a_pack_monster_casts_a_monster_school_spell_no_player_can_have() {
 /// `monster_cast` hooks (`c.kind == 'script'`), at a player in its room, on itself, or not
 /// at all; a monster target and a bad spell are errors.
 #[test]
-fn a_script_makes_a_monster_cast_at_a_player_or_itself() {
+fn a_script_makes_a_monster_cast_at_a_player_a_monster_or_itself() {
     use crate::casting::{KOBOLD, spawn};
     use silvermere_types::ids::RoomId;
 
@@ -429,12 +429,16 @@ fn a_script_makes_a_monster_cast_at_a_player_or_itself() {
                local ok, how = sm.monster(mon):cast(spell, pid and sm.player(pid) or nil, level)
                return tostring(ok) .. ' ' .. how
              end)
-             sm.on('bad_cast', function(mon, other)
+             sm.on('cast_at_monster', function(mon, other, spell)
+               local ok, how = sm.monster(mon):cast(spell, sm.monster(other))
+               return tostring(ok) .. ' ' .. how
+             end)
+             sm.on('bad_cast', function(mon)
                local m = sm.monster(mon)
-               local _, at_monster = pcall(m.cast, m, 25, sm.monster(other))
+               local _, at_item = pcall(m.cast, m, 25, {})
                local _, no_spell = pcall(m.cast, m, 4444)
                local _, too_high = pcall(m.cast, m, 26, nil, 200)
-               return tostring(at_monster) .. '|' .. tostring(no_spell) .. '|' .. tostring(too_high)
+               return tostring(at_item) .. '|' .. tostring(no_spell) .. '|' .. tostring(too_high)
              end)"
                 .into(),
         )],
@@ -488,18 +492,75 @@ fn a_script_makes_a_monster_cast_at_a_player_or_itself() {
     w.active_monsters.peek_mut(kob).unwrap().room = RoomId(ROOM);
 
     let got = lua::fire(&mut w, "bad_cast", Tier::Action, |_, lua| {
-        (i64::from(kob.0), i64::from(other.0)).into_lua_multi(lua)
+        i64::from(kob.0).into_lua_multi(lua)
     });
     let Some(Value::String(s)) = got.into_iter().next() else {
         panic!("bad_cast gave nothing")
     };
     let s = s.to_string_lossy();
-    assert!(
-        s.contains("casting at another monster isn't possible yet"),
-        "{s}"
-    );
+    assert!(s.contains("player, monster or nil"), "{s}");
     assert!(s.contains("m:cast: no spell 4444"), "{s}");
     assert!(s.contains("the level is 0 to 127, not 200"), "{s}");
+
+    // at another monster: it lands or is resisted, the room hears which
+    lines(&mut w, id);
+    let at_monster = |w: &mut World, spell: i64| -> String {
+        let got = lua::fire(w, "cast_at_monster", Tier::Action, |_, lua| {
+            (i64::from(kob.0), i64::from(other.0), spell).into_lua_multi(lua)
+        });
+        match got.into_iter().next() {
+            Some(Value::String(s)) => s.to_string_lossy(),
+            other => panic!("cast_at_monster gave {other:?}"),
+        }
+    };
+    let mut landed = false;
+    for _ in 0..30 {
+        let o = w.active_monsters.peek_mut(other).unwrap();
+        (o.hp, o.maxhp) = (500, 500);
+        let said = at_monster(&mut w, 25);
+        let heard = lines(&mut w, id).join("\n");
+        if said == "true applied" {
+            landed = true;
+            assert!(w.active_monsters.peek(other).unwrap().hp < 500);
+            assert!(heard.contains("cast vine strike at"), "{heard}");
+            break;
+        }
+        assert_eq!(said, "false resisted");
+        assert!(heard.contains("resisted vine strike from"), "{heard}");
+    }
+    assert!(landed, "vine strike never landed on the other kobold");
+    // itself, and a monster in another room
+    let got = lua::fire(&mut w, "cast_at_monster", Tier::Action, |_, lua| {
+        (i64::from(kob.0), i64::from(kob.0), 25).into_lua_multi(lua)
+    });
+    assert!(
+        matches!(got.first(), Some(Value::String(s)) if s.to_string_lossy() == "false not here")
+    );
+    w.active_monsters.peek_mut(other).unwrap().room = RoomId(ROOM + 1);
+    assert_eq!(at_monster(&mut w, 25), "false not here");
+    w.active_monsters.peek_mut(other).unwrap().room = RoomId(ROOM);
+
+    // a pet's kill is its owner's: the druid gets the experience
+    assert!(silvermere_engine::monsters::owned::set_owner(
+        &mut w,
+        kob,
+        Some(id)
+    ));
+    let exp = w.session(id).unwrap().player().unwrap().exp;
+    let mut killed = false;
+    for _ in 0..30 {
+        w.active_monsters.peek_mut(other).unwrap().hp = 1;
+        let said = at_monster(&mut w, 25);
+        if said == "true killed" {
+            killed = true;
+            break;
+        }
+        assert_eq!(said, "false resisted");
+    }
+    assert!(killed, "vine strike never killed the other kobold");
+    assert!(w.active_monsters.peek(other).is_none());
+    assert!(lines(&mut w, id).join("\n").contains("just killed"));
+    assert!(w.session(id).unwrap().player().unwrap().exp > exp);
     lua::stop();
 }
 

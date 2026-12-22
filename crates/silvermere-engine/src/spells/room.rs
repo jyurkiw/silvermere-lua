@@ -29,10 +29,12 @@
 use silvermere_rules::Rng as _;
 use silvermere_rules::spells::apply::{Cast, CastPath, CastState, monster_gate};
 use silvermere_rules::spells::apply_monster::{
-    RoomMonsterState, apply_room_on_monster_spell, player_resists_room_cast, room_charm_resistance,
-    room_monster_power,
+    RoomMonsterState, apply_room_on_monster_spell, player_resists_monster_cast,
+    player_resists_room_cast, roll_monster_amount, room_charm_resistance, room_monster_power,
 };
-use silvermere_rules::spells::resist::{item_negates, may_resist, resist_chance};
+use silvermere_rules::spells::resist::{
+    apply_element_resistance, item_negates, may_resist, monster_magic_resistance, resist_chance,
+};
 use silvermere_rules::spells::{
     CharacterSlots, EffectSlot, MAXCHANCE, MonsterTarget, Outcome, SlotOutcome, SpellEffect,
     SpellEffects, Target, UserTarget, add_spell_to_character, apply_effect, is_attack_type,
@@ -568,61 +570,8 @@ pub fn room_cast_on_monster(world: &mut World, mon: ActiveMonsterId, spell: Spel
     let Some(spl) = spell_of(world, spell) else {
         return;
     };
-    let Some(m) = combat::monster(world, mon).cloned() else {
+    if spell_on_monster(world, mon, &spl, CastBy::Room) != OnMonster::Applied {
         return;
-    };
-    let Some(known) = world.monsters.get(&m.knownnum).cloned() else {
-        return;
-    };
-    let effects = SpellEffects::from_record(&spl);
-    let undead = known.undead != 0;
-    let animal = monster_has(world, &m, Ability::Animal);
-    let non_living = monster_has(world, &m, Ability::NonLiving);
-    if monster_gate(&effects, undead, animal, non_living).is_some() {
-        return;
-    }
-    // (unsigned compare)
-    let immunity = monster_ability(world, &m, Ability::SpellImmune);
-    if u32::from(spl.level) < immunity as u32 {
-        return;
-    }
-    // an attack spell's element; a General spell reads `resist` uninitialised (sic), taken
-    // as 0 here
-    let resist = if is_attack_type(spl.spell_type) {
-        super::cast::monster_element_resist(world, &m, &spl)
-    } else {
-        0
-    };
-    let charmres = room_charm_resistance(&spl, &known);
-    let anti_magic = monster_has(world, &m, Ability::AntiMagic);
-    if may_resist(&spl, anti_magic) && world.rng.range(1, 100) <= resist_chance(charmres, MAXCHANCE)
-    {
-        return;
-    }
-    let maxval = i32::from(spl.maxval);
-    let minval = i32::from(spl.minval).min(maxval);
-    let roll = world.rng.range(0, maxval - minval + 1) + minval;
-    let power = room_monster_power(&spl, roll, resist);
-    let poison_immune = monster_has(world, &m, Ability::PoisonImmune);
-    let mut state = RoomMonsterState::default();
-    // the monster into the cache (T-086)
-    world.active_monsters.touch(mon);
-    {
-        let World {
-            active_monsters, ..
-        } = world;
-        let Some(monster) = active_monsters.values_mut().find(|a| a.number == mon) else {
-            return;
-        };
-        let mut target = MonsterTarget {
-            monster,
-            known: &known,
-            magic_resistance: charmres,
-            anti_magic,
-            poison_immune,
-            element_resist_pct: resist,
-        };
-        apply_room_on_monster_spell(&spl, power, &mut target, &mut state);
     }
     // check_kill_monster(mon, 0) (sic: channel 0 is named as the killer; -1 was probably
     // meant and is used here) and everyone fighting it stops
@@ -631,6 +580,115 @@ pub fn room_cast_on_monster(world: &mut World, mon: ActiveMonsterId, spell: Spel
     {
         combat::kill_autocombat_against_monster(world, mon);
     }
+}
+
+/// Who casts a spell on a monster in [`spell_on_monster`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastBy {
+    /// A room (stock): the charm resistance of an Enslave spell only, and a strength of
+    /// `minval`..`maxval` held to `maxval`.
+    Room,
+    /// A monster casting at `level` (a script's `m:cast`): the target's magic resistance,
+    /// as a monster's cast on a player rolls it, and the strength a monster's cast rolls at
+    /// that level.
+    Monster { level: i32 },
+}
+
+/// What [`spell_on_monster`] came to; a kill is left to the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnMonster {
+    /// Passed over: no such monster, the filters, or Spell Immunity.
+    Passed,
+    /// The magic resistance roll kept it off.
+    Resisted,
+    /// Its slots were applied.
+    Applied,
+}
+
+/// A spell on a monster, with no lines told: the filters (Kill Dead needs the undead,
+/// Affects Animal an animal, Affects Living the living), Spell Immunity above the spell's
+/// level, the element resistance of an attack spell, the magic resistance roll `by` names,
+/// the strength, then the slots through T-067's `apply_room_on_monster_spell` until a
+/// damage slot kills it.
+pub fn spell_on_monster(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    spl: &Spell,
+    by: CastBy,
+) -> OnMonster {
+    let Some(m) = combat::monster(world, mon).cloned() else {
+        return OnMonster::Passed;
+    };
+    let Some(known) = world.monsters.get(&m.knownnum).cloned() else {
+        return OnMonster::Passed;
+    };
+    let effects = SpellEffects::from_record(spl);
+    let undead = known.undead != 0;
+    let animal = monster_has(world, &m, Ability::Animal);
+    let non_living = monster_has(world, &m, Ability::NonLiving);
+    if monster_gate(&effects, undead, animal, non_living).is_some() {
+        return OnMonster::Passed;
+    }
+    // (unsigned compare)
+    let immunity = monster_ability(world, &m, Ability::SpellImmune);
+    if u32::from(spl.level) < immunity as u32 {
+        return OnMonster::Passed;
+    }
+    // an attack spell's element; a General spell reads `resist` uninitialised (sic), taken
+    // as 0 here
+    let resist = if is_attack_type(spl.spell_type) {
+        super::cast::monster_element_resist(world, &m, spl)
+    } else {
+        0
+    };
+    let charmres = room_charm_resistance(spl, &known);
+    let anti_magic = monster_has(world, &m, Ability::AntiMagic);
+    let (mr, power) = match by {
+        CastBy::Room => {
+            if may_resist(spl, anti_magic)
+                && world.rng.range(1, 100) <= resist_chance(charmres, MAXCHANCE)
+            {
+                return OnMonster::Resisted;
+            }
+            let maxval = i32::from(spl.maxval);
+            let minval = i32::from(spl.minval).min(maxval);
+            let roll = world.rng.range(0, maxval - minval + 1) + minval;
+            (charmres, room_monster_power(spl, roll, resist))
+        }
+        CastBy::Monster { level } => {
+            // an Enslave spell's charm resistance, else its magic resistance
+            let mr = monster_magic_resistance(
+                monster_ability(world, &m, Ability::MagicResist),
+                known.magicres,
+                Some(charmres as i16),
+            );
+            if player_resists_monster_cast(spl, mr, anti_magic, false, &mut world.rng) {
+                return OnMonster::Resisted;
+            }
+            let rolled = roll_monster_amount(spl, level, &mut world.rng);
+            (mr, apply_element_resistance(rolled, resist))
+        }
+    };
+    let poison_immune = monster_has(world, &m, Ability::PoisonImmune);
+    let mut state = RoomMonsterState::default();
+    // the monster into the cache (T-086)
+    world.active_monsters.touch(mon);
+    let World {
+        active_monsters, ..
+    } = world;
+    let Some(monster) = active_monsters.values_mut().find(|a| a.number == mon) else {
+        return OnMonster::Passed;
+    };
+    let mut target = MonsterTarget {
+        monster,
+        known: &known,
+        magic_resistance: mr,
+        anti_magic,
+        poison_immune,
+        element_resist_pct: resist,
+    };
+    apply_room_on_monster_spell(spl, power, &mut target, &mut state);
+    OnMonster::Applied
 }
 
 #[cfg(test)]

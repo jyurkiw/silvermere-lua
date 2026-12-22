@@ -10,6 +10,7 @@
 //! The teleport room and map, the teleport halves and `added` live for one cast
 //! ([`MonsterCastState`]).
 
+use crate::combat::attack::ansi as ansi_text;
 use crate::lua::combat::{MonsterCastKind, MonsterCastPlan, monster_cast_done, monster_cast_hook};
 use silvermere_rules::Rng as _;
 use silvermere_rules::spells::apply_monster::{
@@ -20,7 +21,7 @@ use silvermere_rules::spells::resist::{apply_element_resistance, item_negates};
 use silvermere_rules::spells::{
     EffectSlot, Outcome, SpellEffects, TargetKind, UserTarget, add_spell_to_monster, is_attack_type,
 };
-use silvermere_text::Msg;
+use silvermere_text::{Msg, ansi};
 use silvermere_types::enums::Ability;
 use silvermere_types::flags::{PlayerStatus, PlayerStatus2};
 use silvermere_types::ids::{ActiveMonsterId, MonsterNo, RoomKey, SessionId, SpellNo};
@@ -647,6 +648,33 @@ pub fn cast_by_number(
     target: Option<SessionId>,
     kind: MonsterCastKind,
 ) -> MonsterCastResult {
+    let at = target.map_or(CastAt::Nobody, CastAt::Player);
+    cast_by_number_at(world, mon, spellnum, level, at, kind)
+}
+
+/// Whom a monster's single-target cast goes for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastAt {
+    /// Nobody: a single-target spell casts nothing.
+    Nobody,
+    Player(SessionId),
+    /// Another monster ([`cast_at_monster`]); the `monster_cast` hooks see no player.
+    Monster(ActiveMonsterId),
+}
+
+/// [`cast_by_number`] at a player, another monster or nobody.
+pub fn cast_by_number_at(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    spellnum: SpellNo,
+    level: u8,
+    at: CastAt,
+    kind: MonsterCastKind,
+) -> MonsterCastResult {
+    let target = match at {
+        CastAt::Player(id) => Some(id),
+        _ => None,
+    };
     if !world.spells.contains_key(&spellnum) {
         return MonsterCastResult::Nothing;
     }
@@ -670,7 +698,20 @@ pub fn cast_by_number(
             MonsterCastResult::Applied
         }
         TargetKind::Single | TargetKind::MonsterOrSingle => {
-            if let Some(id) = target {
+            if let CastAt::Monster(other) = at {
+                let r = cast_at_monster(world, mon, other, &spl, level, plan.chance_add);
+                monster_cast_done(
+                    world,
+                    mon,
+                    None,
+                    spellnum,
+                    kind,
+                    r.word(),
+                    0,
+                    r == MonsterCastResult::KilledTarget,
+                );
+                r
+            } else if let Some(id) = target {
                 let hp = player_hp(world, id);
                 let r = cast_at_player_with(
                     world,
@@ -717,6 +758,124 @@ pub fn cast_by_number(
         // target kinds above TGT_FULLPARTY do nothing
         _ => MonsterCastResult::Nothing,
     }
+}
+
+/// A monster's single-target cast at another monster in its room (a script's `m:cast`):
+/// the cast roll (100%, plus the hooks' `chance_add`), then the target's filters, Spell
+/// Immunity and magic resistance roll, as a monster's cast on a player rolls it, and the
+/// strength at `level` ([`spell_on_monster`]). One line to the room says how it went. A
+/// kill is the caster's owner's when it is a pet (their experience, and `monster_loot`
+/// sees the pet), else nobody's, as a pet's blows are.
+pub fn cast_at_monster(
+    world: &mut World,
+    mon: ActiveMonsterId,
+    target: ActiveMonsterId,
+    spl: &Spell,
+    level: i32,
+    chance_add: i32,
+) -> MonsterCastResult {
+    use crate::spells::room::{CastBy, OnMonster, spell_on_monster};
+    use MonsterCastResult as R;
+    let roll = world.rng.range(0, 100);
+    let (Some(m), Some(t)) = (
+        world.active_monsters.peek(mon).cloned(),
+        world.active_monsters.peek(target).cloned(),
+    ) else {
+        return R::Nothing;
+    };
+    if (t.map, t.room) != (m.map, m.room) || mon == target {
+        return R::Nothing;
+    }
+    let key = RoomKey {
+        map: m.map,
+        room: m.room,
+    };
+    let say = |world: &mut World, colour: &[u8], text: String| {
+        tell_room(
+            world,
+            key,
+            [None, None],
+            Noise::Always,
+            TellBlind::All,
+            true,
+            None,
+            &Msg::CombatMonVsMon {
+                colour: ansi_text(&[colour]),
+                text: crate::combat::messages::upper_first(&text),
+            },
+        );
+    };
+    if roll >= 100 + chance_add {
+        say(
+            world,
+            ansi::ANSI_CYAN,
+            format!(
+                "{} tried to cast {} at {}, but failed.",
+                m.name, spl.name, t.name
+            ),
+        );
+        return R::Failed;
+    }
+    match spell_on_monster(world, target, spl, CastBy::Monster { level }) {
+        OnMonster::Passed | OnMonster::Resisted => {
+            say(
+                world,
+                ansi::ANSI_CYAN,
+                format!("{} resisted {} from {}.", t.name, spl.name, m.name),
+            );
+            return R::Resisted;
+        }
+        OnMonster::Applied => say(
+            world,
+            ansi::ANSI_LTRED,
+            format!("{} cast {} at {}!", m.name, spl.name, t.name),
+        ),
+    }
+    world.active_monsters.mark_dirty(target);
+    if !world
+        .active_monsters
+        .peek(target)
+        .is_some_and(|x| x.hp <= 0)
+    {
+        return R::Applied;
+    }
+    // the kill, as a pet's blow settles it
+    let exp = world
+        .monsters
+        .get(&t.knownnum)
+        .and_then(|k| {
+            combat::monster_side(
+                world,
+                &t,
+                0,
+                silvermere_rules::combat::Move::Attack,
+                combat::monster_group(k),
+            )
+        })
+        .map_or(0, |(f, _)| f.expval);
+    let owner = super::owned::owner_session(world, mon);
+    if combat::kill_monster::check_kill_monster_with(world, target, owner, Some(mon)) {
+        tell_room(
+            world,
+            key,
+            [None, None],
+            Noise::Always,
+            TellBlind::All,
+            true,
+            None,
+            &Msg::CombatMonVsMon {
+                colour: ansi_text(&[ansi::ANSI_BOLD, ansi::ANSI_FGGREY]),
+                text: crate::combat::messages::upper_first(&format!(
+                    "{} just killed {}.",
+                    m.name, t.name
+                )),
+            },
+        );
+        combat::kill_monster::distribute_experience(world, owner, exp, None, Some(target), key);
+        combat::kill_autocombat_against_monster(world, target);
+        return R::KilledTarget;
+    }
+    R::Applied
 }
 
 /// A monster's random cast: when the monster has spells, one roll of 0-99 picks the first

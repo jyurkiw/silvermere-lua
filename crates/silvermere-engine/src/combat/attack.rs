@@ -46,7 +46,7 @@ pub enum Mode {
 }
 
 /// ANSI strings as the text of a message argument.
-fn ansi(parts: &[&[u8]]) -> String {
+pub(crate) fn ansi(parts: &[&[u8]]) -> String {
     parts.iter().map(|p| String::from_utf8_lossy(p)).collect()
 }
 
