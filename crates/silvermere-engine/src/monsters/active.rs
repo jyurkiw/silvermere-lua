@@ -735,6 +735,7 @@ pub fn delete_active_record(world: &mut World, n: ActiveMonsterId) {
     // nobody goes on attacking it, and it attacks nothing
     world.monster_targets.remove(&n);
     world.monster_targets.retain(|_, t| *t != n);
+    world.unpaid_fights.retain(|&(a, t)| a != n && t != n);
     // and an owner attacking it next time it's given out attacks a new monster
     world.owner_attacks_told.retain(|_, t| *t != n);
     world.monster_bonuses.remove(&n);

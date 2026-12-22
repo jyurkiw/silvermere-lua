@@ -29,7 +29,7 @@ function Monster.resist(m, element) return op('monster_resist', rawget(m, 'id'),
 
 -- a walk through an exit, or the first of a list that works: ok and the way it went, or
 -- false and why not (the last exit's refusal)
-local walk_usage = "m:walk(direction or { direction, ... }, { forced = true, quiet = true, followers = false } or nil)"
+local walk_usage = "m:walk(direction or { direction, ... }, { forced = true, quiet = true, followers = false, any_area = true } or nil)"
 function Monster.walk(m, dir, opts)
   local dirs = dir
   if type(dir) == 'string' then dirs = { dir } end
@@ -45,7 +45,7 @@ function Monster.walk(m, dir, opts)
   if followers ~= nil and type(followers) ~= 'boolean' then error(walk_usage, 2) end
   not_in_a_blow('m:walk')
   return op('monster_walk', rawget(m, 'id'), table.concat(list, ' '),
-    opts.forced and true or false, opts.quiet and true or false, followers)
+    opts.forced and true or false, opts.quiet and true or false, followers, opts.any_area == true)
 end
 -- a cast on purpose, as one from the monster's spell list: the spell's target kind decides
 -- (itself, the player or monster given, or the room); `level` left out is the monster's, up

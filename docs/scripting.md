@@ -55,7 +55,7 @@ also stops the server's start, naming the file.
   |---|---|---|
   | Blow | 10,000 | `fighter`, `blow`, `hit_roll`, `crit_roll`, `damage_roll`, `dodge_roll`, `monster_choice` |
   | Action | 100,000 | commands, `can_use`, `learns_power`, `keeps_combat`, `round_order`, `monster_may_attack`, `counter`, `cast`, `swing` |
-  | Event | 1,000,000 | `round_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `level_changed`, `rested`, `lua` clauses |
+  | Event | 1,000,000 | `round_tick`, `medium_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `level_changed`, `rested`, `lua` clauses |
   | Load | 10,000,000 | loading a file |
 
   Some operations need at least a given tier: reading and telling work everywhere, but dealing damage, giving items or saving a value can't happen inside a Blow hook (see [The game API](#the-game-api)).
@@ -378,6 +378,7 @@ With no such file, `https://github.com/jyurkiw/silvermere-modules` is searched. 
 | `login` | player | — |
 | `logout` | player (still in the game) | — |
 | `round_tick` | none: walk `sm.players()` | — |
+| `medium_tick` | none: every medium cycle (3 seconds, `secmed`), the beat wild monsters wander on. It runs after the players' updates and before the monsters' | — |
 | `equip_changed` | player | — |
 | `can_use` | player, item number, `"wear"` or `"wield"` | `false` refuses with the stock line; a string refuses with that line |
 | `fighter` | attacker, defender, `a`, `d`, move | change `a` and `d` in place (below) |
@@ -598,7 +599,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `m:drop(item)`: leaves an item in the monster's room.
   - `m:level_value()`: its kind's stock experience value, for packs that rank monsters.
   - `m:owner()`, `m:set_owner(p)` and `m:despawn(reason)`: [owned monsters](#owned-monsters).
-  - `m:attack(target)`, `m:stop()` and `m:target()`: set a monster on another, [below](#fighting).
+  - `m:attack(target, opts)`, `m:stop()` and `m:target()`: set a monster on another, [below](#fighting).
   - `m:add_spell(n, rounds, value)`: puts lasting spell `n` on the monster for `rounds` of its rounds, as a cast would (a stock confusion, 63, makes it lose actions). `value` is the spell's strength, its maximum value when nil. A spell already on it is renewed. Returns false when its five slots are full. An Action-tier call.
   - `m:ability(name)`: an ability's total on the monster (its record, items and the spells on it, such as a player's Mute), and whether it has it: `local penalty, has = m:ability('Spellcasting')`. Names as `sm.define` writes them.
   - `m:resist(element)`: its resistance to the element in percent, as `m:damage` cuts it. 100 and above lets none through.
@@ -610,6 +611,7 @@ A clause that returns `false` stops the line, as a failed check does.
     - `forced = true` makes it a push: held, slowed, knocked down or waiting for a leader, it goes anyway (knocked down, it stays down), and its group stays behind. What belongs to the exit and the room still holds, and a stationary monster never moves.
     - `quiet = true` leaves out the stock lines, so the script prints its own (`sm.room.tell` reaches the room it went into).
     - `followers = true` or `false` says whether a leader's group follows, in place of the default: they follow a walk, not a push.
+    - `any_area = true` lets it into a room of another area (one whose monster group isn't the monster's type), which is otherwise `'refused'`. For a monster only its script moves: give it the type `Lair`, which never wanders by itself, and walk it through rooms of any type. The script chooses the exits, so it keeps the monster where it belongs.
     - An Action-tier call, and an error in a Blow hook: hand it to [`sm.after_blow`](#how-scripts-run). Monster moves don't run room hooks yet (no monster move does).
     - The commons pack's `commons.walk` adds `'random'` (every exit, in a random order), `on_done` and the hand-over from a Blow hook.
   - `m:anger(p)`: a wild monster in the player's room turns on them, as one they attacked would: it follows them, unfriendly, and attacks them in the monsters' rounds. False for an owned monster or one in another room. An Action-tier call.
@@ -692,6 +694,7 @@ A pet is on its owner's side. The engine never picks a pet's target: the pack do
 
   Without such a hook, a pet with an evil alignment takes the free swing at its own owner.
 - **Fighting back.** A wild monster's stock choice of target is made among the players it sees and the pets attacking it, so a pet gets hurt.
+- **Two wild monsters** fight only when a script names them both: `m:attack(target, { wild = true })`, for two kinds at war. Without `wild` it returns false for them, and the game itself never sets one, so no other monster is drawn in. With it, both must be wild. It sets one side only: set the other on the first too, or it fights back only by its own choice of target. They fight in the monsters' part of the combat round, so only while a player is in their room. A monster set on another attacks nobody else; `m:stop()` gives it back its own choice of target, among the players it sees and the monsters set on it. A wild monster's kill is nobody's: what it carried drops, `monster_loot` gets nil for the player, and the experience goes to the players who were fighting the dead monster. With `exp = false` as well (`m:attack(target, { wild = true, exp = false })`) it goes to nobody, whichever of the two dies and even if only one was set on the other: only a player's own last blow pays.
 - **Kills.** A monster a pet kills is its owner's kill: their experience (shared as usual with players fighting it), the coins shown to them, and `monster_loot(monster, owner, pet)`. A pet that dies leaves nothing: no drops, no experience, no `monster_loot`; `pet_died(pet, killer)` runs instead. Either way, nothing stays set on the dead monster.
 
 #### Players and pets

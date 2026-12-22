@@ -13,11 +13,12 @@ use crate::world::World;
 /// reset by the medium pass.
 pub const HEAVYLOAD: i16 = 66;
 
-/// The medium cycle: the players, then the monsters. Autoplay (emulated input) is not
+/// The medium cycle: the players, the scripts' `medium_tick`, then the monsters. Autoplay (emulated input) is not
 /// carried.
 pub fn medium_cycle(world: &mut World) {
     world.cycles.medium_runs += 1;
     medium_update_characters(world);
+    crate::lua::on_medium(world);
     monsters::medium_update_monsters(world);
 }
 

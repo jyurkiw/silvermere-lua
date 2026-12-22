@@ -104,6 +104,9 @@ pub struct WalkOpts {
     pub quiet: bool,
     /// Whether a leader's group follows: by default a walk's does and a push's doesn't.
     pub followers: Option<bool>,
+    /// The room past the exit may belong to another area (its `mongroup` isn't the
+    /// monster's type). Only a script's walk may ask for it.
+    pub any_area: bool,
 }
 
 /// The medium pass's wander with no usable exit: the game moves the monster
@@ -222,7 +225,7 @@ pub fn walk_monster(
     let followers = opts.followers.unwrap_or(!opts.forced);
     let mut why = Refused::NoExit;
     for &dir in dirs {
-        match through_exit(world, monnum, &mon, start, dir, None, opts.quiet) {
+        match through_exit(world, monnum, &mon, start, dir, None, opts) {
             Ok(()) => {
                 if followers && mon.grouprole == GroupRole::Leader {
                     take_followers(world, start, dir, None, &kmon);
@@ -248,7 +251,7 @@ pub fn move_monster(
         Ok(m) => m,
         Err(why) => return why.moved(),
     };
-    if let Err(why) = through_exit(world, monnum, &mon, start, dir, usrnum, false) {
+    if let Err(why) = through_exit(world, monnum, &mon, start, dir, usrnum, WalkOpts::default()) {
         return why.moved();
     }
     // a leader that moved on its own takes its group along
@@ -259,7 +262,7 @@ pub fn move_monster(
 }
 
 /// `move_monster` from the exit on: the exit's kind, the room past it, the move and its
-/// lines (none when `quiet`).
+/// lines (none when `opts.quiet`).
 fn through_exit(
     world: &mut World,
     monnum: ActiveMonsterId,
@@ -267,8 +270,9 @@ fn through_exit(
     start: RoomKey,
     dir: Direction,
     usrnum: Option<SessionId>,
-    quiet: bool,
+    opts: WalkOpts,
 ) -> Result<(), Refused> {
+    let quiet = opts.quiet;
     let Some(exit) = live_exit(world, start, dir) else {
         return Err(Refused::NoExit);
     };
@@ -286,7 +290,7 @@ fn through_exit(
     // room only when it has no flags at all and is no Colliseum (sic, as the original
     // moves Angels), and that is kept. A Quest monster goes anywhere; a Guard only into
     // RF_PATROL rooms and never through a Block Guard exit.
-    if torm.mongroup != mon.montype.code() as i16 {
+    if torm.mongroup != mon.montype.code() as i16 && !opts.any_area {
         // the room's flags as they are now: "specific monster alive" is the live state
         let mut flags = torm.flags - RoomFlags::SPECALIVE;
         if world.room_state.get(&to).is_some_and(|s| s.specalive) {

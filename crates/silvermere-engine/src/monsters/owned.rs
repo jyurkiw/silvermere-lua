@@ -110,10 +110,11 @@ pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>
                 strip(world, n);
                 // players can't attack pets: whoever was fighting it stops
                 crate::combat::kill_autocombat_against_monster(world, n);
-                // wild, it could only fight pets; owned, it's on its owner's side, and two
-                // owners' pets don't fight: its fights with monsters end, both ways
+                // owned, it's on its owner's side, and two owners' pets don't fight: its
+                // fights with monsters end, both ways
                 world.monster_targets.remove(&n);
                 world.monster_targets.retain(|_, t| *t != n);
+                world.unpaid_fights.retain(|&(a, t)| a != n && t != n);
                 // the row goes; nothing of it is written while it's owned
                 world
                     .outbox
@@ -132,7 +133,7 @@ pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>
             world.owners.remove(&n);
             world.owned_left_behind.remove(&n);
             world.active_monsters.unpin(n);
-            // wild, it's on nobody's side: no fight with other wild monsters goes on
+            // wild, it's on nobody's side: the fights it had as a pet with wild monsters end
             world.monster_targets.remove(&n);
             world
                 .monster_targets
@@ -508,17 +509,29 @@ fn is_owned_ref(
 /// they share a room. Exactly one of the two must be owned: a pet attacks wild monsters,
 /// and a wild monster may be set on a pet; no fights within a side, or between two
 /// owners' pets, for now. False when either isn't there, they aren't in the same room, or
-/// the sides don't allow it.
+/// the sides don't allow it. Two wild monsters need [`set_wild_target`].
 pub fn set_target(world: &mut World, n: ActiveMonsterId, target: ActiveMonsterId) -> bool {
-    if n == target {
-        return false;
-    }
+    is_owned(world, n) != is_owned(world, target) && set_on(world, n, target)
+}
+
+/// Sets one wild monster on another, for a script that asks for just that
+/// (`m:attack(target, { wild = true })`): two kinds at war. Nothing in the stock game calls
+/// it, and a plain `m:attack` never does, so wild monsters leave each other alone unless a
+/// pack names the two. False when either is owned, or as [`set_target`].
+pub fn set_wild_target(world: &mut World, n: ActiveMonsterId, target: ActiveMonsterId) -> bool {
+    !is_owned(world, n) && !is_owned(world, target) && set_on(world, n, target)
+}
+
+/// The part both share: two different monsters in one room.
+fn set_on(world: &mut World, n: ActiveMonsterId, target: ActiveMonsterId) -> bool {
     let (Some(a), Some(t)) = (room_of(world, n), room_of(world, target)) else {
         return false;
     };
-    if a != t || is_owned(world, n) == is_owned(world, target) {
+    if n == target || a != t {
         return false;
     }
+    // a fight set again starts over: paid, until the script says otherwise
+    world.unpaid_fights.retain(|&(a, _)| a != n);
     world.monster_targets.insert(n, target);
     true
 }
@@ -526,6 +539,19 @@ pub fn set_target(world: &mut World, n: ActiveMonsterId, target: ActiveMonsterId
 /// Monster `n` stops attacking the monster a script set it on.
 pub fn stop(world: &mut World, n: ActiveMonsterId) {
     world.monster_targets.remove(&n);
+    world.unpaid_fights.retain(|&(a, _)| a != n);
+}
+
+/// The fight `n` was just set on `target` for pays no player when either kills the other
+/// (`m:attack(target, { wild = true, exp = false })`).
+pub fn set_unpaid(world: &mut World, n: ActiveMonsterId, target: ActiveMonsterId) {
+    world.unpaid_fights.insert((n, target));
+}
+
+/// Whether a kill between these two pays nobody: one was set on the other so. It holds for
+/// the one fighting back as well.
+pub fn is_unpaid(world: &World, a: ActiveMonsterId, b: ActiveMonsterId) -> bool {
+    world.unpaid_fights.contains(&(a, b)) || world.unpaid_fights.contains(&(b, a))
 }
 
 /// The monster `n` was set on, while it's still there and in `n`'s room.
