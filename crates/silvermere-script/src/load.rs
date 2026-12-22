@@ -180,10 +180,14 @@ fn install_require(vm: &Vm, sources: &[(String, String)]) -> mlua::Result<Functi
     let (require, run): (Function, Function) = lua
         .load(
             "local sources, compile = ...
-             local loaded, loading = {}, {}
+             local loaded, loading, failed = {}, {}, {}
              local function run(path)
                local v = loaded[path]
                if v ~= nil then return v end
+               -- run again, a failed file would redefine what it defined before its error,
+               -- and the author would see 'defined twice' instead of the real problem
+               local f = failed[path]
+               if f ~= nil then error(path .. ' failed to load: ' .. f, 0) end
                if loading[path] then error('scripts require each other: ' .. path, 0) end
                local text = sources[path]
                if text == nil then error('no script ' .. path, 0) end
@@ -193,7 +197,10 @@ fn install_require(vm: &Vm, sources: &[(String, String)]) -> mlua::Result<Functi
                local ok, r = pcall(function() return compile(path, text)() end)
                sm.__file = prev
                loading[path] = nil
-               if not ok then error(r, 0) end
+               if not ok then
+                 failed[path] = tostring(r)
+                 error(r, 0)
+               end
                if r == nil then r = true end
                loaded[path] = r
                return r

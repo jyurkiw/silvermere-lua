@@ -463,11 +463,12 @@ pub const DESC_LINES: usize = 7;
 /// `text` as a room description: the words in lines of at most [`DESC_WIDTH`] characters,
 /// at most [`DESC_LINES`] of them.
 pub fn wrap_desc(text: &str) -> Result<Vec<String>, String> {
-    wrap_lines(text, DESC_WIDTH, DESC_LINES, "a room")
+    wrap_lines(text, DESC_WIDTH, DESC_LINES, "room")
 }
 
 /// `text`'s words in lines of at most `width` characters, at most `most` of them (`whose`
-/// is what the lines describe, for the error).
+/// is the record the lines describe, "room" or "monster", for the error). Too long, the
+/// error gives the limit and the words that didn't fit, so the author knows what to cut.
 fn wrap_lines(text: &str, width: usize, most: usize, whose: &str) -> Result<Vec<String>, String> {
     let mut lines: Vec<String> = Vec::new();
     let mut line = String::new();
@@ -489,9 +490,15 @@ fn wrap_lines(text: &str, width: usize, most: usize, whose: &str) -> Result<Vec<
         lines.push(line);
     }
     if lines.len() > most {
+        // "about": where the words break decides; most lines end some way short of `width`
+        let about = most * width.saturating_sub(10);
         return Err(format!(
-            "the description takes {} lines of {width} characters; {whose} has {most}",
-            lines.len()
+            "`desc` is too long: it wraps to {} lines, and a {whose}'s description holds \
+             {most} lines of up to {width} characters (about {about} characters, depending \
+             on where the words break; this one is {}). These words don't fit: \"{}\"",
+            lines.len(),
+            text.split_whitespace().collect::<Vec<_>>().join(" ").len(),
+            lines[most..].join(" ")
         ));
     }
     Ok(lines)
@@ -1495,7 +1502,13 @@ impl Collector {
     }
 
     fn monster(&self, t: &Table) -> mlua::Result<()> {
-        let w = "monster";
+        // every error names the monster ("sm.define.monster young_bull: ..."): a file often
+        // defines several, and the traceback line is easy to miss
+        let label = match t.get::<Value>("id") {
+            Ok(Value::String(id)) => format!("monster {}", id.to_string_lossy()),
+            _ => "monster".to_string(),
+        };
+        let w = label.as_str();
         if opt::<Value>(t, w, "change")?.is_some() {
             return Err(err(
                 w,
@@ -1519,7 +1532,7 @@ impl Collector {
                 &s.to_str()?,
                 MONSTER_DESC_WIDTH,
                 MONSTER_DESC_LINES,
-                "a monster",
+                "monster",
             )
             .map_err(|e| err(w, e))?,
             Some(_) => {

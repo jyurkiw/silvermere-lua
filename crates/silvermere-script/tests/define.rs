@@ -990,8 +990,17 @@ fn bad_monsters_are_refused_with_the_reason() {
             "deathspell = 4444: no such spell",
         ),
         (
-            "sm.define.monster{ id = 'x', name = 'x', level = 1, maxhp = 5, desc = string.rep('word ', 70) }",
-            "a monster has 4",
+            "sm.define.monster{ id = 'young_bull', name = 'x', level = 1, maxhp = 5, desc = string.rep('word ', 4 * 14) .. 'gait unsteady.' }",
+            "sm.define.monster young_bull: `desc` is too long: it wraps to 5 lines, and a monster's description holds 4 lines of up to 70 characters",
+        ),
+        (
+            "sm.define.monster{ id = 'young_bull', name = 'x', level = 1, maxhp = 5, desc = string.rep('word ', 4 * 14) .. 'gait unsteady.' }",
+            "These words don't fit: \"gait unsteady.\"",
+        ),
+        (
+            // the record is named in every error, not only the description's
+            "sm.define.monster{ id = 'old_bull', name = 'x', maxhp = 5 }",
+            "sm.define.monster old_bull: a monster needs a `level`",
         ),
     ] {
         let e = define(&w, IdLock::default(), script).unwrap_err();

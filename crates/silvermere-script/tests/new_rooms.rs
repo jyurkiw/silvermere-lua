@@ -226,11 +226,17 @@ fn a_description_paragraph_is_wrapped_to_the_room_lines() {
         lines[0].starts_with("Before you stands"),
         "no indent: the game adds it"
     );
-    assert!(
-        wrap_desc(&"word ".repeat(200))
-            .unwrap_err()
-            .contains("a room has 7")
-    );
+    // 14 "word"s fill a line (69 characters): seven lines of them, and the rest won't fit
+    let e = wrap_desc(&format!("{}these words overflow", "word ".repeat(7 * 14))).unwrap_err();
+    for want in [
+        "`desc` is too long: it wraps to 8 lines",
+        "a room's description holds 7 lines of up to 70 characters",
+        "about 420 characters",
+        "this one is 510",
+        "These words don't fit: \"these words overflow\"",
+    ] {
+        assert!(e.contains(want), "{want}: {e}");
+    }
     assert!(
         wrap_desc(&"x".repeat(71))
             .unwrap_err()
