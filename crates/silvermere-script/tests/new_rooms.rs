@@ -360,6 +360,37 @@ fn changing_a_room_no_script_has_defined_yet_says_to_depend_on_its_pack() {
 }
 
 #[test]
+fn a_room_takes_a_trainer_as_its_shop() {
+    let (rooms, lock) = built(
+        IdLock::default(),
+        "sm.define.trainer{ id = 'super', name = 'Super Trainer', minlevel = 11, maxlevel = 11 }
+         sm.define.room{ change = { map = 1, room = 47 }, trainer = sm.id.trainer('super') }",
+    );
+    let n = lock.get(Kind::Shop, "road:super").unwrap();
+    let gate = room(&rooms, 1, 47);
+    assert_eq!(gate.room_type, RoomType::Shop);
+    assert_eq!(i64::from(gate.shopnum.0), n);
+    assert!(
+        error(
+            "sm.define.trainer{ id = 't', name = 'T', minlevel = 1, maxlevel = 2 }
+             sm.define.room{ change = { map = 1, room = 1 }, trainer = sm.id.trainer('t'), shopnum = sm.id.trainer('t') }"
+        )
+        .contains("give `trainer` or `shopnum`, not both")
+    );
+    assert!(
+        error(
+            "sm.define.trainer{ id = 't', name = 'T', minlevel = 1, maxlevel = 2 }
+             sm.define.room{ change = { map = 1, room = 1 }, trainer = sm.id.trainer('t'), room_type = 'Lair' }"
+        )
+        .contains("a trainer's room is a Shop")
+    );
+    assert!(
+        error("sm.define.room{ change = { map = 1, room = 1 }, trainer = 4444 }")
+            .contains("trainer = 4444: no such shop")
+    );
+}
+
+#[test]
 fn the_lock_file_reads_rooms_as_map_and_room() {
     let lock = IdLock::parse("room road:gate = 18/1\nmap road:road = 18\n").unwrap();
     assert_eq!(lock.get(Kind::Map, "road:road"), Some(18));

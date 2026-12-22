@@ -77,6 +77,42 @@ fn a_new_room_on_a_new_map_is_walked_into_and_out_of() {
     lua::stop();
 }
 
+#[test]
+fn a_script_trainer_trains_and_its_refuse_speaks_first() {
+    use silvermere_engine::progression::train::train_level;
+    use silvermere_types::enums::ShopType;
+
+    let mut w = scripted(&format!(
+        "sm.define.trainer{{ id = 'quest_trainer', name = 'Captain Janus', minlevel = 1,
+           maxlevel = 100, refuse = function(p)
+             if p.level < 6 then return \"You haven't progressed far enough.\" end
+           end }}
+         sm.define.room{{ change = {{ map = 1, room = {ROOM} }}, trainer = sm.id.trainer('quest_trainer') }}"
+    ));
+    lua::define_into_world(&mut w).expect("the definitions apply");
+    lua::start(&mut w).expect("the scripts start");
+    let room = w.room(RoomKey::new(1, ROOM)).unwrap().clone();
+    assert_eq!(room.room_type, RoomType::Shop);
+    assert_eq!(w.shops[&room.shopnum].shop_type, ShopType::Training);
+
+    // refused by the script, with its line, before TRAIN's own checks
+    let low = crate::casting::druid(&mut w, "Ayla", 5);
+    assert!(!train_level(&mut w, low));
+    let said = crate::casting::lines(&mut w, low).join("\n");
+    assert!(
+        said.contains("You haven't progressed far enough."),
+        "{said}"
+    );
+    assert_eq!(w.session(low).unwrap().character.as_ref().unwrap().level, 5);
+
+    // let through: TRAIN goes on to its own checks (here, the experience it lacks)
+    let high = crate::casting::druid(&mut w, "Bram", 6);
+    train_level(&mut w, high);
+    let said = crate::casting::lines(&mut w, high).join("\n");
+    assert!(!said.contains("progressed far enough"), "{said}");
+    lua::stop();
+}
+
 // --- sm.room: players, wild monsters, spawns and casts -------------------------------------
 
 mod api {

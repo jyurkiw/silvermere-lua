@@ -600,6 +600,28 @@ pub fn pet_refusal(
     })
 }
 
+/// Whether the trainer of shop `shop` refuses the player on `id` (`refuse` in
+/// `sm.define.trainer`): the line it returned, told to the player in place of training, or
+/// `None` to go on. Asked before TRAIN's own checks.
+pub fn trainer_refusal(
+    world: &mut World,
+    id: crate::SessionId,
+    shop: silvermere_types::ids::ShopNo,
+) -> Option<String> {
+    let event = format!("trainer_refuses:{}", shop.0);
+    if !has_hooks(&event) {
+        return None;
+    }
+    fire(world, &event, Tier::Action, |h, lua| {
+        h.player(id)?.into_lua_multi(lua)
+    })
+    .into_iter()
+    .find_map(|v| match v {
+        Value::String(s) => Some(s.to_string_lossy()),
+        _ => None,
+    })
+}
+
 /// A player entered the game: `login` hooks, with the player.
 pub fn on_login(world: &mut World, id: crate::SessionId) {
     fire(world, "login", Tier::Event, |h, lua| {

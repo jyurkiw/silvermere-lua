@@ -501,6 +501,72 @@ fn a_shop_change_removes_items_and_later_changes_go_over_earlier_ones() {
 }
 
 #[test]
+fn a_trainer_is_a_training_shop_named_like_a_shop() {
+    let mut w = world();
+    let (d, lock) = define(
+        &w,
+        IdLock::default(),
+        r#"
+        local n = sm.define.trainer{ id = "super_warrior", name = "Super Warrior Trainer",
+          trainclass = 1, minlevel = 11, maxlevel = 11, markup = 500,
+          refuse = function(p) return nil end }
+        assert(n == sm.id.trainer("super_warrior") and n == sm.id.shop("super_warrior"))
+        sm.define.trainer{ id = "anyone", name = "Hall", minlevel = 1, maxlevel = 10 }"#,
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    let n = lock.get(Kind::Shop, "super_warrior").unwrap();
+    let t = w.shops.iter().find(|s| i64::from(s.number.0) == n).unwrap();
+    assert_eq!(t.name, "Super Warrior Trainer");
+    assert_eq!(t.shop_type, ShopType::Training);
+    assert_eq!((t.minlevel, t.maxlevel, t.markup), (11, 11, 500));
+    assert_eq!(t.trainclass, ClassNo(1));
+    assert!(t.stock.iter().all(|s| s.item.0 == 0));
+    // trainclass left out: every class; markup left out: none
+    let n = lock.get(Kind::Shop, "anyone").unwrap();
+    let t = w.shops.iter().find(|s| i64::from(s.number.0) == n).unwrap();
+    assert_eq!((t.trainclass, t.markup), (ClassNo(0), 0));
+}
+
+#[test]
+fn bad_trainers_are_refused_with_the_reason() {
+    let w = world();
+    for (script, want) in [
+        (
+            "sm.define.trainer{ id = 'x', minlevel = 1, maxlevel = 2 }",
+            "a trainer needs a `name`",
+        ),
+        (
+            "sm.define.trainer{ id = 'x', name = 'x', maxlevel = 2 }",
+            "a trainer needs `minlevel`",
+        ),
+        (
+            "sm.define.trainer{ id = 'x', name = 'x', minlevel = 0, maxlevel = 2 }",
+            "`minlevel` is a level, 1 to",
+        ),
+        (
+            "sm.define.trainer{ id = 'x', name = 'x', minlevel = 12, maxlevel = 11 }",
+            "minlevel 12 is above maxlevel 11",
+        ),
+        (
+            "sm.define.trainer{ id = 'x', name = 'x', minlevel = 1, maxlevel = 2, trainclass = 99 }",
+            "trainclass = 99: no such class",
+        ),
+        (
+            "sm.define.trainer{ id = 'x', name = 'x', minlevel = 1, maxlevel = 2, refuse = 'no' }",
+            "`refuse` is a function(player)",
+        ),
+        (
+            "sm.define.trainer{ change = 5 }",
+            "changing a trainer isn't possible yet",
+        ),
+    ] {
+        let e = define(&w, IdLock::default(), script).unwrap_err();
+        assert!(e.contains(want), "{script}: {e}");
+    }
+}
+
+#[test]
 fn a_stock_text_block_can_be_replaced() {
     let mut w = world();
     let (d, _) = define(
