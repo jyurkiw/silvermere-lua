@@ -556,6 +556,31 @@ pub struct Definitions {
     pub rooms: Vec<RoomDef>,
     /// Script tags on records (`tags = { "thrown" }`), by kind and number.
     pub tags: BTreeMap<(Kind, i64), Vec<String>>,
+    /// Where each definition came from, in the order they were made: its record, its
+    /// pack, and whether it made the record or changed one in the world.
+    pub origins: Vec<Origin>,
+}
+
+/// The record a definition made or changed.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Record {
+    /// A class, item, shop (a trainer too), spell, monster, text block or message, by number.
+    Numbered(Kind, i64),
+    /// A room, by map and room number.
+    Room(u32, u32),
+    /// A help topic, by its words.
+    Help(String),
+}
+
+/// Who made a definition (`Definitions::origins`): a tool showing the world can tell a
+/// stock record from one a pack added or changed, and name the pack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub record: Record,
+    /// The pack whose script made it; `None` for a loose script (not in a pack).
+    pub pack: Option<String>,
+    /// It made the record, rather than changing one in the world.
+    pub new: bool,
 }
 
 #[derive(Default)]
@@ -1045,6 +1070,21 @@ impl Collector {
         Ok(())
     }
 
+    /// Notes where a definition about to be kept came from (`Definitions::origins`).
+    fn note(&self, record: Record, new: bool) {
+        let mut st = self.0.borrow_mut();
+        let pack = st.pack.clone();
+        st.defs.origins.push(Origin { record, pack, new });
+    }
+
+    /// [`Self::note`] for a numbered record.
+    fn note_target(&self, kind: Kind, target: &Target) {
+        self.note(
+            Record::Numbered(kind, target.number()),
+            matches!(target, Target::New(_)),
+        );
+    }
+
     fn class(&self, t: &Table) -> mlua::Result<()> {
         let w = "class";
         let target = self.target(t, Kind::Class, w)?;
@@ -1140,6 +1180,7 @@ impl Collector {
             abilities,
             titles,
         };
+        self.note_target(Kind::Class, &def.target);
         self.0.borrow_mut().defs.classes.push(def);
         Ok(())
     }
@@ -1211,6 +1252,7 @@ impl Collector {
             return Err(err(w, "mindmg is above maxdmg"));
         }
         self.tags(t, w, Kind::Item, number)?;
+        self.note_target(Kind::Item, &def.target);
         self.0.borrow_mut().defs.items.push(def);
         Ok(())
     }
@@ -1257,6 +1299,7 @@ impl Collector {
             remove,
             training: None,
         };
+        self.note_target(Kind::Shop, &def.target);
         self.0.borrow_mut().defs.shops.push(def);
         Ok(())
     }
@@ -1313,6 +1356,7 @@ impl Collector {
         }
         let target = self.target(t, Kind::Shop, w)?;
         let number = target.number();
+        self.note_target(Kind::Shop, &target);
         self.0.borrow_mut().defs.shops.push(ShopDef {
             target,
             like: None,
@@ -1427,6 +1471,7 @@ impl Collector {
         if def.duration.is_some_and(|d| d < 0) {
             return Err(err(w, "duration is 0 or more rounds"));
         }
+        self.note_target(Kind::Spell, &def.target);
         self.0.borrow_mut().defs.spells.push(def);
         Ok(())
     }
@@ -1763,6 +1808,7 @@ impl Collector {
             maxfollow,
         };
         self.tags(t, w, Kind::Monster, number)?;
+        self.note(Record::Numbered(Kind::Monster, def.number), true);
         self.0.borrow_mut().defs.monsters.push(def);
         Ok(())
     }
@@ -2019,6 +2065,7 @@ impl Collector {
             huproom,
             placed,
         };
+        self.note(Record::Room(def.map, def.room), def.new);
         self.0.borrow_mut().defs.rooms.push(def);
         Ok(())
     }
@@ -2343,6 +2390,7 @@ impl Collector {
             text,
             link: opt(t, w, "link")?.unwrap_or(0),
         };
+        self.note_target(Kind::Text, &def.target);
         self.0.borrow_mut().defs.texts.push(def);
         Ok(())
     }
@@ -2355,6 +2403,7 @@ impl Collector {
         for (slot, l) in texts.iter_mut().zip(lines) {
             *slot = l;
         }
+        self.note_target(Kind::Message, &target);
         self.0
             .borrow_mut()
             .defs
@@ -2370,6 +2419,7 @@ impl Collector {
         if words.trim().is_empty() {
             return Err(err(w, "`words` is empty"));
         }
+        self.note(Record::Help(words.clone()), true);
         self.0.borrow_mut().defs.help.push(HelpDef { words, text });
         Ok(())
     }
