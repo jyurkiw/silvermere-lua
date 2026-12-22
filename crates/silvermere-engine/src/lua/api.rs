@@ -143,6 +143,7 @@ fn room_op(
             let maxlevel: i64 = arg(lua, args, 4, op)?;
             let monster: i64 = arg(lua, args, 5, op)?;
             let no_delay: bool = arg(lua, args, 6, op)?;
+            let crowd: bool = arg(lua, args, 7, op)?;
             let small = |v: i64| i16::try_from(v).ok();
             let (Some(areatype), Some(minlevel), Some(maxlevel), Ok(monnum)) = (
                 small(group),
@@ -162,11 +163,9 @@ fn room_op(
                 force: false,
                 reason: crate::monsters::generate::Reason::Script,
             };
-            let made = if no_delay {
-                crate::monsters::generate::generate_monster_no_delay(w, key, req)
-            } else {
-                crate::monsters::generate::generate_monster(w, key, req)
-            };
+            let made = crate::monsters::generate::generate_monster_for_script(
+                w, key, req, no_delay, crowd,
+            );
             made.map(|n| i64::from(n.0)).into_lua_multi(lua)
         }
         "room_cast" => {

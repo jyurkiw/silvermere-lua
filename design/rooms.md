@@ -215,7 +215,8 @@ sm.room.on('before_enter', { map = CAT, room_type = 'Lair', who = 'player' }, fn
 spawns a wild monster through the same generator the spawn pass uses, so the room's
 `maxmonsters`, its controlling room's area cap and each monster's alive limit still apply.
 `monster = n` names one monster instead of a group and band. `no_delay` skips the respawn
-delay, as an Arena room does; nothing else is skipped. Today Lua can spawn only owned
+delay, as an Arena room does; nothing else is skipped. `crowd = true` skips the room's
+`maxmonsters`, for a monster that joins a fight in a full room. Today Lua can spawn only owned
 monsters (pets). The spawn runs the room's enter hooks with `how = 'spawn'`.
 
 ### Room casts
