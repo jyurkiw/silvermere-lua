@@ -77,6 +77,8 @@ pub struct RoomHookState {
     pub asked: Option<(SessionId, RoomKey)>,
     /// The after-hooks of the moves made so far this event.
     pub queued: Vec<RoomEvent>,
+    /// The exits' after-events of this event (`super::exits`).
+    pub exits: Vec<super::exits::ExitEvent>,
     /// Hooks running now, one inside another.
     pub depth: u32,
     /// `before_` hooks running now: a move made inside one would race the move it asks
@@ -183,7 +185,7 @@ fn matching(
     out
 }
 
-fn key_table(lua: &Lua, k: RoomKey) -> silvermere_script::mlua::Result<Table> {
+pub(super) fn key_table(lua: &Lua, k: RoomKey) -> silvermere_script::mlua::Result<Table> {
     let t = lua.create_table()?;
     t.set("map", i64::from(k.map.0))?;
     t.set("room", i64::from(k.room.0))?;
@@ -216,7 +218,7 @@ fn ctx_table(lua: &Lua, c: &Ctx<'_>) -> silvermere_script::mlua::Result<Table> {
     Ok(t)
 }
 
-fn handle(h: &Host, who: Option<Who>) -> silvermere_script::mlua::Result<Value> {
+pub(super) fn handle(h: &Host, who: Option<Who>) -> silvermere_script::mlua::Result<Value> {
     match who {
         Some(Who::Player(id)) => h.player(id),
         Some(Who::Monster(m)) => h.monster(m),
@@ -495,8 +497,10 @@ pub fn moved(
 /// [`MAX_DEPTH`] rounds of them.
 pub fn run_queued(world: &mut World) {
     for _ in 0..MAX_DEPTH {
+        // an exit's before the rooms': it was gone through on the way
+        let exits = super::exits::run_queued(world);
         let queued = std::mem::take(&mut world.room_hooks.queued);
-        if queued.is_empty() {
+        if queued.is_empty() && !exits {
             return;
         }
         for e in queued {
@@ -517,11 +521,12 @@ pub fn run_queued(world: &mut World) {
             run(world, &c, Occupants::default());
         }
     }
-    let left = std::mem::take(&mut world.room_hooks.queued);
-    if !left.is_empty() {
+    let left = std::mem::take(&mut world.room_hooks.queued).len()
+        + std::mem::take(&mut world.room_hooks.exits).len();
+    if left > 0 {
         tracing::warn!(
             target: "silvermere::script",
-            count = left.len(),
+            count = left,
             "room after-hooks kept moving players {MAX_DEPTH} rounds over: the rest are skipped"
         );
     }

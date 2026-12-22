@@ -4,7 +4,7 @@ A pack can put a script on a room: `on = { after_enter = ... }` in its definitio
 `sm.room.on`. This adds the same for an exit, of any type: a plain way, a door, a gate, a key
 exit, a hidden one.
 
-**Status: proposed.** Nothing is built. The corn maze in silvermere-modules
+**Status: built** (`lua/exits.rs`; documented in [docs/scripting.md](../docs/scripting.md#exit-hooks)). The corn maze in silvermere-modules
 (`zones/old_trade_road/design/corn_maze.md`) is the first user.
 
 ## What a pack writes
@@ -39,7 +39,7 @@ sm.exit.on('unlocked', { map = 18, room = HEART_DOOR, dir = 'north' }, function(
 | `before_pass` | a player or a monster is about to go through | `false`: refused; for a player, a string refuses with that line. `true`: a monster may use an exit of a type monsters otherwise can't. nil: the usual rules |
 | `after_pass` | they went through | - |
 | `before_open` | someone tries to open, pick, bash or unlock it; `ctx.how` says which | `false` or a string refuses |
-| `unlocked`, `opened` | it was; `ctx.how` is `'key'`, `'pick'`, `'bash'` or `'open'` | - |
+| `unlocked`, `opened` | it was; `ctx.how` is `'key'`, `'pick'`, `'bash'`, `'open'` or `'action'` (a stock room script) | - |
 | `closed`, `locked` | by a player or by its timer (`ctx.how == 'timer'`) | - |
 | `hidden` | a found exit hid itself again | - |
 

@@ -137,7 +137,7 @@ sm.define.room{ change = { map = 1, room = 47 }, exits = { west = 'road_1' } }
   - a room's name, as `sm.id.room` takes it: a room some script defines with `id`;
   - `{ map = m, room = r }`: a room of the world or a new one;
   - `false`: no exit there;
-  - `{ to = <one of the above>, type = '...', <settings> }`: an exit of a type, below.
+  - `{ to = <one of the above>, type = '...', <settings> }`: an exit of a type, below. With or without a type, `on = { ... }` gives it [exit hooks](#exit-hooks).
 
   An exit to a room on the same map is a plain exit. One to another map is a Map Change exit. Exits name only the way out of this room: give the other room its way back.
 
@@ -530,6 +530,46 @@ end)
 - **Tiers:** the enter, exit and spawn hooks run at Action tier, so they may spawn, cast and move; the tick runs at Event tier.
 - **Not yet:** monsters moving, spawning or leaving don't set off the enter and exit hooks (they're counted in the tick), and nor do login and logout. A teleport can't be refused: a room that must keep someone out moves them back from `after_enter`.
 
+### Exit hooks
+
+An exit hook runs when an exit is searched for, gone through, opened, unlocked, shut or hidden again. Give it in the exit's definition, beside its other settings, or register it with `sm.exit.on` for an exit defined elsewhere, a stock one included ([design/exit-scripts.md](../design/exit-scripts.md)):
+
+```lua
+sm.define.room{ id = 'nook', map = MAP, name = 'A Reading Nook', desc = '...', exits = {
+  east = { to = 'crypt', type = 'hidden', search = true, on = {
+    -- nothing to find until midnight's bell (a variable of the script's own)
+    before_search = function(ctx, p) if not bell_rung then return false end end,
+  } } } }
+
+sm.exit.on('unlocked', { map = 1, room = 2150, dir = 'north' }, function(ctx, p)
+  if p then p:tell('Something stirs beyond the door.') end
+end)
+```
+
+`{ map, room, dir }` are the map's and room's numbers (`sm.id.map('road')`, `sm.id.room('nook', MAP)`) and the direction, long or short. An exit is the way out of one room: a door seen from two rooms has two exits, and a hook on one side hears only that side. When one side opens the other, each side's hooks run.
+
+Each hook is called as `fn(ctx, who)`. `who` is the player's or monster's handle, nil when nobody did it (a timer, a stock room script).
+
+| Event | When | Return |
+|---|---|---|
+| `before_search` | a player searches that way, before the roll | `false`: nothing is found, with the usual line. `true`: it's found, with no roll. nil: the usual roll |
+| `found` | a hidden exit or a trap was found | — |
+| `before_pass` | a player or a monster is about to go through, before the exit's own checks | `false` refuses; for a player, a string refuses with that line. `true` lets a **monster** through a type of exit monsters can't take (hidden, item, toll, spell). nil: the usual rules |
+| `after_pass` | they went through | — |
+| `before_open` | a player tries to open a shut exit; `ctx.how` is `"open"`, `"pick"`, `"bash"` or `"key"` | `false` refuses with the game's line for a failed try, a string with that line |
+| `unlocked` | `ctx.how` is `"pick"` or `"key"` | — |
+| `opened` | `ctx.how` is `"open"`, `"bash"` or `"action"` (a stock room script) | — |
+| `closed` | a player closed it | — |
+| `locked` | `ctx.how` is `"lock"`, `"timer"` or `"action"` | — |
+| `hidden` | a found exit hid itself again | — |
+
+- **`ctx`** has `event`, `room` and `to` (each `{ map, room }`), `dir` (`"north"`, ...), `kind` (the exit's type, as `sm.room.exits` names it) and, for the lock events, `how`.
+- **`true` passes over the exit's type and nothing else.** A locked door stays locked, the next room must have space and belong to the monster's area, and a map change or remote exit is never a monster's. A player gets no further for it.
+- **Several hooks** on one exit all run, and any refusal wins.
+- **Order:** the room's `before_exit`, the exit's `before_pass`, the exit's own checks, then the next room's `before_enter`.
+- **Tier:** Action. The events with no answer run at the end of the event, before the rooms' `after_exit` and `after_enter`.
+- **Pets** who go after their owner aren't asked: they take whatever exit the owner took.
+
 ### Commands
 
 ```lua
@@ -628,7 +668,7 @@ A clause that returns `false` stops the line, as a failed check does.
   - `sm.room.flags(map, room)`: the room's flags by name, each `true` or `false`: `protected` (no fighting there), `patrol`, `owned`, `specalive`, `cleanup`, `entryspell`, `ganghouse`. An empty table for a room that doesn't exist.
   - The way back from one room to another, over `sm.room.exits`, is the commons pack's `commons.walk.way_back(from, to)`.
   - `sm.room.tell(map, room, text, colour, { except = p })`: one line to everyone in a room, as `p:say_room` sends it, for a room the script's player isn't in. `colour` is `p:tell`'s; `except` leaves out a player, or a list of up to two.
-  - `sm.room.on(event, filter, fn)` registers a [room hook](#room-hooks).
+  - `sm.room.on(event, filter, fn)` registers a [room hook](#room-hooks), and `sm.exit.on(event, exit, fn)` an [exit hook](#exit-hooks).
   - A room the world doesn't have has nobody in it, and nothing spawns, casts or moves there.
 - **Records:**
   - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.

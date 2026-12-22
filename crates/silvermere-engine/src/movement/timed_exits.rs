@@ -15,6 +15,7 @@ use silvermere_types::records::{ExitParams, HiddenExit, Lock, TimedExit, TrapSta
 
 use super::dirname;
 use super::exits::{Arg, fmt_msg, live_exit, set_exit_state, set_lock, tell_room_all};
+use crate::lua::exits::happened;
 use crate::scheduler::{ExitChange, Routine};
 use crate::world::World;
 
@@ -131,11 +132,13 @@ pub fn revert_exit(world: &mut World, room: RoomKey, dir: u8) {
                     dir,
                     ExitParams::Hidden(HiddenExit { flags, ..h }),
                 );
+                happened(world, "hidden", room, dir, None, "timer");
             }
         }
         ExitParams::Key(k) => {
             if k.lock != Lock::Locked {
                 set_lock(world, room, dir, &exit, Lock::Locked);
+                happened(world, "locked", room, dir, None, "timer");
                 let line = Msg::DoorRelocked {
                     dir: dirname(world, dir),
                 };
@@ -147,6 +150,7 @@ pub fn revert_exit(world: &mut World, room: RoomKey, dir: u8) {
                 return;
             }
             set_lock(world, room, dir, &exit, Lock::Locked);
+            happened(world, "locked", room, dir, None, "timer");
             let name = dirname(world, dir);
             let line = if exit.kind == ExitType::Door {
                 Msg::DoorRelocked { dir: name }

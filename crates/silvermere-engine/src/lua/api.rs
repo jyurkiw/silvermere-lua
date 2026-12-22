@@ -15,7 +15,7 @@ use crate::{SessionId, World};
 /// entry and `P`, a table the prelude files share (and scripts never see): a file takes
 /// what earlier files put in `P` (`P.Player`, `P.not_in_a_blow`, ...), so each reads on its
 /// own in an editor. After the last, `P` holds the pieces the engine keeps (see `start`).
-pub(super) const PRELUDE: [(&str, &str); 12] = [
+pub(super) const PRELUDE: [(&str, &str); 13] = [
     ("hooks", include_str!("prelude/hooks.lua")),
     ("handles", include_str!("prelude/handles.lua")),
     ("player", include_str!("prelude/player.lua")),
@@ -24,6 +24,8 @@ pub(super) const PRELUDE: [(&str, &str); 12] = [
     ("commands", include_str!("prelude/commands.lua")),
     ("saved", include_str!("prelude/saved.lua")),
     ("loot", include_str!("prelude/loot.lua")),
+    // before rooms: a room definition registers its exits' hooks
+    ("exits", include_str!("prelude/exits.lua")),
     ("rooms", include_str!("prelude/rooms.lua")),
     ("trainers", include_str!("prelude/trainers.lua")),
     ("session", include_str!("prelude/session.lua")),
@@ -309,12 +311,7 @@ fn room_exits(
             ExitParams::Key(k) => Some(k.lock),
             _ => None,
         };
-        let kind = exit
-            .kind
-            .name()
-            .unwrap_or("unknown")
-            .to_ascii_lowercase()
-            .replace(' ', "_");
+        let kind = super::exits::kind_name(&exit);
         let e = lua.create_table()?;
         e.set("map", i64::from(map.0))?;
         e.set("room", i64::from(exit.target.0))?;

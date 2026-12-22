@@ -476,6 +476,24 @@ pub const EXIT_DIRECTIONS: [(&str, &str, usize); 10] = [
 pub const DESC_WIDTH: usize = 70;
 pub const DESC_LINES: usize = 7;
 
+/// A definition's `on`: functions by the names of `events`.
+fn check_hooks(on: &Table, w: &str, events: &[&str]) -> mlua::Result<()> {
+    for pair in on.pairs::<Value, Value>() {
+        let (k, v) = pair?;
+        let event = match &k {
+            Value::String(s) => s.to_string_lossy(),
+            _ => String::new(),
+        };
+        if !events.contains(&event.as_str()) {
+            return Err(err(w, format!("`on` takes {}", events.join(", "))));
+        }
+        if !matches!(v, Value::Function(_)) {
+            return Err(err(w, format!("on.{event} is a function")));
+        }
+    }
+    Ok(())
+}
+
 /// `text` as a room description: the words in lines of at most [`DESC_WIDTH`] characters,
 /// at most [`DESC_LINES`] of them.
 pub fn wrap_desc(text: &str) -> Result<Vec<String>, String> {
@@ -528,6 +546,20 @@ pub const ROOM_EVENTS: [&str; 6] = [
     "after_exit",
     "tick",
     "before_spawn",
+];
+
+/// The exit events a script can hook (`sm.exit.on`, or `on` in an exit's definition).
+pub const EXIT_EVENTS: [&str; 10] = [
+    "before_search",
+    "found",
+    "before_pass",
+    "after_pass",
+    "before_open",
+    "unlocked",
+    "opened",
+    "closed",
+    "locked",
+    "hidden",
 ];
 
 /// The room flags a script may set, by name.
@@ -771,6 +803,7 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
              sm.clause = sm.clause or nothing
              sm.loot = sm.loot or { table = nothing }
              sm.room = sm.room or { on = nothing }
+             sm.exit = sm.exit or { on = nothing }
              -- pack events: declared for real when the scripts run; here the function
              -- that fires one does nothing
              sm.event = sm.event or function() return nothing end
@@ -1890,19 +1923,7 @@ impl Collector {
         let exits = self.exits(t, w)?;
         // `on`: the room's hooks, which the prelude registers when the world runs
         if let Some(on) = opt::<Table>(t, w, "on")? {
-            for pair in on.pairs::<Value, Value>() {
-                let (k, v) = pair?;
-                let event = match &k {
-                    Value::String(s) => s.to_string_lossy(),
-                    _ => String::new(),
-                };
-                if !ROOM_EVENTS.contains(&event.as_str()) {
-                    return Err(err(w, format!("`on` takes {}", ROOM_EVENTS.join(", "))));
-                }
-                if !matches!(v, Value::Function(_)) {
-                    return Err(err(w, format!("on.{event} is a function")));
-                }
-            }
+            check_hooks(&on, w, &ROOM_EVENTS)?;
         }
         let name: Option<String> = opt(t, w, "name")?;
         if name.as_ref().is_some_and(|n| n.is_empty() || n.len() > 52) {
@@ -2102,6 +2123,10 @@ impl Collector {
                         return Err(err(&at, "give `to`, the room it leads to"));
                     };
                     let params = self.exit_params(&k, &at)?;
+                    // the exit's hooks, which the prelude registers when the world runs
+                    if let Some(on) = opt::<Table>(&k, &at, "on")? {
+                        check_hooks(&on, &at, &EXIT_EVENTS)?;
+                    }
                     ExitDef {
                         to: self.exit_to(to, &at)?,
                         params,
@@ -2171,7 +2196,7 @@ impl Collector {
                 Value::String(s) => s.to_string_lossy(),
                 _ => String::new(),
             };
-            if key != "to" && key != "type" && !takes.contains(&key.as_str()) {
+            if !["to", "type", "on"].contains(&key.as_str()) && !takes.contains(&key.as_str()) {
                 let has = if takes.is_empty() {
                     "no settings".to_string()
                 } else {

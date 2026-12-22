@@ -63,6 +63,8 @@ pub enum Refused {
     Locked,
     /// An exit a monster can't take (map change, spell, toll, item, hidden, remote).
     Special,
+    /// A script on the exit keeps it out.
+    Script,
     /// The room past the exit has no room for it.
     Full,
 }
@@ -78,7 +80,7 @@ impl Refused {
             Refused::Waiting => "waiting",
             Refused::Stationary => "stationary",
             Refused::NoExit => "no_exit",
-            Refused::Area => "refused",
+            Refused::Area | Refused::Script => "refused",
             Refused::Closed => "closed",
             Refused::Locked => "locked",
             Refused::Special => "special",
@@ -286,6 +288,18 @@ fn through_exit(
     let Some(torm) = world.room(to).cloned() else {
         return Err(Refused::NoExit);
     };
+    // a script on the exit has its say first; what it did may have moved the monster
+    let allowed = crate::lua::exits::before_monster_passes(world, monnum, start, dir);
+    if allowed == Some(false) {
+        return Err(Refused::Script);
+    }
+    if world
+        .active_monsters
+        .peek(monnum)
+        .is_some_and(|m| m.map != start.map || m.room != start.room)
+    {
+        return Err(Refused::Gone);
+    }
     // monsters keep to rooms of their own group. An Angel may go into another group's
     // room only when it has no flags at all and is no Colliseum (sic, as the original
     // moves Angels), and that is kept. A Quest monster goes anywhere; a Guard only into
@@ -348,6 +362,12 @@ fn through_exit(
         {
             return Err(shut(d.lock));
         }
+        // types only players take, unless the exit's script let this monster through
+        ExitParams::Spell
+        | ExitParams::Item(_)
+        | ExitParams::Toll { .. }
+        | ExitParams::Hidden(_)
+            if allowed == Some(true) => {}
         ExitParams::Spell
         | ExitParams::Item(_)
         | ExitParams::Toll { .. }
@@ -365,6 +385,14 @@ fn through_exit(
     if take_monster_from_room(world, start, monnum).is_some() {
         if add_monster_to_room(world, to, monnum).is_some() {
             moved = Ok(());
+            crate::lua::exits::happened(
+                world,
+                "after_pass",
+                start,
+                dir,
+                Some(crate::lua::rooms::Who::Monster(monnum)),
+                "",
+            );
             if !quiet {
                 announce(world, &mon.name, start, to, dir, usrnum);
             }
