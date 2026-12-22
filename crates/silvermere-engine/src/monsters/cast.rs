@@ -637,7 +637,8 @@ pub fn cast_self(world: &mut World, mon: ActiveMonsterId, spl: &Spell, level: i3
 /// level above 127 is negative.
 ///
 /// `kind` is where the cast comes from, for the `monster_cast` hooks, which may change the
-/// spell and level or cancel the cast.
+/// spell and level or cancel the cast. Returns how it ended: [`MonsterCastResult::Nothing`]
+/// when nothing was cast (no such spell, cancelled, a single-target spell with no player).
 pub fn cast_by_number(
     world: &mut World,
     mon: ActiveMonsterId,
@@ -645,9 +646,9 @@ pub fn cast_by_number(
     level: u8,
     target: Option<SessionId>,
     kind: MonsterCastKind,
-) {
+) -> MonsterCastResult {
     if !world.spells.contains_key(&spellnum) {
-        return;
+        return MonsterCastResult::Nothing;
     }
     let plan = MonsterCastPlan {
         spell: spellnum,
@@ -656,16 +657,17 @@ pub fn cast_by_number(
     };
     let Some(plan) = monster_cast_hook(world, mon, target, kind, plan) else {
         monster_cast_done(world, mon, target, spellnum, kind, "nothing", 0, false);
-        return;
+        return MonsterCastResult::Nothing;
     };
     let (spellnum, level) = (plan.spell, plan.level);
     let Some(spl) = world.spells.get(&spellnum).cloned() else {
-        return;
+        return MonsterCastResult::Nothing;
     };
     match spl.target {
         TargetKind::OnSelf | TargetKind::SelfOrSingle | TargetKind::Monster => {
             cast_self(world, mon, &spl, level);
             monster_cast_done(world, mon, None, spellnum, kind, "applied", 0, false);
+            MonsterCastResult::Applied
         }
         TargetKind::Single | TargetKind::MonsterOrSingle => {
             if let Some(id) = target {
@@ -689,6 +691,9 @@ pub fn cast_by_number(
                     lost,
                     r == MonsterCastResult::KilledTarget,
                 );
+                r
+            } else {
+                MonsterCastResult::Nothing
             }
         }
         TargetKind::DivArea
@@ -703,9 +708,14 @@ pub fn cast_by_number(
             let r = monster_cast_area(world, mon, None, spellnum, level);
             let outcome = if r == 0 { "nothing" } else { "applied" };
             monster_cast_done(world, mon, None, spellnum, kind, outcome, 0, r == 2);
+            match r {
+                0 => MonsterCastResult::Nothing,
+                2 => MonsterCastResult::KilledTarget,
+                _ => MonsterCastResult::Applied,
+            }
         }
         // target kinds above TGT_FULLPARTY do nothing
-        _ => {}
+        _ => MonsterCastResult::Nothing,
     }
 }
 

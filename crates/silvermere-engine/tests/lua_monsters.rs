@@ -411,6 +411,98 @@ fn a_pack_monster_casts_a_monster_school_spell_no_player_can_have() {
     lua::stop();
 }
 
+/// `m:cast`: a script makes a monster cast, through the stock monster casting and its
+/// `monster_cast` hooks (`c.kind == 'script'`), at a player in its room, on itself, or not
+/// at all; a monster target and a bad spell are errors.
+#[test]
+fn a_script_makes_a_monster_cast_at_a_player_or_itself() {
+    use crate::casting::{KOBOLD, spawn};
+    use silvermere_types::ids::RoomId;
+
+    let mut w = world();
+    w.script_setup = Some(Arc::new(ScriptSetup {
+        sources: vec![(
+            "cast.lua".into(),
+            "KINDS = {}
+             sm.on('monster_cast', function(m, p, spell, c) KINDS[#KINDS + 1] = c.kind end)
+             sm.on('make_cast', function(mon, spell, pid, level)
+               local ok, how = sm.monster(mon):cast(spell, pid and sm.player(pid) or nil, level)
+               return tostring(ok) .. ' ' .. how
+             end)
+             sm.on('bad_cast', function(mon, other)
+               local m = sm.monster(mon)
+               local _, at_monster = pcall(m.cast, m, 25, sm.monster(other))
+               local _, no_spell = pcall(m.cast, m, 4444)
+               local _, too_high = pcall(m.cast, m, 26, nil, 200)
+               return tostring(at_monster) .. '|' .. tostring(no_spell) .. '|' .. tostring(too_high)
+             end)"
+                .into(),
+        )],
+        memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
+        lock: IdLock::default(),
+    }));
+    lua::start(&mut w).expect("the scripts start");
+    let id = druid(&mut w, "Ayla", 5);
+    let kob = spawn(&mut w, KOBOLD, 1);
+    let other = spawn(&mut w, KOBOLD, 2);
+    let cast = |w: &mut World, spell: i64, at: Option<i64>, level: Option<i64>| -> String {
+        let got = lua::fire(w, "make_cast", Tier::Action, |_, lua| {
+            (i64::from(kob.0), spell, at, level).into_lua_multi(lua)
+        });
+        match got.into_iter().next() {
+            Some(Value::String(s)) => s.to_string_lossy(),
+            other => panic!("make_cast gave {other:?}"),
+        }
+    };
+
+    // vine strike at the player: a spell-list cast never fails its roll, but can be
+    // resisted, so over a few tries one lands and the player loses hit points
+    let pid = Some(i64::from(id.0));
+    let mut landed = false;
+    for _ in 0..30 {
+        let p = w.session_mut(id).unwrap().character.as_mut().unwrap();
+        (p.hp, p.maxhp) = (500, 500);
+        let said = cast(&mut w, 25, pid, None);
+        assert!(said == "true applied" || said == "false resisted", "{said}");
+        if said == "true applied" {
+            landed = true;
+            assert!(w.session(id).unwrap().player().unwrap().hp < 500);
+            break;
+        }
+    }
+    assert!(landed, "vine strike never landed");
+    lines(&mut w, id);
+
+    // starlight is the monster's own (its target kind decides; a player given is passed over)
+    assert_eq!(cast(&mut w, 26, None, Some(3)), "true applied");
+    // a single-target spell with nobody: nothing cast
+    assert_eq!(cast(&mut w, 25, None, None), "false nothing");
+    let kinds: Vec<String> = lua::host().unwrap().global("KINDS").unwrap();
+    assert!(kinds.iter().all(|k| k == "script"), "{kinds:?}");
+    assert!(!kinds.is_empty());
+
+    // a player in another room is out of reach
+    w.active_monsters.peek_mut(kob).unwrap().room = RoomId(ROOM + 1);
+    assert_eq!(cast(&mut w, 25, pid, None), "false not here");
+    w.active_monsters.peek_mut(kob).unwrap().room = RoomId(ROOM);
+
+    let got = lua::fire(&mut w, "bad_cast", Tier::Action, |_, lua| {
+        (i64::from(kob.0), i64::from(other.0)).into_lua_multi(lua)
+    });
+    let Some(Value::String(s)) = got.into_iter().next() else {
+        panic!("bad_cast gave nothing")
+    };
+    let s = s.to_string_lossy();
+    assert!(
+        s.contains("casting at another monster isn't possible yet"),
+        "{s}"
+    );
+    assert!(s.contains("m:cast: no spell 4444"), "{s}");
+    assert!(s.contains("the level is 0 to 127, not 200"), "{s}");
+    lua::stop();
+}
+
 const TOAD: &str = "
     sm.define.spell{ id = 'toad_venom', like = 25, name = 'toad venom', short = 'tven',
       magic = 'Mon-0', element = 'poison', duration = 7, minval = 0, maxval = 0,

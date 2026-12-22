@@ -1053,6 +1053,8 @@ pub enum MonsterCastKind {
     Create,
     /// Its death spell, as it dies.
     Death,
+    /// A script's `m:cast`.
+    Script,
 }
 
 impl MonsterCastKind {
@@ -1064,6 +1066,7 @@ impl MonsterCastKind {
             Self::Spells => "spells",
             Self::Create => "create",
             Self::Death => "death",
+            Self::Script => "script",
         }
     }
 }
