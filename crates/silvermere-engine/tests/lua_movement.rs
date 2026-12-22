@@ -221,6 +221,10 @@ const WALK: &str = "
       local ok, why = sm.monster(n):walk(d, { forced = forced == 1, quiet = quiet == 1 })
       return { tostring(ok), tostring(why) }
     end)
+    sm.on('walk_anywhere', function(n, dir)
+      local ok, why = sm.monster(n):walk(dir, { any_area = true })
+      return { tostring(ok), tostring(why) }
+    end)
     sm.on('bad_walk', function(n)
       return { pcall(function() sm.monster(n):walk('sideways') end),
                pcall(function() sm.monster(n):walk('north', 5) end),
@@ -329,6 +333,16 @@ fn a_walk_is_refused_by_the_exit_and_the_room() {
         ("false".into(), "refused".into())
     );
     assert_eq!(where_is(&w, k), y.court);
+    // unless the script says any area will do; the exit's own rules still hold
+    let mut anywhere = |dir: &str| {
+        let r = lua::fire(&mut w, "walk_anywhere", Tier::Action, |_, lua| {
+            (i64::from(k.0), dir).into_lua_multi(lua)
+        });
+        strings(&r)
+    };
+    assert_eq!(anywhere("north"), ["false", "closed"]);
+    assert_eq!(anywhere("east"), ["true", "east"]);
+    assert_eq!(where_is(&w, k), y.stable);
     lua::stop();
 }
 

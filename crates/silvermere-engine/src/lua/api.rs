@@ -871,6 +871,7 @@ impl Host for EngineHost<'_> {
                     forced: arg(lua, &args, 2, op)?,
                     quiet: arg(lua, &args, 3, op)?,
                     followers: arg(lua, &args, 4, op)?,
+                    any_area: arg::<Option<bool>>(lua, &args, 5, op)?.unwrap_or(false),
                 };
                 // the directions, space-separated, tried in order
                 let mut dirs = vec![];
@@ -1192,18 +1193,28 @@ impl Host for EngineHost<'_> {
             "monster_attack" => {
                 let mon = monster_arg(lua, &args, op)?;
                 let target: Option<i64> = arg(lua, &args, 1, op)?;
+                // two wild monsters fight only when the script says so
+                let wild = arg::<Option<bool>>(lua, &args, 2, op)?.unwrap_or(false);
+                let set = if wild {
+                    crate::monsters::owned::set_wild_target
+                } else {
+                    crate::monsters::owned::set_target
+                };
                 match target {
                     None => {
                         crate::monsters::owned::stop(w, mon);
                         true.into_lua_multi(lua)
                     }
                     Some(t) => match i32::try_from(t) {
-                        Ok(t) => crate::monsters::owned::set_target(
-                            w,
-                            mon,
-                            silvermere_types::ids::ActiveMonsterId(t),
-                        )
-                        .into_lua_multi(lua),
+                        Ok(t) => {
+                            let t = silvermere_types::ids::ActiveMonsterId(t);
+                            let ok = set(w, mon, t);
+                            // the kill pays nobody, whichever of the two it is
+                            if ok && arg::<Option<bool>>(lua, &args, 3, op)?.unwrap_or(false) {
+                                crate::monsters::owned::set_unpaid(w, mon, t);
+                            }
+                            ok.into_lua_multi(lua)
+                        }
                         Err(_) => false.into_lua_multi(lua),
                     },
                 }

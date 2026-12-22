@@ -144,7 +144,7 @@ New calls on a monster handle:
 | Call | Does |
 |---|---|
 | `m:owner()` / `m:set_owner(p)` | the owner, or `nil`; `set_owner(nil)` makes it wild again |
-| `m:attack(target)`, `m:stop()` | sets or clears its target, a monster |
+| `m:attack(target)`, `m:stop()` | sets or clears its target, a monster. Two wild monsters only with `{ wild = true }` |
 | `m:set_display_name(name)` | the name shown for it |
 | `m:set_bonus{...}`, `m:bonus()` | its [stat bonuses](#stat-bonuses) |
 | `m:pin()`, `m:unpin()` | keeps it active ([Staying active](#staying-active)) |

@@ -1924,6 +1924,8 @@ pub fn monster_round_on_monster(
             .is_some_and(|t| t.hp <= 0);
         // an owned monster's kill is its owner's
         let owner = crate::monsters::owned::owner_session(world, attacker);
+        // two wild monsters a script set on each other for no experience
+        let unpaid = crate::monsters::owned::is_unpaid(world, attacker, target);
         if dead
             && super::kill_monster::check_kill_monster_with(world, target, owner, Some(attacker))
         {
@@ -1937,14 +1939,16 @@ pub fn monster_round_on_monster(
                 Noise::Always,
                 &Msg::CombatMonVsMon { colour, text },
             );
-            super::kill_monster::distribute_experience(
-                world,
-                owner,
-                res.exp,
-                None,
-                Some(target),
-                key,
-            );
+            if !unpaid {
+                super::kill_monster::distribute_experience(
+                    world,
+                    owner,
+                    res.exp,
+                    None,
+                    Some(target),
+                    key,
+                );
+            }
             kill_autocombat_against_monster(world, target);
             break;
         }

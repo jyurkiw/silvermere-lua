@@ -659,6 +659,216 @@ fn sides_decide_who_may_attack_whom() {
     lua::stop();
 }
 
+// Two wild monsters a script set on each other fight in the combat round, leave the player
+// there alone while they do, and the kill is nobody's.
+#[test]
+fn two_wild_monsters_fight_when_a_script_sets_them() {
+    let mut w = world();
+    scripted(&mut w, FIGHT);
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let (rat, kobold) = (
+        spawn(&mut w, RAT, ARENA, 1),
+        spawn(&mut w, KOBOLD, ARENA, 2),
+    );
+    // enough hit points that neither falls to the first blow
+    for m in [rat, kobold] {
+        let a = w.active_monsters.peek_mut(m).unwrap();
+        (a.hp, a.maxhp) = (300, 300);
+    }
+    assert!(owned::set_wild_target(&mut w, rat, kobold));
+    assert!(owned::set_wild_target(&mut w, kobold, rat));
+    let (exp, hp) = {
+        let p = w.session(k).unwrap().player().unwrap();
+        (p.exp, p.hp)
+    };
+    let mut hurt = std::collections::BTreeSet::new();
+    for _ in 0..500 {
+        for m in [rat, kobold] {
+            refill(&mut w, m);
+        }
+        silvermere_engine::monsters::combat_ai::do_monster_combat(&mut w);
+        for m in [rat, kobold] {
+            if w.active_monsters.peek(m).is_none_or(|a| a.hp < a.maxhp) {
+                hurt.insert(m);
+            }
+        }
+        if !alive(&w, rat) || !alive(&w, kobold) {
+            break;
+        }
+        assert_eq!(w.session(k).unwrap().player().unwrap().hp, hp, "left alone");
+    }
+    assert_eq!(hurt.len(), 2, "blows both ways");
+    assert!(alive(&w, rat) != alive(&w, kobold), "one of them won");
+    assert_eq!(w.session(k).unwrap().player().unwrap().exp, exp, "nobody's");
+    assert!(w.monster_targets.is_empty(), "nothing left set");
+    lua::stop();
+}
+
+// `exp = false`: a kill between the two pays no player, whoever strikes it; without it the
+// players fighting the dead one are paid.
+#[test]
+fn an_unpaid_fight_pays_nobody_either_way() {
+    // (exp = false?, does the monster set on the other kill, or the one hitting back?)
+    for (unpaid, hits_back) in [(false, false), (true, false), (true, true)] {
+        let mut w = world();
+        scripted(
+            &mut w,
+            "
+            sm.on('war', function(p, m, unpaid)
+              for _, o in ipairs(sm.room.monsters(p.map, p.room)) do
+                if o.id ~= m.id then
+                  return m:attack(o, { wild = true, exp = not unpaid })
+                end
+              end
+            end)
+        ",
+        );
+        let k = kang(&mut w, "Kasimir", MessageLevel::High);
+        let (rat, kobold) = (
+            spawn(&mut w, RAT, ARENA, 1),
+            spawn(&mut w, KOBOLD, ARENA, 2),
+        );
+        let set = lua::fire(&mut w, "war", Tier::Action, |h, lua| {
+            (h.player(k)?, h.monster(rat)?, unpaid).into_lua_multi(lua)
+        });
+        assert_eq!(set, [Value::Boolean(true)]);
+        let (killer, victim) = if hits_back {
+            (kobold, rat)
+        } else {
+            (rat, kobold)
+        };
+        w.active_monsters.peek_mut(victim).unwrap().hp = 1;
+        w.active_monsters.peek_mut(victim).unwrap().exp = 100;
+        silvermere_engine::combat::engage_autocombat(
+            &mut w,
+            k,
+            silvermere_engine::combat::AutoTarget::Monster(victim),
+            silvermere_rules::combat::Move::Attack,
+        );
+        let exp = w.session(k).unwrap().player().unwrap().exp;
+        for _ in 0..200 {
+            refill(&mut w, killer);
+            silvermere_engine::combat::attack::monster_round_on_monster(&mut w, killer, victim);
+            if !alive(&w, victim) {
+                break;
+            }
+        }
+        assert!(!alive(&w, victim));
+        let after = w.session(k).unwrap().player().unwrap().exp;
+        assert_eq!(after == exp, unpaid, "{unpaid} {hits_back}");
+        assert!(w.unpaid_fights.is_empty(), "nothing left over");
+        lua::stop();
+    }
+}
+
+// Wild monsters leave each other alone unless a script names two of them with
+// `{ wild = true }`: not by themselves, not when a script tries a plain `m:attack` on every
+// pair, and not beside two that are at war.
+#[test]
+fn ordinary_wild_monsters_never_fight_each_other() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "
+        sm.on('everyone', function(p)
+          local all, set = sm.room.monsters(p.map, p.room), 0
+          for _, a in ipairs(all) do
+            for _, b in ipairs(all) do
+              if a:attack(b) or a:attack(b, {}) or a:attack(b, { wild = false }) then
+                set = set + 1
+              end
+            end
+          end
+          return { #all, set }
+        end)
+        sm.on('war', function(p, m)
+          for _, o in ipairs(sm.room.monsters(p.map, p.room)) do
+            if o.number == m.number and o.id ~= m.id then
+              return m:attack(o, { wild = true }) and o:attack(m, { wild = true })
+            end
+          end
+        end)
+    ",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    // one of every kind in the fixture, evil and good, and a second rat
+    let kinds: Vec<_> = w.monsters.keys().copied().collect();
+    let crowd: Vec<_> = kinds
+        .into_iter()
+        .chain([RAT])
+        .take(12)
+        .zip(1..)
+        .map(|(kind, i)| spawn(&mut w, kind, ARENA, i))
+        .collect();
+    for (&m, evil) in crowd.iter().zip([true, false].into_iter().cycle()) {
+        let a = w.active_monsters.peek_mut(m).unwrap();
+        (a.hp, a.maxhp) = (20_000, 20_000);
+        if evil {
+            a.alignment = silvermere_types::enums::Alignment::ChaoticEvil;
+        }
+    }
+    let rounds = |w: &mut World| {
+        for _ in 0..100 {
+            for &m in &crowd {
+                refill(w, m);
+            }
+            let p = w.session_mut(k).unwrap().character.as_mut().unwrap();
+            (p.hp, p.maxhp) = (20_000, 20_000);
+            silvermere_engine::monsters::combat_ai::do_monster_combat(w);
+        }
+        crowd
+            .iter()
+            .copied()
+            .filter(|&m| w.active_monsters.peek(m).unwrap().hp < 20_000)
+            .collect::<Vec<_>>()
+    };
+    assert!(rounds(&mut w).is_empty(), "left alone by the game");
+
+    let rat = crowd[crowd.len() - 1];
+    let Value::Table(t) = call(&mut w, "everyone", Tier::Action, k, rat) else {
+        panic!()
+    };
+    assert_eq!(t.get::<usize>(1).unwrap(), crowd.len());
+    assert_eq!(t.get::<i64>(2).unwrap(), 0, "a plain attack sets nobody");
+    assert!(w.monster_targets.is_empty());
+    assert!(rounds(&mut w).is_empty(), "nor does anybody fight");
+
+    // two at war: they alone are hurt
+    assert_eq!(
+        call(&mut w, "war", Tier::Action, k, rat),
+        Value::Boolean(true)
+    );
+    let mut hurt = rounds(&mut w);
+    hurt.sort();
+    let mut rats: Vec<_> = w.monster_targets.keys().copied().collect();
+    rats.sort();
+    assert_eq!(rats.len(), 2);
+    assert_eq!(hurt, rats, "nobody else is drawn in");
+    lua::stop();
+}
+
+// `medium_tick` runs once a medium cycle, at a tier that may set targets and walk monsters.
+#[test]
+fn medium_tick_runs_once_a_medium_cycle() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "
+        TICKS, TIER = 0, ''
+        sm.on('medium_tick', function(...)
+          TICKS, TIER = TICKS + 1, sm.tier() .. select('#', ...)
+        end)
+    ",
+    );
+    for _ in 0..3 {
+        w.medium_cycle();
+    }
+    let host = lua::host().unwrap();
+    assert_eq!(host.global::<i64>("TICKS").unwrap(), 3);
+    assert_eq!(host.global::<String>("TIER").unwrap(), "event0");
+    lua::stop();
+}
+
 // A monster someone comes to own is on its owner's side: a fight it was in with another
 // owner's pet ends, both ways.
 #[test]
