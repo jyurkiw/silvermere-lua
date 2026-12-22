@@ -107,7 +107,7 @@ sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, exp = 30, ma
   - **Shops:** `items` are added to the shop's free slots. A changed shop keeps its stock; a new shop (`like`) starts empty.
   - **Text blocks:** `sm.define.text{ replace = n }` replaces a stock block's whole text. `id` makes a new block.
   - **Help:** a topic with the same `words` as a stock topic replaces it.
-  - **Rooms:** `change = { map = m, room = r }` changes a room of the world, by number (room names aren't unique). `id = 'name', map = m` makes a new room (see [New rooms and maps](#new-rooms-and-maps)). The fields are:
+  - **Rooms:** `change = { map = m, room = r }` changes a room of the world, by number (room names aren't unique). It can also change a room another pack defined: name it by number, or by its pack-qualified name, `change = { map = MAP, room = sm.id.room('old_trade_road:warmage_camp', MAP) }`. Put that pack in your `depends`, so it loads first and your change goes over its definition (see [Packs](#packs)). `id = 'name', map = m` makes a new room (see [New rooms and maps](#new-rooms-and-maps)). The fields are:
     - text: `name` (up to 52 characters), `desc` (one paragraph, or a list of up to 7 lines of 70; the lines not given are cleared), `mapfile` (up to 12 characters);
     - `exits`: `{ west = 'road_2', east = { map = 1, room = 47 }, north = false }`, below;
     - kind: `room_type` (`Normal`, `Shop`, `Arena`, `Lair`, `Hotel`, `Colliseum`, `Jail`, `Library`), `flags`, `light`, `shopnum`, `ganghouse` (`None`, `Red`, ... `Black`);

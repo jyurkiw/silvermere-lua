@@ -1706,11 +1706,21 @@ impl Collector {
                 ) else {
                     return Err(err(w, "`change` is { map = m, room = r }"));
                 };
-                if !self.0.borrow().stock.has_room(map, room) {
+                // a stock room, or one an earlier script defined (another pack's, which this
+                // pack depends on so it loads first): the change applies over its definition
+                let st = self.0.borrow();
+                let defined = st
+                    .defs
+                    .rooms
+                    .iter()
+                    .any(|r| r.new && r.map == map && r.room == room);
+                if !st.stock.has_room(map, room) && !defined {
                     return Err(err(
                         w,
                         format!(
-                            "change = {{ map = {map}, room = {room} }}: the world has no such room"
+                            "change = {{ map = {map}, room = {room} }}: the world has no such room, \
+                             and no script has defined it yet (if another pack defines it, put \
+                             that pack in this one's `depends` so it loads first)"
                         ),
                     ));
                 }
