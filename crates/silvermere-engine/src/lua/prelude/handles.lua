@@ -1,0 +1,72 @@
+-- The handles scripts hold: players, monsters, spells and items. A handle keeps only its id
+-- (or number); its fields are read from the world at each access. Their methods are in
+-- player.lua, monster.lua and pets.lua.
+local op, P = ...
+local rawget, setmetatable, tostring, type, error = rawget, setmetatable, tostring, type, error
+
+local Player = {}
+local player_mt = {
+  __index = function(t, k)
+    local m = Player[k]
+    if m ~= nil then return m end
+    return op('player_get', rawget(t, 'id'), k)
+  end,
+  __newindex = function() error('player fields are read-only; use the methods', 2) end,
+  __eq = function(a, b) return rawget(a, 'id') == rawget(b, 'id') end,
+  __tostring = function(t) return 'player ' .. tostring(rawget(t, 'id')) end,
+}
+local function player(id) return setmetatable({ id = id }, player_mt) end
+sm.player = player
+P.Player, P.player_mt, P.player = Player, player_mt, player
+
+local Monster = {}
+local monster_mt = {
+  __index = function(t, k)
+    local m = Monster[k]
+    if m ~= nil then return m end
+    return op('monster_get', rawget(t, 'id'), k)
+  end,
+  __newindex = function() error('monster fields are read-only; use the methods', 2) end,
+  __eq = function(a, b) return rawget(a, 'id') == rawget(b, 'id') end,
+  __tostring = function(t) return 'monster ' .. tostring(rawget(t, 'id')) end,
+}
+local function monster(id) return setmetatable({ id = id }, monster_mt) end
+sm.monster = monster
+P.Monster, P.monster_mt, P.monster = Monster, monster_mt, monster
+
+local Spell = {}
+local spell_mt = {
+  __index = function(t, k)
+    local m = Spell[k]
+    if m ~= nil then return m end
+    return op('spell_get', rawget(t, 'number'), k)
+  end,
+  __newindex = function() error('spell fields are read-only', 2) end,
+}
+function sm.spell(n)
+  if type(n) ~= 'number' then error('sm.spell(number)', 2) end
+  return setmetatable({ number = n }, spell_mt)
+end
+
+local Item = {}
+local item_mt = {
+  __index = function(t, k)
+    local m = Item[k]
+    if m ~= nil then return m end
+    return op('item_get', rawget(t, 'number'), k)
+  end,
+  __newindex = function() error('item fields are read-only', 2) end,
+  __eq = function(a, b) return rawget(a, 'number') == rawget(b, 'number') end,
+  __tostring = function(t) return 'item ' .. tostring(rawget(t, 'number')) end,
+}
+function sm.item(n)
+  if type(n) ~= 'number' then error('sm.item(number)', 2) end
+  return setmetatable({ number = n }, item_mt)
+end
+function Item.has_tag(it, tag) return op('item_has_tag', rawget(it, 'number'), tag) end
+
+function sm.players()
+  local out = {}
+  for i, id in ipairs(op('players')) do out[i] = player(id) end
+  return out
+end
