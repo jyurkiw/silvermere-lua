@@ -496,7 +496,7 @@ fn tier_needed(op: &str) -> Tier {
         "player_damage" | "end_player_spell" => Tier::Action,
         "give_item" | "give_coins" | "take_item" | "drop_item" | "add_exp" => Tier::Action,
         "monster_heal" | "monster_walk" | "player_walk" | "player_heal" | "add_mana" | "spend_mana"
-        | "monster_add_spell" => Tier::Action,
+        | "monster_add_spell" | "monster_cast" => Tier::Action,
         "damage" | "extra_blow" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
@@ -886,6 +886,71 @@ impl Host for EngineHost<'_> {
                     Ok(d) => (true, direction_name(d)).into_lua_multi(lua),
                     Err(why) => (false, why.word()).into_lua_multi(lua),
                 }
+            }
+            // m:cast: as a cast from the monster's spell list (`cast_by_number`), with the
+            // `monster_cast` hooks seeing c.kind == 'script'
+            "monster_cast" => {
+                let n = monster_arg(lua, &args, op)?;
+                let spell: i64 = arg(lua, &args, 1, op)?;
+                let level: Option<i64> = arg(lua, &args, 2, op)?;
+                let target: Option<i64> = arg(lua, &args, 3, op)?;
+                let Some(spell) = i16::try_from(spell)
+                    .ok()
+                    .map(silvermere_types::ids::SpellNo)
+                    .filter(|s| w.spells.contains_key(s))
+                else {
+                    return Err(silvermere_script::mlua::Error::runtime(format!(
+                        "m:cast: no spell {spell}"
+                    )));
+                };
+                let Some(m) = w.active_monsters.peek(n) else {
+                    return (false, "gone").into_lua_multi(lua);
+                };
+                let here = (m.map, m.room);
+                let level = match level {
+                    // a spell slot's level: 0 to 127
+                    Some(l) if (0..=127).contains(&l) => l as u8,
+                    Some(l) => {
+                        return Err(silvermere_script::mlua::Error::runtime(format!(
+                            "m:cast: the level is 0 to 127, not {l}"
+                        )));
+                    }
+                    None => w
+                        .monsters
+                        .get(&m.knownnum)
+                        .map_or(0, |k| k.level.min(127) as u8),
+                };
+                let target = match target {
+                    None => None,
+                    Some(id) => {
+                        let id = SessionId(u16::try_from(id).unwrap_or(0));
+                        let there = w
+                            .session(id)
+                            .filter(|_| w.is_in_game(id))
+                            .and_then(|s| s.player())
+                            .map(|p| (p.map, p.room));
+                        if there != Some(here) {
+                            return (false, "not here").into_lua_multi(lua);
+                        }
+                        Some(id)
+                    }
+                };
+                let r = crate::monsters::cast::cast_by_number(
+                    w,
+                    n,
+                    spell,
+                    level,
+                    target,
+                    super::combat::MonsterCastKind::Script,
+                );
+                use crate::monsters::cast::MonsterCastResult as R;
+                let off = matches!(r, R::Applied | R::KilledTarget);
+                let word = if r == R::KilledTarget {
+                    "killed"
+                } else {
+                    r.word()
+                };
+                (off, word).into_lua_multi(lua)
             }
             "monster_heal" => {
                 let n = monster_arg(lua, &args, op)?;
