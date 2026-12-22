@@ -31,6 +31,7 @@ mod plus_e2e;
 mod queued_characters;
 mod reload;
 mod rlogin_e2e;
+mod script_room_restart;
 mod serve_in_process;
 mod shutdown;
 mod shutdown_barrier;

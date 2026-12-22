@@ -55,6 +55,7 @@ async fn read_snapshot(db: &Db) -> anyhow::Result<WorldSnapshot> {
             .into_iter()
             .map(|row| row.character)
             .collect(),
+        scripted: Default::default(),
     })
 }
 
