@@ -54,7 +54,7 @@ also stops the server's start, naming the file.
   | Tier | Budget | Used by |
   |---|---|---|
   | Blow | 10,000 | `fighter`, `blow`, `hit_roll`, `crit_roll`, `damage_roll`, `dodge_roll`, `monster_choice` |
-  | Action | 100,000 | commands, `can_use`, `learns_power`, `keeps_combat`, `round_order`, `monster_may_attack`, `counter`, `cast`, `swing` |
+  | Action | 100,000 | commands, `can_use`, `learns_power`, `keeps_combat`, `round_order`, `monster_may_attack`, `before_attack`, `counter`, `cast`, `swing` |
   | Event | 1,000,000 | `round_tick`, `medium_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `level_changed`, `rested`, `lua` clauses |
   | Load | 10,000,000 | loading a file |
 
@@ -381,6 +381,7 @@ With no such file, `https://github.com/jyurkiw/silvermere-modules` is searched. 
 | `medium_tick` | none: every medium cycle (3 seconds, `secmed`), the beat wild monsters wander on. It runs after the players' updates and before the monsters' | — |
 | `equip_changed` | player | — |
 | `can_use` | player, item number, `"wear"` or `"wield"` | `false` refuses with the stock line; a string refuses with that line |
+| `before_attack` | player, monster, `"attack"` or `"cast"` | a monster takes the attack in its place; `false` or a string refuses (under [`cast` and `swing`](#changing-a-round-cast-and-swing)) |
 | `fighter` | attacker, defender, `a`, `d`, move | change `a` and `d` in place (below) |
 | `blow` | attacker, defender, `b`, move | set `b.damage` to change a hit's damage. A hit brought to 0 becomes one the armour stopped |
 | `hit_roll` | attacker, defender, `r` | change `r` in place: the hit roll ([roll hooks](#roll-hooks)) |
@@ -491,6 +492,11 @@ These two hooks change the round the game makes. They don't replace it.
   - `r.damage`: the hit points a monster target lost; `r.killed`: whether the target died (its handle can't be read then); `r.auto`: an auto-combat cast.
   - `r.rolled`: the strength a cast at one monster rolled, before the monster's resistance, the caster's spell damage bonus and the monster's hit points cut it (0 for any other cast, and for a failure or a resist).
 - **`swing`** fires before each weapon blow of a player's auto-combat round at a monster. Returning `false` ends the round there, with its energy spent: a script makes blows of its own (`p:extra_blow`) and returns `false` to have them be the round.
+- **`before_attack(player, monster, how)`** fires as a player starts an attack on a monster: `how` is `"attack"` (ATTACK and its kinds, when typed) or `"cast"` (a spell typed at the monster that starts a fight). It isn't asked again each round.
+  - A **monster** returned takes the attack, with the game's own "moves to protect" line; both monsters come after the player. It must be a wild monster in the same room; any other answer is ignored, and logged.
+  - `false` refuses the attack, and a string refuses it with that line. Any refusal wins; otherwise the first monster named takes it.
+  - It runs just after the game's own guards (a monster's `Guarded` ability), so for a monster whose guard has stepped in, `monster` is the guard.
+  - Spells that hit the room, and attacks by pets and other monsters, don't ask.
 
 The War Mage's Spellstrike is a `cast` hook: it prices the cast from `c.blow_energy`, moves the speed bonus to the cast chance and sets `c.then_melee`. The Armsman's Sweep is a `swing` hook on blow 1.
 

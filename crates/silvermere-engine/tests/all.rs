@@ -66,6 +66,7 @@ mod lua_combat;
 mod lua_commands;
 mod lua_events;
 mod lua_exits;
+mod lua_guards;
 mod lua_host;
 mod lua_items;
 mod lua_kai;

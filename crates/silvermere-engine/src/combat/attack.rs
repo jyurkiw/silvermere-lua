@@ -155,6 +155,32 @@ fn user_can_hit_monster(world: &World, id: SessionId, monnum: ActiveMonsterId) -
         .is_some_and(|w| item_ability(w, Ability::ReqToHit) == req)
 }
 
+/// Monster `guard` steps in for `mon` against the player, as a script asked: both follow the
+/// player, as a stock guard and the monster it guards do. Their names, the guard's first.
+pub(crate) fn step_in(
+    world: &mut World,
+    id: SessionId,
+    mon: ActiveMonsterId,
+    guard: ActiveMonsterId,
+) -> (String, String) {
+    let name = player(world, id)
+        .map(|p| p.firstname.clone())
+        .unwrap_or_default();
+    for n in [mon, guard] {
+        world
+            .active_monsters
+            .set_quietly(n, |m| m.following = name.clone());
+    }
+    let of = |n| {
+        world
+            .active_monsters
+            .peek(n)
+            .map(|m| m.name.clone())
+            .unwrap_or_default()
+    };
+    (of(guard), of(mon))
+}
+
 /// The "Magical" total and the "Guarded by Monster" number of a known monster's slots.
 fn magic_and_guard(world: &World, monnum: ActiveMonsterId) -> (i32, i32) {
     let Some(kmon) = monster(world, monnum).and_then(|m| world.monsters.get(&m.knownnum)) else {
@@ -427,6 +453,26 @@ fn user_attacks_monster(
                     },
                 );
                 magreq = magic_and_guard(world, g).0;
+            }
+        }
+        // a script's say: another monster steps in, or the attack is refused
+        if crate::lua::has_hooks("before_attack") {
+            match crate::lua::before_attack(world, id, monnum, "attack") {
+                crate::lua::AttackAnswer::Same => {}
+                crate::lua::AttackAnswer::Refused => return None,
+                crate::lua::AttackAnswer::Moved(g) => {
+                    let (gname, protname) = step_in(world, id, monnum, g);
+                    monnum = g;
+                    tell_user(
+                        world,
+                        id,
+                        Msg::CombatProtects {
+                            mon: gname,
+                            who: protname,
+                        },
+                    );
+                    magreq = magic_and_guard(world, g).0;
+                }
             }
         }
         // the monster attacked fetched again: the cache's last-used slot is its
