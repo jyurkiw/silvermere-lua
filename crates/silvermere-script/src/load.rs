@@ -1,7 +1,8 @@
 //! Loading a directory of scripts.
 //!
 //! Every `*.lua` file under the directory (dot files and dot directories skipped) runs once,
-//! in order of its path, each under the load budget. A file can pull another in first with
+//! in order of its path (a pack's files after the packs it depends on: [`script_files`]),
+//! each under the load budget. A file can pull another in first with
 //! `sm.require("classes.common")` (dots for slashes, no extension); it runs once and
 //! `sm.require` returns what it returned (or `true`), the same value every later time. A
 //! file that fails is reported and the rest still run, so `scripts check` lists every
@@ -49,7 +50,10 @@ pub struct DirError {
     pub source: std::io::Error,
 }
 
-/// The `*.lua` files under `dir`, as sorted relative paths with `/` separators.
+/// The `*.lua` files under `dir`, in load order, as relative paths with `/` separators:
+/// by path, except that the packs' files run pack by pack in the packs' load order
+/// ([`crate::read_packs`]), so a pack runs after the packs it depends on. Loose scripts keep
+/// their places. Packs that can't be read stay in path order; the start refuses them anyway.
 pub fn script_files(dir: &Path) -> Result<Vec<String>, DirError> {
     let mut out = Vec::new();
     walk(dir, dir, &mut out).map_err(|source| DirError {
@@ -57,7 +61,28 @@ pub fn script_files(dir: &Path) -> Result<Vec<String>, DirError> {
         source,
     })?;
     out.sort();
+    if let Ok(packs) = crate::read_packs(dir) {
+        let names: Vec<&str> = packs.iter().map(|p| p.name.as_str()).collect();
+        in_pack_order(&mut out, &names);
+    }
     Ok(out)
+}
+
+/// Puts the pack files among `files` (sorted by path) in the order of `packs`, each pack's
+/// own files still by path, in the places pack files held; other files don't move.
+fn in_pack_order(files: &mut [String], packs: &[&str]) {
+    let rank = |f: &str| {
+        crate::pack::pack_of(f).map(|p| packs.iter().position(|n| *n == p).unwrap_or(usize::MAX))
+    };
+    let slots: Vec<usize> = (0..files.len())
+        .filter(|&i| rank(&files[i]).is_some())
+        .collect();
+    let mut pack_files: Vec<String> = slots.iter().map(|&i| files[i].clone()).collect();
+    // stable: a pack's files keep their path order
+    pack_files.sort_by_key(|f| rank(f));
+    for (slot, f) in slots.into_iter().zip(pack_files) {
+        files[slot] = f;
+    }
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {

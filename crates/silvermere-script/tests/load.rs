@@ -151,6 +151,47 @@ fn a_directory_loads_its_lua_files_and_skips_the_rest() {
 }
 
 #[test]
+fn a_packs_files_run_after_the_packs_it_depends_on() {
+    let dir = TempDir::new("pack-order");
+    let manifest = |name: &str, depends: &str| {
+        format!(
+            "name = \"{name}\"\nversion = \"0.1.0\"\nrequires = \">=1\"\ndepends = [{depends}]\n"
+        )
+    };
+    dir.write(
+        "packs/old_forde/pack.toml",
+        &manifest("old_forde", "\"warlock\""),
+    );
+    dir.write("packs/old_forde/a.lua", "table.insert(seen, 'old_forde/a')");
+    dir.write("packs/old_forde/b.lua", "table.insert(seen, 'old_forde/b')");
+    dir.write("packs/warlock/pack.toml", &manifest("warlock", ""));
+    dir.write(
+        "packs/warlock/shop.lua",
+        "table.insert(seen, 'warlock/shop')",
+    );
+    // loose scripts keep their places around the packs
+    dir.write("init.lua", "seen = { 'init' }");
+    dir.write("zz.lua", "table.insert(seen, 'zz')");
+    assert_eq!(
+        script_files(&dir.0).unwrap(),
+        vec![
+            "init.lua",
+            "packs/warlock/shop.lua",
+            "packs/old_forde/a.lua",
+            "packs/old_forde/b.lua",
+            "zz.lua"
+        ]
+    );
+    let vm = vm();
+    load_dir(&vm, &dir.0, &mut rng()).unwrap().unwrap();
+    let seen: Vec<String> = vm.lua().globals().get("seen").unwrap();
+    assert_eq!(
+        seen,
+        ["init", "warlock/shop", "old_forde/a", "old_forde/b", "zz"]
+    );
+}
+
+#[test]
 fn a_missing_directory_is_an_error() {
     let vm = vm();
     let missing = std::env::temp_dir().join("silvermere-script-no-such-dir");
