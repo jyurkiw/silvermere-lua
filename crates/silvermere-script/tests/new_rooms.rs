@@ -287,6 +287,72 @@ fn new_rooms_and_exits_are_checked() {
     assert!(error("sm.id.room('r')").contains("bad argument"));
 }
 
+/// The definitions after `sources` run in the order given (the packs' load order).
+fn run_sources(sources: &[(&str, &str)]) -> Result<Definitions, String> {
+    let vm = vm();
+    let col = install(vm.lua(), IdLock::default(), stock()).unwrap();
+    let sources: Vec<(String, String)> = sources
+        .iter()
+        .map(|(p, t)| (p.to_string(), t.to_string()))
+        .collect();
+    load_sources(&vm, &sources, &mut rng()).map_err(|e| e.to_string())?;
+    col.finish().map(|(d, _)| d).map_err(|e| e.join("\n"))
+}
+
+const CAMP: &str = "
+    local MAP = sm.id.map('road')
+    sm.define.room{ id = 'warmage_camp', map = MAP, name = 'A Hidden Camp',
+      desc = 'Tents crowd a clearing.', exits = { east = { map = 1, room = 47 } } }
+";
+const OLD_FORDE: &str = "
+    local MAP = sm.id.map('old_trade_road:road')
+    sm.define.room{ change = { map = MAP, room = sm.id.room('old_trade_road:warmage_camp', MAP) },
+      name = \"Old Forde's Shop\", room_type = 'Shop' }
+";
+
+#[test]
+fn a_pack_can_change_a_room_a_pack_it_depends_on_defined() {
+    let d = run_sources(&[
+        ("packs/old_trade_road/camp.lua", CAMP),
+        ("packs/old_forde/shop.lua", OLD_FORDE),
+    ])
+    .unwrap();
+    let mut rooms = world_rooms();
+    d.apply(WorldRecords {
+        classes: &mut Vec::new(),
+        items: &mut Vec::new(),
+        shops: &mut Vec::new(),
+        spells: &mut Vec::new(),
+        text_blocks: &mut Vec::new(),
+        messages: &mut Vec::new(),
+        rooms: &mut rooms,
+        monsters: &mut Vec::new(),
+    })
+    .unwrap();
+    let camp = room(&rooms, 18, 1);
+    // the change goes over the definition; what it doesn't name stays
+    assert_eq!(camp.name, "Old Forde's Shop");
+    assert_eq!(camp.room_type, RoomType::Shop);
+    assert_eq!(camp.desc[0], "Tents crowd a clearing.");
+    let east = camp.exits[2];
+    assert_eq!(
+        (east.kind, east.target, east.par1),
+        (ExitType::MapChange, RoomId(47), 1)
+    );
+}
+
+#[test]
+fn changing_a_room_no_script_has_defined_yet_says_to_depend_on_its_pack() {
+    // old_forde first: what happens when its pack.toml doesn't depend on old_trade_road
+    let e = run_sources(&[
+        ("packs/old_forde/shop.lua", OLD_FORDE),
+        ("packs/old_trade_road/camp.lua", CAMP),
+    ])
+    .unwrap_err();
+    assert!(e.contains("no script has defined it yet"), "{e}");
+    assert!(e.contains("this one's `depends`"), "{e}");
+}
+
 #[test]
 fn the_lock_file_reads_rooms_as_map_and_room() {
     let lock = IdLock::parse("room road:gate = 18/1\nmap road:road = 18\n").unwrap();
