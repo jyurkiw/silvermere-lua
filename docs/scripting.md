@@ -38,7 +38,7 @@ also stops the server's start, naming the file.
 
 ## How scripts run
 
-- **Load:** every `*.lua` file under `scripts.dir` runs once, in path order.
+- **Load:** every `*.lua` file under `scripts.dir` runs once, in path order, except that a pack's files run after those of every pack in its `depends` (see [Packs](#packs)).
   - `sm.require('lib.tables')` runs another file first and returns what it returned, as Lua's `require` does.
   - The scripts run twice: once to collect definitions, applied to the world before it loads, and once in the game, where the hooks they register are kept. `sm.define.*` is a no-op in the game, and the hook functions are no-ops while collecting definitions, so one file does both.
 - **Sandbox:**
@@ -301,7 +301,8 @@ per_level_pct = 4
 - **Its settings:** `sm.settings()` returns the calling pack's `[settings]` as a Lua table: strings, numbers, booleans, lists (arrays) and tables, with dates as text. A sysop changes a pack's numbers there without touching its scripts. Each call returns a fresh copy, so changing it changes nothing. It works at load time and in hooks. A loose script gets an empty table. `sm.settings('armsman')` reads another pack's settings. The settings are read at start, with the scripts, so a change takes a restart (or a script reload).
 - **Its own names:** `sm.id.item('throwing_axe')` in a file of the `armsman-weapons` pack is `armsman-weapons:throwing_axe` in `ids.lock`. Two packs can each name a record the same. A pack names another's record in full: `sm.id.item('armsman-weapons:mjolnir')`. A script's pack is the folder it's in, worked out at each call, so a hook that names a record during play gets its own pack too.
 - **Moving a loose script into a pack** keeps its numbers. The first time a pack asks for a name the lock only has bare (`class armsman = 21`), the pack takes it over (`class armsman:armsman = 21`), so characters keep their class and items. A bare name a loose script still uses stays with it.
-- **The checks:** before any script runs, at start and in `scripts check`, each folder under `scripts/packs/` must have a `pack.toml` whose `name` is the folder. `requires` must include this build's script API version (1), and every pack in `depends` must be installed. Any problem stops the start, naming the pack.
+- **The checks:** before any script runs, at start and in `scripts check`, each folder under `scripts/packs/` must have a `pack.toml` whose `name` is the folder. `requires` must include this build's script API version (1), and every pack in `depends` must be installed. Packs can't depend on each other in a cycle. Any problem stops the start, naming the pack.
+- **Load order:** a pack's scripts run after the scripts of every pack in its `depends`, so a pack that changes a room or shop another pack defined runs after it, and its change wins. Packs with no dependency between them run in name order. Within a pack, files run in path order. Loose scripts outside `packs/` keep their place in path order.
 - `scripts check` lists the packs it loaded, with their versions. It also warns about each pack edited since `scripts install` or `scripts update` wrote it (its files no longer match the checksum in `scripts/packs.lock`), and each pack the lock lists with no folder. The server's start logs the same warnings. Neither stops for them: an edit can be deliberate, but `scripts update` replaces it.
 
 #### Installing packs

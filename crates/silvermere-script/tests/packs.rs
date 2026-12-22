@@ -259,10 +259,42 @@ fn installed_packs_are_read_in_order() {
         .pack("armsman", Some(&manifest("armsman", ">=1", "\"weapons\"")));
     let packs = read_packs(d.path()).unwrap();
     let names: Vec<&str> = packs.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["armsman", "weapons"]);
+    // armsman depends on weapons, so it loads after it though it sorts first
+    assert_eq!(names, ["weapons", "armsman"]);
     // no packs folder at all is no packs
     let none = std::env::temp_dir().join("sm-packs-none-here");
     assert_eq!(read_packs(&none).unwrap(), vec![]);
+}
+
+#[test]
+fn packs_load_after_what_they_depend_on_and_otherwise_by_name() {
+    let d = TempDir::new("order");
+    // the silvermere-modules case: o... changes what w... defined, so w... goes first
+    d.pack(
+        "old_forde",
+        Some(&manifest("old_forde", ">=1", "\"warlock\", \"zone\"")),
+    )
+    .pack("warlock", Some(&manifest("warlock", ">=1", "\"base\"")))
+    .pack("zone", Some(&manifest("zone", ">=1", "")))
+    .pack("base", Some(&manifest("base", ">=1", "")))
+    .pack("apart", Some(&manifest("apart", ">=1", "")));
+    let packs = read_packs(d.path()).unwrap();
+    let names: Vec<&str> = packs.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["apart", "base", "warlock", "zone", "old_forde"]);
+}
+
+#[test]
+fn a_depends_cycle_is_refused_naming_it() {
+    let d = TempDir::new("cycle");
+    d.pack("a", Some(&manifest("a", ">=1", "\"b\"")))
+        .pack("b", Some(&manifest("b", ">=1", "\"c\"")))
+        .pack("c", Some(&manifest("c", ">=1", "\"a\"")))
+        .pack("fine", Some(&manifest("fine", ">=1", "")));
+    let problems = read_packs(d.path()).unwrap_err().join("\n");
+    assert!(
+        problems.contains("packs depend on each other (a -> b -> c -> a)"),
+        "{problems}"
+    );
 }
 
 #[test]

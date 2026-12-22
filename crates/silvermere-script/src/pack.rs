@@ -570,7 +570,8 @@ impl Manifest {
 
 /// Reads every pack under `<dir>/packs/` and checks it can run here: each folder has a
 /// `pack.toml` naming the folder, works with [`API_VERSION`], and finds the packs it
-/// depends on installed. Returns the manifests by name, or every problem found. No
+/// depends on installed, with no `depends` cycle. Returns the manifests in load order
+/// (each after the packs it depends on, otherwise by name), or every problem found. No
 /// `packs` folder is no packs.
 pub fn read_packs(dir: &Path) -> Result<Vec<Manifest>, Vec<String>> {
     let root = dir.join(PACKS_DIR);
@@ -624,12 +625,87 @@ pub fn read_packs(dir: &Path) -> Result<Vec<Manifest>, Vec<String>> {
             }
         }
     }
-    packs.sort_by(|a, b| a.name.cmp(&b.name));
+    let packs = match dependency_order(packs) {
+        Ok(p) => p,
+        Err(cycle) => {
+            problems.push(cycle);
+            Vec::new()
+        }
+    };
     problems.sort();
     if problems.is_empty() {
         Ok(packs)
     } else {
         Err(problems)
+    }
+}
+
+/// `packs` in load order: each after every pack in its `depends`, so a pack that changes
+/// what another defined runs after it. Packs with no dependency between them stay in name
+/// order. A `depends` naming a pack that isn't there is skipped ([`read_packs`] reports it).
+/// A cycle is an error naming it.
+fn dependency_order(mut packs: Vec<Manifest>) -> Result<Vec<Manifest>, String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    packs.sort_by(|a, b| a.name.cmp(&b.name));
+    let installed: BTreeSet<String> = packs.iter().map(|p| p.name.clone()).collect();
+    // each pack's dependencies still to place
+    let mut waiting: BTreeMap<String, BTreeSet<String>> = packs
+        .iter()
+        .map(|p| {
+            let deps = p
+                .depends
+                .iter()
+                .map(|d| d.name().to_string())
+                .filter(|d| installed.contains(d) && *d != p.name)
+                .collect();
+            (p.name.clone(), deps)
+        })
+        .collect();
+    let mut order: Vec<String> = Vec::with_capacity(packs.len());
+    // the first pack (by name) with nothing left to wait for, each time: a stable order
+    while let Some(next) = waiting
+        .iter()
+        .find(|(_, deps)| deps.is_empty())
+        .map(|(name, _)| name.clone())
+    {
+        waiting.remove(&next);
+        for deps in waiting.values_mut() {
+            deps.remove(&next);
+        }
+        order.push(next);
+    }
+    if !waiting.is_empty() {
+        return Err(cycle_problem(&waiting));
+    }
+    let mut by_name: BTreeMap<String, Manifest> =
+        packs.into_iter().map(|p| (p.name.clone(), p)).collect();
+    Ok(order.iter().filter_map(|n| by_name.remove(n)).collect())
+}
+
+/// The problem for packs left waiting on each other: one cycle among them, spelled out
+/// (`a -> b -> a`), so the sysop sees which `depends` to break.
+fn cycle_problem(
+    waiting: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+) -> String {
+    // every pack left waits on another left, so following the first dependency of each
+    // must come back to a pack already on the path
+    let start = waiting.keys().next().expect("a cycle has packs");
+    let mut path: Vec<&String> = vec![start];
+    loop {
+        let last = path[path.len() - 1];
+        let next = waiting[last]
+            .iter()
+            .next()
+            .expect("a pack left waiting has a dependency left");
+        if let Some(i) = path.iter().position(|p| *p == next) {
+            let mut cycle: Vec<&str> = path[i..].iter().map(|s| s.as_str()).collect();
+            cycle.push(next);
+            return format!(
+                "{PACKS_DIR}/{next}: packs depend on each other ({}), so none of them can load first",
+                cycle.join(" -> ")
+            );
+        }
+        path.push(next);
     }
 }
 
