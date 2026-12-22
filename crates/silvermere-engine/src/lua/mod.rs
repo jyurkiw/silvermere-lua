@@ -262,11 +262,15 @@ pub fn start(world: &mut World) -> Result<(), String> {
     names.applied = true;
     let collector = silvermere_script::define::install(lua, setup.lock.clone(), names)
         .map_err(|e| e.to_string())?;
-    let prelude: Table = lua
-        .load(api::PRELUDE)
-        .set_name("=silvermere.prelude")
-        .call(vm.op_entry())
-        .map_err(|e| e.to_string())?;
+    // the prelude's files share `prelude` (their `P`); named `=silvermere.prelude.<file>`,
+    // not `@...`, so the pack lookups look past them to the script that called
+    let prelude: Table = lua.create_table().map_err(|e| e.to_string())?;
+    for (name, source) in api::PRELUDE {
+        lua.load(source)
+            .set_name(format!("=silvermere.prelude.{name}"))
+            .call::<()>((vm.op_entry(), prelude.clone()))
+            .map_err(|e| format!("prelude/{name}.lua: {e}"))?;
+    }
     let hooks: Table = prelude.get("hooks").map_err(|e| e.to_string())?;
     let player_ctor: Function = prelude.get("player").map_err(|e| e.to_string())?;
     let monster_ctor: Function = prelude.get("monster").map_err(|e| e.to_string())?;
