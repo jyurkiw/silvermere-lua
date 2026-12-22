@@ -452,6 +452,55 @@ fn stock_shops_get_items_added_and_new_shops_start_empty() {
 }
 
 #[test]
+fn a_shop_change_removes_items_and_later_changes_go_over_earlier_ones() {
+    let mut w = world();
+    let held = |w: &World| -> Vec<i32> {
+        let shop = w.shops.iter().find(|s| s.number == ShopNo(5)).unwrap();
+        shop.stock
+            .iter()
+            .filter(|s| s.item.0 != 0)
+            .map(|s| s.item.0)
+            .collect()
+    };
+    let (d, _) = define(
+        &w,
+        IdLock::default(),
+        r#"
+        sm.define.item{ id = "spike", like = 68 }
+        -- one change swaps: 68 goes out first, then the new items go in
+        sm.define.shop{ change = 5, remove = { 68 }, items = { 87, sm.id.item("spike") } }
+        -- a later change (a pack that depends on this one) takes out what it added
+        sm.define.shop{ change = 5, remove = { sm.id.item("spike") } }"#,
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    assert_eq!(held(&w), vec![87]);
+
+    // taking out what the shop doesn't sell is an error at apply, naming both
+    let mut w = world();
+    let (d, _) = define(
+        &w,
+        IdLock::default(),
+        "sm.define.shop{ change = 5, remove = { 87 } }",
+    )
+    .unwrap();
+    let e = apply(&mut w, &d).unwrap_err().join("\n");
+    assert!(
+        e.contains("shop 5: remove 87: the shop doesn't sell it"),
+        "{e}"
+    );
+
+    // a new shop has nothing to take out
+    let e = define(
+        &w,
+        IdLock::default(),
+        r#"sm.define.shop{ id = "x", like = 5, remove = { 68 } }"#,
+    )
+    .unwrap_err();
+    assert!(e.contains("`remove` is for a change"), "{e}");
+}
+
+#[test]
 fn a_stock_text_block_can_be_replaced() {
     let mut w = world();
     let (d, _) = define(
