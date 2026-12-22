@@ -2558,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "silvermere-script"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "mlua",
  "proptest",
@@ -2649,7 +2649,7 @@ dependencies = [
 
 [[package]]
 name = "silvermere_rng_guard"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "rand 0.10.3",
  "silvermere-rules",
