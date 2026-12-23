@@ -52,6 +52,16 @@ pub fn is_owned(world: &World, n: ActiveMonsterId) -> bool {
     world.owners.contains_key(&n)
 }
 
+/// Whether a player may cast a helpful spell on monster `n`: any pet, and a wild monster of a
+/// kind that says so (`friendly_spells`).
+pub fn takes_friendly_spells(world: &World, n: ActiveMonsterId) -> bool {
+    is_owned(world, n)
+        || world
+            .active_monsters
+            .peek(n)
+            .is_some_and(|m| world.friendly_kinds.contains(&m.knownnum))
+}
+
 /// The session of monster `n`'s owner, when the owner is in the game.
 pub fn owner_session(world: &World, n: ActiveMonsterId) -> Option<SessionId> {
     let userid = world.owners.get(&n)?;

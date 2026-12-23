@@ -284,6 +284,8 @@ pub struct MonsterDef {
     pub group: i16,
     pub grouprole: GroupRole,
     pub maxfollow: u8,
+    /// Players may cast helpful spells on it, as on a pet ([`Definitions::friendly_kinds`]).
+    pub friendly_spells: bool,
 }
 
 /// One of a defined monster's attacks: a normal (weapon) attack.
@@ -1841,6 +1843,7 @@ impl Collector {
             group,
             grouprole,
             maxfollow,
+            friendly_spells: opt(t, w, "friendly_spells")?.unwrap_or(false),
         };
         self.tags(t, w, Kind::Monster, number)?;
         self.note(Record::Numbered(Kind::Monster, def.number), true);
@@ -2586,6 +2589,15 @@ pub struct WorldRecords<'a> {
 }
 
 impl Definitions {
+    /// The new monster kinds players may cast helpful spells on (`friendly_spells = true`).
+    pub fn friendly_kinds(&self) -> BTreeSet<MonsterNo> {
+        self.monsters
+            .iter()
+            .filter(|m| m.friendly_spells)
+            .map(|m| MonsterNo(m.number as i32))
+            .collect()
+    }
+
     /// Builds and puts every defined record into `w`; every problem is listed.
     /// The `search_bonus` of each defined hidden exit that has one, by room and exit slot.
     pub fn exit_search_bonuses(&self) -> BTreeMap<(RoomKey, u8), i16> {

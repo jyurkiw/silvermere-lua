@@ -206,6 +206,7 @@ sm.define.room{ change = { map = 1, room = 47 }, exits = { west = 'road_1' } }
 | `followpct` | 0 | Percent chance it follows a player, 0 to 100. |
 | `charmlvl`, `charmres` | 0 | The player level needed to charm it, and its resistance to charming. |
 | `undead` | `false` | Whether "Kill Dead" affects it. |
+| `friendly_spells` | `false` | `true`: players may cast helpful Single and Self-or-single spells (a heal, a blessing) on it while it's wild, as they may on a [pet](#owned-monsters): for soldiers and guards on the players' side. It can still be fought. |
 | `maxalive`, `regenhrs` | 0 | The most alive at once (0: no limit), and hours before it regenerates. |
 | `weapon`, `wornitem` | 0 | Items, from the world or defined by a script: its weapon, and an item whose abilities it has. |
 | `abilities` | none | Up to 10, as for classes. |
