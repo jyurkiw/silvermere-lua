@@ -1254,6 +1254,10 @@ impl Host for EngineHost<'_> {
                             if ok && arg::<Option<bool>>(lua, &args, 3, op)?.unwrap_or(false) {
                                 crate::monsters::owned::set_unpaid(w, mon, t);
                             }
+                            // and it goes on with nobody there
+                            if ok && arg::<Option<bool>>(lua, &args, 4, op)?.unwrap_or(false) {
+                                crate::monsters::owned::set_unseen(w, mon);
+                            }
                             ok.into_lua_multi(lua)
                         }
                         Err(_) => false.into_lua_multi(lua),

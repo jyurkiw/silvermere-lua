@@ -704,6 +704,61 @@ fn two_wild_monsters_fight_when_a_script_sets_them() {
     lua::stop();
 }
 
+// `unseen = true`: the fight goes on with no player in the room, at the same pace as in front
+// of one; without it both wait for somebody.
+#[test]
+fn an_unseen_fight_goes_on_with_nobody_there() {
+    use silvermere_engine::combat::autocombat::background_energy;
+    for (unseen, watched) in [(true, false), (true, true), (false, false)] {
+        let mut w = world();
+        scripted(
+            &mut w,
+            "sm.on('war', function(a, b, unseen)
+               a:attack(b, { wild = true, unseen = unseen }) b:attack(a, { wild = true, unseen = unseen })
+             end)
+             sm.on('peace', function(a, b) a:stop() b:stop() end)
+             BLOWS = 0
+             sm.on('hit_roll', function() BLOWS = BLOWS + 1 end)",
+        );
+        let k = kang(&mut w, "Kasimir", MessageLevel::High);
+        let (rat, kobold) = (
+            spawn(&mut w, RAT, ARENA, 1),
+            spawn(&mut w, KOBOLD, ARENA, 2),
+        );
+        for m in [rat, kobold] {
+            let a = w.active_monsters.peek_mut(m).unwrap();
+            (a.hp, a.maxhp) = (30_000, 30_000);
+        }
+        if !watched {
+            w.session_mut(k).unwrap().character.as_mut().unwrap().room =
+                silvermere_types::ids::RoomId(ARENA + 1);
+        }
+        lua::fire(&mut w, "war", Tier::Action, |h, l| {
+            (h.monster(rat)?, h.monster(kobold)?, unseen).into_lua_multi(l)
+        });
+        let blows = || lua::host().unwrap().global::<i64>("BLOWS").unwrap();
+        for _ in 0..20 {
+            background_energy(&mut w);
+        }
+        let some = blows();
+        assert_eq!(
+            some > 0,
+            unseen,
+            "unseen {unseen} watched {watched}: {some}"
+        );
+        // two monsters, 20 rounds: no more than a round each a round
+        assert!(some <= 2 * 20 * 6, "{some}");
+        lua::fire(&mut w, "peace", Tier::Action, |h, l| {
+            (h.monster(rat)?, h.monster(kobold)?).into_lua_multi(l)
+        });
+        background_energy(&mut w);
+        // called off in front of a player, they turn on them
+        assert!(watched || blows() == some, "called off");
+        assert!(w.unseen_fights.is_empty());
+        lua::stop();
+    }
+}
+
 // `exp = false`: a kill between the two pays no player, whoever strikes it; without it the
 // players fighting the dead one are paid.
 #[test]

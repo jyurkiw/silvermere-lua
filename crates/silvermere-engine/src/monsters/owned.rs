@@ -158,7 +158,7 @@ pub fn set_owner(world: &mut World, n: ActiveMonsterId, owner: Option<SessionId>
     }
 }
 
-fn room_of(world: &World, n: ActiveMonsterId) -> Option<RoomKey> {
+pub fn room_of(world: &World, n: ActiveMonsterId) -> Option<RoomKey> {
     world.active_monsters.peek(n).map(|m| RoomKey {
         map: m.map,
         room: m.room,
@@ -554,6 +554,7 @@ fn set_on(world: &mut World, n: ActiveMonsterId, target: ActiveMonsterId) -> boo
     }
     // a fight set again starts over: paid, until the script says otherwise
     world.unpaid_fights.retain(|&(a, _)| a != n);
+    world.unseen_fights.remove(&n);
     world.monster_targets.insert(n, target);
     true
 }
@@ -568,6 +569,12 @@ pub fn stop(world: &mut World, n: ActiveMonsterId) {
 /// (`m:attack(target, { wild = true, exp = false })`).
 pub fn set_unpaid(world: &mut World, n: ActiveMonsterId, target: ActiveMonsterId) {
     world.unpaid_fights.insert((n, target));
+}
+
+/// `n` goes on attacking the monster it was just set on with no player there to see it
+/// (`m:attack(target, { wild = true, unseen = true })`).
+pub fn set_unseen(world: &mut World, n: ActiveMonsterId) {
+    world.unseen_fights.insert(n);
 }
 
 /// Whether a kill between these two pays nobody: one was set on the other so. It holds for

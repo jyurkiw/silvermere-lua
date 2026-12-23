@@ -325,6 +325,9 @@ pub struct World {
     /// Fights between two wild monsters whose kill pays no player (`exp = false`), attacker
     /// first; each counts for blows both ways.
     pub unpaid_fights: std::collections::BTreeSet<(ActiveMonsterId, ActiveMonsterId)>,
+    /// Wild monsters that go on attacking the monster a script set them on with no player in
+    /// the room (`unseen = true`).
+    pub unseen_fights: std::collections::BTreeSet<ActiveMonsterId>,
     /// The monster each player who owns monsters was last heard attacking
     /// (`owner_attacks`). A monster leaving the world is forgotten here, so a new monster
     /// given its number is a new target. Never saved.
@@ -503,6 +506,7 @@ impl World {
             owned_left_behind: BTreeMap::new(),
             monster_targets: BTreeMap::new(),
             unpaid_fights: Default::default(),
+            unseen_fights: Default::default(),
             owner_attacks_told: BTreeMap::new(),
             room_hooks: Default::default(),
             monster_bonuses: BTreeMap::new(),
