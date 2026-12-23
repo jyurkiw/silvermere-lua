@@ -64,6 +64,19 @@ end
 -- the server's clock: Unix seconds, UTC
 function sm.now() return op('now') end
 
+-- the monsters that act (docs/scripting.md, Staying active): how many the list holds, and how
+-- many of its places pinned ones have
+function sm.monster_list()
+  local size, pinned = op('monster_list')
+  return { size = size, pinned = pinned }
+end
+
+-- a line in the server's own log, for the sysop
+function sm.log(level, text)
+  if type(level) ~= 'string' or text == nil then error("sm.log('info', 'warn' or 'error', text)", 2) end
+  op('log', level, tostring(text))
+end
+
 -- a line for the server-side debug file `<pack>--<name>.log` ([scripts.debug]); false
 -- when the sysop has it off
 function sm.debug_write(name, line)

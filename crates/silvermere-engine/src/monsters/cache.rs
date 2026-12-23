@@ -172,6 +172,11 @@ impl MonsterCache {
         self.pinned.remove(&monnum);
     }
 
+    /// How many monsters are pinned.
+    pub fn pinned_count(&self) -> usize {
+        self.pinned.len()
+    }
+
     /// Whether monster `monnum` is pinned.
     pub fn is_pinned(&self, monnum: u32) -> bool {
         self.pinned.contains(&monnum)

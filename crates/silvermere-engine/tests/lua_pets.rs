@@ -869,6 +869,48 @@ fn medium_tick_runs_once_a_medium_cycle() {
     lua::stop();
 }
 
+// `sm.monster_list` counts the places of the active-monster list and its pinned monsters;
+// `sm.log` takes three levels, above the Blow tier.
+#[test]
+fn a_script_sees_the_monster_list_and_writes_to_the_log() {
+    let mut w = world();
+    let (k, _, kobold) = pet_and_kobold(&mut w);
+    scripted(
+        &mut w,
+        "
+        sm.on('list', function() local l = sm.monster_list() return { l.size, l.pinned } end)
+        sm.on('pin', function(p, m) m:pin() end)
+        sm.on('log', function()
+          sm.log('warn', 'two\\nlines')
+          return { pcall(sm.log, 'loud', 'x') }
+        end)
+        sm.on('logs', function() return { pcall(sm.log, 'info', 'x') } end)
+    ",
+    );
+    let list = |w: &mut World| match call(w, "list", Tier::Blow, k, kobold) {
+        Value::Table(t) => (t.get::<usize>(1).unwrap(), t.get::<usize>(2).unwrap()),
+        other => panic!("{other:?}"),
+    };
+    let (size, pinned) = list(&mut w);
+    assert_eq!(size, w.active_monsters.cache().monsbuf());
+    call(&mut w, "pin", Tier::Action, k, kobold);
+    assert_eq!(list(&mut w), (size, pinned + 1));
+    let ok = |v: Value| match v {
+        Value::Table(t) => t.get::<bool>(1).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        !ok(call(&mut w, "log", Tier::Action, k, kobold)),
+        "no such level"
+    );
+    assert!(
+        !ok(call(&mut w, "logs", Tier::Blow, k, kobold)),
+        "not on a blow"
+    );
+    assert!(ok(call(&mut w, "logs", Tier::Long, k, kobold)));
+    lua::stop();
+}
+
 // `long_tick` runs once a slow cycle, last of all, at a tier of its own that may do whatever
 // the Event tier may.
 #[test]

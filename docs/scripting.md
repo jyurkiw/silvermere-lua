@@ -444,6 +444,17 @@ sm.on('war:front_moved', function(front) ... end)
 
 `sm.now()` is the server's clock: Unix seconds, UTC, the time of the input or tick being handled.
 
+### The server's log
+
+`sm.log(level, text)` writes a line to the server's log, for the sysop: something set wrong, or an event worth a record. `level` is `'info'`, `'warn'` or `'error'`; any other is an error. The line carries the pack's name, and is cut to 1,000 characters on one line. An Action-tier call. For watching what a script does, use a debug file.
+
+```lua
+local list = sm.monster_list()
+if list.size - list.pinned < 180 then
+  sm.log('warn', 'the raid needs 180 free places: raise game.buffers.monsbuf')
+end
+```
+
 ### Debug files
 
 `sm.debug_write(name, line)` appends a line to a server-side file for watching what a script does: `<data_dir>/logs/debug/<pack>--<name>.log`, so each pack writes only its own files (a loose script's are `scripts--<name>.log`). The sysop turns it on with `[scripts.debug]` ([config.md](config.md)); off, it writes nothing and returns false, so a pack can leave its debug lines in. It returns true when the line was written.
@@ -766,6 +777,8 @@ Players can't harm pets, for now.
 #### Staying active
 
 Only the monsters in the active-monster cache act: `game.buffers.monsbuf` slots ([config.md](config.md)), which monsters come into when something looks them up (a room display, a fight, a spell) and are pushed out of to make room. A **pinned** monster is never pushed out. Owned monsters are pinned from the moment they're owned until they're wild again or gone (`m:set_owner(nil)` unpins, even a monster a script also pinned). `m:pin()` pins any monster. Pins are lost at a restart.
+
+`sm.monster_list()` answers `{ size = 300, pinned = 12 }`: how many slots there are, and how many pinned monsters there are. A pack about to bring in a lot of them can check that they'll fit.
 
 Pinned monsters take slots like any other, so a realm with many pets in play may want a bigger `monsbuf`. When every slot a monster could go in holds a pinned monster, the cache is too small, and a pinned monster is pushed out after all.
 
