@@ -620,6 +620,24 @@ pub struct Definitions {
     /// The lairs scripts say they fill (`sm.define.lair`), in the order they were declared.
     /// The game doesn't read them.
     pub lairs: Vec<ScriptedLair>,
+    /// The spells scripts say they cast for a monster (`sm.define.cast`), in the order they were
+    /// declared. The game doesn't read them.
+    pub casts: Vec<ScriptedCast>,
+    /// The names scripts give maps (`sm.define.map`), by map number; the last one said stands.
+    /// The game doesn't read them.
+    pub maps: std::collections::BTreeMap<u32, String>,
+}
+
+/// A spell a script casts for a monster from its hooks, so that the monster's record doesn't
+/// list it: a tool showing the monster can.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptedCast {
+    pub monster: i64,
+    pub spell: i64,
+    /// When it's cast, for a person to read.
+    pub when: String,
+    /// The pack whose script declared it; `None` for a loose script.
+    pub pack: Option<String>,
 }
 
 /// A room whose monsters a script spawns from its hooks, so that its record doesn't show
@@ -815,6 +833,22 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
         lua.create_function(move |lua, t: Table| {
             c.note_caller(lua);
             c.lair(&t)
+        })?,
+    )?;
+    let c = col.clone();
+    define.raw_set(
+        "cast",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.cast(&t)
+        })?,
+    )?;
+    let c = col.clone();
+    define.raw_set(
+        "map",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.map(&t)
         })?,
     )?;
     // the next free numbers, for reading: a definition's `id` (or `sm.id`) is what keeps one
@@ -2562,6 +2596,56 @@ impl Collector {
             max,
             pack,
         });
+        Ok(())
+    }
+
+    fn cast(&self, t: &Table) -> mlua::Result<()> {
+        let w = "cast";
+        for pair in t.pairs::<Value, Value>() {
+            let (k, _) = pair?;
+            let known = matches!(&k, Value::String(s)
+                if ["monster", "spell", "when"].iter().any(|f| s.as_bytes() == f.as_bytes()));
+            if !known {
+                return Err(err(w, "the fields are `monster`, `spell` and `when`"));
+            }
+        }
+        let number = |key: &str| -> mlua::Result<i64> {
+            opt::<i64>(t, w, key)?
+                .filter(|&n| n > 0)
+                .ok_or_else(|| err(w, format!("`{key}` is a number, 1 or more")))
+        };
+        let (monster, spell) = (number("monster")?, number("spell")?);
+        let when = opt::<String>(t, w, "when")?
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| err(w, "`when` is a text: when it's cast"))?;
+        let mut st = self.0.borrow_mut();
+        let pack = st.pack.clone();
+        st.defs.casts.push(ScriptedCast {
+            monster,
+            spell,
+            when,
+            pack,
+        });
+        Ok(())
+    }
+
+    fn map(&self, t: &Table) -> mlua::Result<()> {
+        let w = "map";
+        for pair in t.pairs::<Value, Value>() {
+            let (k, _) = pair?;
+            let known = matches!(&k, Value::String(s)
+                if ["map", "name"].iter().any(|f| s.as_bytes() == f.as_bytes()));
+            if !known {
+                return Err(err(w, "the fields are `map` and `name`"));
+            }
+        }
+        let map = opt::<u32>(t, w, "map")?
+            .filter(|&n| n > 0)
+            .ok_or_else(|| err(w, "`map` is a number, 1 or more"))?;
+        let name = opt::<String>(t, w, "name")?
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| err(w, "`name` is the map's name"))?;
+        self.0.borrow_mut().defs.maps.insert(map, name);
         Ok(())
     }
 
