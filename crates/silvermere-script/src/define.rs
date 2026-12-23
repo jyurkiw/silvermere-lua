@@ -617,6 +617,24 @@ pub struct Definitions {
     /// Where each definition came from, in the order they were made: its record, its
     /// pack, and whether it made the record or changed one in the world.
     pub origins: Vec<Origin>,
+    /// The lairs scripts say they fill (`sm.define.lair`), in the order they were declared.
+    /// The game doesn't read them.
+    pub lairs: Vec<ScriptedLair>,
+}
+
+/// A room whose monsters a script spawns from its hooks, so that its record doesn't show
+/// them: a tool showing the world can mark it and name them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptedLair {
+    pub map: u32,
+    pub room: u32,
+    /// The monsters it can hold, by number, each once.
+    pub monsters: Vec<i64>,
+    /// The most it holds at once.
+    pub max: u32,
+    /// The pack whose script declared it; `None` for a loose script. A library that declares
+    /// for its caller is named, not the caller.
+    pub pack: Option<String>,
 }
 
 /// The record a definition made or changed.
@@ -789,6 +807,14 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
             // the running world's prelude wraps this one, for `on`: look past it
             c.0.borrow_mut().pack = script_pack(lua);
             c.room(&t)
+        })?,
+    )?;
+    let c = col.clone();
+    define.raw_set(
+        "lair",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.lair(&t)
         })?,
     )?;
     // the next free numbers, for reading: a definition's `id` (or `sm.id`) is what keeps one
@@ -2495,6 +2521,47 @@ impl Collector {
         }
         self.note(Record::Help(words.clone()), true);
         self.0.borrow_mut().defs.help.push(HelpDef { words, text });
+        Ok(())
+    }
+
+    fn lair(&self, t: &Table) -> mlua::Result<()> {
+        let w = "lair";
+        for pair in t.pairs::<Value, Value>() {
+            let (k, _) = pair?;
+            let known = matches!(&k, Value::String(s)
+                if ["map", "room", "monsters", "max"].iter().any(|f| s.as_bytes() == f.as_bytes()));
+            if !known {
+                return Err(err(w, "the fields are `map`, `room`, `monsters` and `max`"));
+            }
+        }
+        let number = |key: &str| -> mlua::Result<u32> {
+            opt::<u32>(t, w, key)?
+                .filter(|&n| n > 0)
+                .ok_or_else(|| err(w, format!("`{key}` is a number, 1 or more")))
+        };
+        let (map, room, max) = (number("map")?, number("room")?, number("max")?);
+        let mut monsters: Vec<i64> = Vec::new();
+        for n in opt::<Table>(t, w, "monsters")?
+            .ok_or_else(|| err(w, "`monsters` is a list of monster numbers"))?
+            .sequence_values::<i64>()
+        {
+            let n = n.map_err(|_| err(w, "`monsters` is a list of monster numbers"))?;
+            if !monsters.contains(&n) {
+                monsters.push(n);
+            }
+        }
+        if monsters.is_empty() {
+            return Err(err(w, "`monsters` is empty"));
+        }
+        let mut st = self.0.borrow_mut();
+        let pack = st.pack.clone();
+        st.defs.lairs.push(ScriptedLair {
+            map,
+            room,
+            monsters,
+            max,
+            pack,
+        });
         Ok(())
     }
 

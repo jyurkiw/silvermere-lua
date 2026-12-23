@@ -3,7 +3,7 @@
 //! paragraph.
 
 use silvermere_script::define::{Definitions, StockNames, WorldRecords, install, wrap_desc};
-use silvermere_script::{IdLock, Kind, Origin, Record, load_sources};
+use silvermere_script::{IdLock, Kind, Origin, Record, ScriptedLair, load_sources};
 use silvermere_types::enums::{ExitType, RoomType};
 use silvermere_types::ids::{RoomId, RoomKey};
 use silvermere_types::records::{Exit, Room};
@@ -517,4 +517,53 @@ fn definitions_name_their_pack_and_whether_they_made_the_record() {
             },
         ]
     );
+}
+
+/// A script says which rooms its hooks fill, for tools; the room's record stays as it is.
+#[test]
+fn a_scripted_lair_is_declared_and_changes_no_room() {
+    let d = run_sources(&[(
+        "packs/goatpath/dens.lua",
+        "sm.define.lair{ map = 1, room = 12, monsters = { 18, 50, 18 }, max = 4 }",
+    )])
+    .unwrap();
+    assert_eq!(
+        d.lairs,
+        vec![ScriptedLair {
+            map: 1,
+            room: 12,
+            monsters: vec![18, 50],
+            max: 4,
+            pack: Some("goatpath".into()),
+        }]
+    );
+    assert!(d.rooms.is_empty() && d.origins.is_empty());
+}
+
+#[test]
+fn a_scripted_lairs_fields_are_checked() {
+    for (fields, why) in [
+        ("room = 1, monsters = { 5 }, max = 1", "`map` is a number"),
+        (
+            "map = 1, room = 0, monsters = { 5 }, max = 1",
+            "`room` is a number",
+        ),
+        ("map = 1, room = 1, monsters = { 5 }", "`max` is a number"),
+        ("map = 1, room = 1, max = 1", "`monsters` is a list"),
+        (
+            "map = 1, room = 1, monsters = {}, max = 1",
+            "`monsters` is empty",
+        ),
+        (
+            "map = 1, room = 1, monsters = { 'orc' }, max = 1",
+            "`monsters` is a list",
+        ),
+        (
+            "map = 1, room = 1, monsters = { 5 }, max = 1, delay = 5",
+            "the fields are",
+        ),
+    ] {
+        let e = run(IdLock::default(), &format!("sm.define.lair{{ {fields} }}")).unwrap_err();
+        assert!(e.contains(why), "{fields}: {e}");
+    }
 }
