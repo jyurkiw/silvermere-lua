@@ -65,6 +65,19 @@ function sm.item(n)
 end
 function Item.has_tag(it, tag) return op('item_has_tag', rawget(it, 'number'), tag) end
 
+-- coins as scripts write them, { gold = 5, silver = 2 }: copper, silver, gold, platinum and
+-- runic, as the ops take them. `usage` is the error, at the caller of the method.
+local COINS = { copper = 1, silver = 2, gold = 3, platinum = 4, runic = 5 }
+function P.coins(what, usage)
+  local n = { 0, 0, 0, 0, 0 }
+  for k, v in pairs(what) do
+    local i = COINS[k]
+    if i == nil or math.type(v) ~= 'integer' or v < 0 then error(usage, 3) end
+    n[i] = v
+  end
+  return n[1], n[2], n[3], n[4], n[5]
+end
+
 function sm.players()
   local out = {}
   for i, id in ipairs(op('players')) do out[i] = player(id) end

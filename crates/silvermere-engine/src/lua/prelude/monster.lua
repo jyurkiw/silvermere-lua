@@ -73,4 +73,9 @@ function Monster.heal(m, amount)
   if math.type(amount) ~= 'integer' or amount < 0 then error('m:heal(whole number, 0 or more)', 2) end
   return op('monster_heal', rawget(m, 'id'), amount)
 end
-function Monster.drop(m, item) return op('drop_item', rawget(m, 'id'), item) end
+-- an item number, or coins: m:drop{ gold = 5, silver = 2 }
+function Monster.drop(m, what)
+  if type(what) ~= 'table' then return op('drop_item', rawget(m, 'id'), what) end
+  return op('drop_coins', rawget(m, 'id'),
+    P.coins(what, 'm:drop{ copper/silver/gold/platinum/runic = whole number, 0 or more }'))
+end

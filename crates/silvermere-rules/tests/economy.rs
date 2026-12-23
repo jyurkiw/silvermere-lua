@@ -3,8 +3,8 @@
 use proptest::prelude::*;
 use silvermere_rules::economy::{
     EncumbranceLevel, Payment, amount_to_copper, buy_price, can_pay, carrying_capacity,
-    coin_weight, convert_currency, encumbrance_pct, from_copper, normalise, pay, sell_price,
-    to_copper,
+    checked_to_copper, coin_weight, convert_currency, encumbrance_pct, from_copper, normalise, pay,
+    sell_price, to_copper,
 };
 use silvermere_types::enums::Currency;
 use silvermere_types::records::Coins;
@@ -91,6 +91,18 @@ fn to_copper_huge_runic_follows_the_guard() {
 }
 
 // Changing coins up: copper into the largest coins first.
+#[test]
+fn checked_to_copper_is_the_value_or_nothing() {
+    let c = coins(1, 2, 3, 4, 5);
+    assert_eq!(checked_to_copper(c), Some(to_copper(c)));
+    assert_eq!(checked_to_copper(coins(4294, 96, 72, 9, 5)), Some(u32::MAX));
+    assert_eq!(checked_to_copper(coins(4294, 96, 72, 9, 6)), None);
+    // to_copper wraps here
+    assert_eq!(checked_to_copper(coins(5000, 0, 0, 0, 0)), None);
+    let most = coins(u32::MAX, u32::MAX, u32::MAX, u32::MAX, u32::MAX);
+    assert_eq!(checked_to_copper(most), None);
+}
+
 #[test]
 fn from_copper_makes_change() {
     assert_eq!(from_copper(1_234_567), coins(1, 23, 45, 6, 7));

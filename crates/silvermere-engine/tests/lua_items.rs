@@ -309,6 +309,129 @@ fn give_coins_fills_the_purse_and_leaves_the_rest_on_the_floor() {
     lua::stop();
 }
 
+/// `p:take{ gold = 5 }` charges a price as a shop does: by value, making change, all of it or
+/// nothing, at the action tier.
+#[test]
+fn take_coins_charges_a_price_and_makes_change() {
+    use silvermere_types::records::Coins;
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('take', function(p, t) return { p:take(t) } end)
+         sm.on('ok', function(p, t)
+           local ok, why = pcall(p.take, p, t)
+           return { ok, tostring(why) }
+         end)",
+    );
+    let id = carrying(&mut w, "Ann");
+    let full = Coins {
+        gold: 12,
+        copper: 3,
+        ..Default::default()
+    };
+    let purse = |w: &mut World| w.session(id).unwrap().player().unwrap().coins;
+    let fill = |w: &mut World| {
+        w.session_mut(id).unwrap().character.as_mut().unwrap().coins = full;
+    };
+    let taken = |v: Value| match v {
+        Value::Table(t) => (
+            t.get::<bool>(1).unwrap(),
+            t.get::<Option<String>>(2).unwrap(),
+        ),
+        other => panic!("{other:?}"),
+    };
+    let take = |w: &mut World, price: &str| {
+        fill(w);
+        let got = taken(fire_with(w, id, "take", Tier::Action, price));
+        (got, purse(w))
+    };
+    let left = |gold, silver, copper| Coins {
+        gold,
+        silver,
+        copper,
+        ..Default::default()
+    };
+    assert_eq!(
+        take(&mut w, "{ gold = 5 }"),
+        ((true, Some("5 gold crowns".into())), left(7, 0, 3))
+    );
+    // no silver: a gold crown is broken for it, and then a noble, as a shop does it
+    assert_eq!(
+        take(&mut w, "{ gold = 1, silver = 2 }"),
+        (
+            (
+                true,
+                Some("1 gold crown, 1 silver noble, 10 copper farthings".into())
+            ),
+            left(10, 8, 3)
+        )
+    );
+    // a price in one coin is paid in others
+    assert_eq!(
+        take(&mut w, "{ copper = 1203 }"),
+        (
+            (true, Some("12 gold crowns, 3 copper farthings".into())),
+            left(0, 0, 0)
+        )
+    );
+    assert_eq!(
+        take(&mut w, "{}"),
+        ((true, Some("nothing".into())), full),
+        "nothing to pay is paid"
+    );
+    // a copper short, and a price far past any purse
+    assert_eq!(take(&mut w, "{ copper = 1204 }"), ((false, None), full));
+    assert_eq!(take(&mut w, "{ platinum = 100 }"), ((false, None), full));
+
+    fill(&mut w);
+    assert_eq!(
+        fire_with(&mut w, id, "take", Tier::Blow, "{ gold = 5 }"),
+        Value::Nil
+    );
+    // 5000 runic is 5 thousand million copper, which 32 bits would make a small price of
+    for (bad, says) in [
+        ("{ gems = 1 }", "whole number, 0 or more"),
+        ("{ gold = -1 }", "whole number, 0 or more"),
+        ("{ gold = 1.5 }", "whole number, 0 or more"),
+        ("{ 5 }", "whole number, 0 or more"),
+        ("{ runic = 5000 }", "at most 4294967295 copper"),
+        (
+            "{ copper = math.maxinteger, gold = 1 }",
+            "at most 4294967295",
+        ),
+    ] {
+        let (ok, why) = taken(fire_with(&mut w, id, "ok", Tier::Action, bad));
+        assert!(
+            !ok && why.as_ref().unwrap().contains(says),
+            "{bad}: {why:?}"
+        );
+    }
+    assert_eq!(purse(&mut w), full);
+
+    // the weight goes with the coins
+    let c = w.session_mut(id).unwrap().character.as_mut().unwrap();
+    c.maxwgt = 4000;
+    c.coins.gold = 3000;
+    silvermere_engine::items::inventory::update_encumbrance(&mut w, id);
+    let before = w.session(id).unwrap().player().unwrap().encumpct;
+    fire_with(&mut w, id, "take", Tier::Action, "{ gold = 3000 }");
+    assert!(w.session(id).unwrap().player().unwrap().encumpct < before);
+
+    // somebody who isn't there pays nothing
+    let gone = SessionId(id.0 + 1);
+    assert_eq!(
+        taken(fire_with(
+            &mut w,
+            gone,
+            "take",
+            Tier::Action,
+            "{ gold = 1 }"
+        )),
+        (false, None)
+    );
+    lua::stop();
+}
+
 /// `p:add_exp(n)` gives experience as a kill does, with the gain line, at the action tier.
 #[test]
 fn add_exp_gives_experience_with_the_gain_line() {
