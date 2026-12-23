@@ -40,9 +40,7 @@ use silvermere_text::Msg;
 use silvermere_types::enums::{
     Ability, Alignment, Element, Magery, MonsterType, RoomType, SpellTarget, SpellType,
 };
-use silvermere_types::flags::{
-    ActiveMonsterFlags, PlayerSettings, PlayerStatus, PlayerStatus2, RoomFlags,
-};
+use silvermere_types::flags::{ActiveMonsterFlags, PlayerSettings, PlayerStatus, PlayerStatus2};
 use silvermere_types::ids::{ActiveMonsterId, ItemNo, RoomKey, SessionId, SpellNo};
 use silvermere_types::records::{Character, ExitParams, Spell};
 use silvermere_types::sizes::NDIRS;
@@ -414,9 +412,7 @@ fn guilt(world: &mut World, id: SessionId, rm: &silvermere_types::records::Room)
 }
 
 fn protected_refuses(world: &World, id: SessionId, rm: &silvermere_types::records::Room) -> bool {
-    !world.config.tournament_play
-        && rm.flags.contains(RoomFlags::PROTECTED)
-        && !combat::debug_on(world, id)
+    !world.config.tournament_play && world.is_protected(rm.key) && !combat::debug_on(world, id)
 }
 
 fn is_attack_spell(spl: &Spell) -> bool {

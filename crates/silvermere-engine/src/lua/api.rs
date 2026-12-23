@@ -100,7 +100,7 @@ fn room_op(
     let none = || -> silvermere_script::mlua::Result<MultiValue> {
         match op {
             "room_players" | "room_wild_monsters" => Vec::<i64>::new().into_lua_multi(lua),
-            "room_cast" | "room_move" => false.into_lua_multi(lua),
+            "room_cast" | "room_move" | "room_protect" => false.into_lua_multi(lua),
             "room_exits" | "room_flags" => lua.create_table()?.into_lua_multi(lua),
             _ => ().into_lua_multi(lua),
         }
@@ -212,9 +212,10 @@ fn room_op(
         "room_exits" => room_exits(w, lua, key)?.into_lua_multi(lua),
         "room_flags" => {
             use silvermere_types::flags::RoomFlags;
-            let Some(flags) = w.room(key).map(|r| r.flags) else {
+            let Some(mut flags) = w.room(key).map(|r| r.flags) else {
                 return none();
             };
+            flags.set(RoomFlags::PROTECTED, w.is_protected(key));
             let t = lua.create_table()?;
             for (name, f) in [
                 ("protected", RoomFlags::PROTECTED),
@@ -228,6 +229,15 @@ fn room_op(
                 t.set(name, flags.contains(f))?;
             }
             t.into_lua_multi(lua)
+        }
+        "room_protect" => {
+            let on: Option<bool> = arg(lua, args, 2, op)?;
+            let there = w.rooms.contains_key(&key);
+            if let Some(s) = w.room_state.get_mut(&key).filter(|_| there) {
+                s.protection = on;
+                return true.into_lua_multi(lua);
+            }
+            false.into_lua_multi(lua)
         }
         "room_tell" => {
             let text: String = arg(lua, args, 2, op)?;
@@ -497,7 +507,7 @@ fn tier_needed(op: &str) -> Tier {
         "set_mod" => Tier::Action,
         // owned monsters come and go
         "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "anger" | "set_display_name"
-        | "set_bonus" | "room_spawn" | "room_cast" | "room_move" => {
+        | "set_bonus" | "room_spawn" | "room_cast" | "room_move" | "room_protect" => {
             Tier::Action
         }
         // a saved value is a database write: not on every blow
@@ -1154,7 +1164,7 @@ impl Host for EngineHost<'_> {
                 ids.into_lua_multi(lua)
             }
             "room_players" | "room_wild_monsters" | "room_spawn" | "room_cast" | "room_move"
-            | "room_exits" | "room_flags" | "room_tell" => {
+            | "room_exits" | "room_flags" | "room_protect" | "room_tell" => {
                 let key = room_arg(lua, &args, op)?;
                 room_op(w, lua, op, key, &args)
             }

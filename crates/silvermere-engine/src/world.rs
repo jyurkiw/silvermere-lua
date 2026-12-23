@@ -91,6 +91,10 @@ pub struct RoomState {
     /// reverting them to the content is the original's behaviour and the persisted room state
     /// does not carry them.
     pub exit_overrides: [ExitOverride; NDIRS],
+    /// Whether a script has put the room's protection on or off
+    /// ([`World::is_protected`]); `None`: as the room's own flag says. In memory only, so
+    /// a restart always gives a room its own back.
+    pub protection: Option<bool>,
 }
 
 impl RoomState {
@@ -111,6 +115,7 @@ impl RoomState {
             hiditems: room.hiditems,
             monsters: room.monsters,
             exit_overrides: [ExitOverride::default(); NDIRS],
+            protection: None,
         }
     }
 }
@@ -847,6 +852,16 @@ impl World {
     /// The room content record.
     pub fn room(&self, key: RoomKey) -> Option<&Room> {
         self.rooms.get(&key)
+    }
+
+    /// Whether there's no fighting in the room: what a script has set
+    /// ([`RoomState::protection`]), else its own `RF_PROTECTED`.
+    pub fn is_protected(&self, key: RoomKey) -> bool {
+        let set = self.room_state.get(&key).and_then(|s| s.protection);
+        set.unwrap_or_else(|| {
+            self.room(key)
+                .is_some_and(|r| r.flags.contains(RoomFlags::PROTECTED))
+        })
     }
 
     /// The key of a room on map 1 (the special rooms).

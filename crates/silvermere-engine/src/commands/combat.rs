@@ -9,7 +9,7 @@ use silvermere_rules::combat::Move;
 use silvermere_rules::spells::MatchKinds;
 use silvermere_text::Msg;
 use silvermere_types::enums::Ability;
-use silvermere_types::flags::{PlayerStatus, PlayerStatus2, RoomFlags};
+use silvermere_types::flags::{PlayerStatus, PlayerStatus2};
 use silvermere_types::ids::{ActiveMonsterId, SessionId};
 
 use super::cast::{Found as Searched, find_action_target as search};
@@ -203,10 +203,7 @@ pub fn cmd_any_attack(
 
 /// The protected-room refusal: the room's own reason or the feeling of guilt.
 fn guilty(world: &mut World, id: SessionId, rm: &silvermere_types::records::Room) -> bool {
-    if world.config.tournament_play
-        || !rm.flags.contains(RoomFlags::PROTECTED)
-        || debug_on(world, id)
-    {
+    if world.config.tournament_play || !world.is_protected(rm.key) || debug_on(world, id) {
         return false;
     }
     tell_user(world, id, Msg::CombatGuiltClr);
