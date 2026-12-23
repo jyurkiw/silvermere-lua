@@ -1287,6 +1287,63 @@ fn a_heal_reaches_a_pet() {
     lua::stop();
 }
 
+// A kind defined with `friendly_spells = true`: helpful spells land on it, wild as it is, and
+// start no fight. Harmful ones are unchanged, and so are other wild monsters.
+#[test]
+fn helpful_spells_reach_a_friendly_kind() {
+    use crate::fixtures::casting as c;
+    // a new round: another spell may be cast
+    let next_round = |w: &mut World| {
+        for s in w.sessions.values_mut() {
+            let p = s.character.as_mut().unwrap();
+            p.energy = 1000;
+            p.settings
+                .insert(silvermere_types::flags::PlayerSettings::CANCAST);
+        }
+    };
+    for friendly in [true, false] {
+        let mut w = c::world();
+        scripted(&mut w, SCRIPT);
+        if friendly {
+            w.friendly_kinds.insert(c::RAT);
+        }
+        // a blessing Dana can cast
+        w.spells.get_mut(&c::BLESS).unwrap().magery = silvermere_types::enums::Magery::Druid;
+        let dana = c::druid(&mut w, "Dana", 5);
+        let rat = c::spawn(&mut w, c::RAT, 1);
+        w.active_monsters.by_number_mut(rat).unwrap().hp = 1;
+        {
+            let p = w.session_mut(dana).unwrap().character.as_mut().unwrap();
+            p.spellcast = 200;
+            p.spellbook[3] = c::BLESS;
+        }
+        crate::combat_flow::lines(&mut w, dana);
+        let out = said(&mut w, dana, "cast mend rat");
+        let hp = w.active_monsters.by_number(rat).unwrap().hp;
+        assert_eq!(hp > 1, friendly, "{hp} {out}");
+        next_round(&mut w);
+        let out = said(&mut w, dana, "cast bless rat");
+        let m = w.active_monsters.by_number(rat).unwrap();
+        assert_eq!(
+            m.spells.iter().any(|s| s.spell == c::BLESS),
+            friendly,
+            "{out}"
+        );
+        assert!(!w.autocombat.queued(dana), "no fight");
+        // it can still be fought
+        next_round(&mut w);
+        let out = said(&mut w, dana, "cast vine rat");
+        assert!(!out.contains("is your pet"), "{out}");
+        assert!(
+            w.active_monsters
+                .by_number(rat)
+                .is_none_or(|m| m.hp < m.maxhp),
+            "{out}"
+        );
+        lua::stop();
+    }
+}
+
 #[test]
 fn only_harmful_spells_pass_over_pets() {
     use crate::fixtures::casting as c;

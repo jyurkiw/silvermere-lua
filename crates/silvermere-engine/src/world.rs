@@ -305,6 +305,9 @@ pub struct World {
     /// The search bonus of each hidden exit a script defined with one, by room and exit
     /// slot (`sm.define.room`'s `search_bonus`). A stock exit has none: 0.
     pub exit_search_bonus: std::collections::BTreeMap<(RoomKey, u8), i16>,
+    /// The scripts' monster kinds players may cast helpful spells on, wild as they are
+    /// (`friendly_spells = true`).
+    pub friendly_kinds: std::collections::BTreeSet<MonsterNo>,
     /// Standing changes scripts make to a character, by user-id (`p:set_mod`), read where
     /// the game works out the numbers they change. Lost at a restart: scripts set them
     /// again at login.
@@ -494,6 +497,7 @@ impl World {
             script_debug: None,
             script_monsters: Default::default(),
             exit_search_bonus: Default::default(),
+            friendly_kinds: Default::default(),
             script_mods: BTreeMap::new(),
             owners: BTreeMap::new(),
             owned_left_behind: BTreeMap::new(),

@@ -331,6 +331,7 @@ pub async fn serve_snapshot_in_process(
     if let Some(sw) = &scripted {
         world.script_help = script_world::help(sw);
         world.exit_search_bonus = sw.defs.exit_search_bonuses();
+        world.friendly_kinds = sw.defs.friendly_kinds();
         world.script_setup = Some(std::sync::Arc::new(script_world::setup(sw)));
         world.script_store_limits = cfg.scripts.store_limits();
         world.pack_stores = pack_stores;

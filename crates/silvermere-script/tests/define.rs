@@ -831,7 +831,7 @@ fn monster_groups_and_hit_spells_scripts_define() {
         IdLock::default(),
         r#"
         sm.define.monster{ id = 'warden', name = 'toad warden', level = 5, maxhp = 50,
-          group = 100, grouprole = 'Leader', maxfollow = 4 }
+          group = 100, grouprole = 'Leader', maxfollow = 4, friendly_spells = true }
         sm.define.monster{ id = 'toad', name = 'tame toad', level = 2, maxhp = 20,
           group = 100, grouprole = 'follower', maxfollow = 4,
           attacks = {
@@ -849,6 +849,11 @@ fn monster_groups_and_hit_spells_scripts_define() {
     assert_eq!(
         (warden.group, warden.grouprole, warden.maxfollow),
         (100, GroupRole::Leader, 4)
+    );
+    // the one that takes players' helpful spells
+    assert_eq!(
+        d.friendly_kinds().into_iter().collect::<Vec<_>>(),
+        [warden.number]
     );
     let toad = w.monsters.iter().find(|m| m.name == "tame toad").unwrap();
     assert_eq!(

@@ -2809,10 +2809,11 @@ pub fn cast_monster_target(
         return res;
     }
     // a helpful Single or Self-or-single spell (a heal) may be cast on a pet (design/pets.md)
-    let on_pet = matches!(spl.target, SpellTarget::Single | SpellTarget::SelfOrSingle)
-        && crate::monsters::owned::is_owned(world, mon)
+    // and on a wild monster of a kind that takes them
+    let on_friend = matches!(spl.target, SpellTarget::Single | SpellTarget::SelfOrSingle)
+        && crate::monsters::owned::takes_friendly_spells(world, mon)
         && !crate::monsters::owned::spell_harms(&spl);
-    if !on_pet
+    if !on_friend
         && !matches!(
             spl.target,
             SpellTarget::Monster | SpellTarget::MonsterOrSingle | SpellTarget::Any
