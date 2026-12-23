@@ -276,17 +276,31 @@ pub fn spawn_hooked(room: RoomKey) -> bool {
     host().is_some_and(|h| hooked(&h, "before_spawn", room.map.0))
 }
 
+/// What the `before_spawn` hooks left in their `ctx`.
+#[derive(Debug, Default)]
+pub struct SpawnAnswer {
+    /// `ctx.arrive`: the arrival line.
+    pub arrive: Option<String>,
+    /// `ctx.refuse`: no monster is made.
+    pub refused: bool,
+    /// `ctx.monster`, when it's another kind than the one chosen.
+    pub kind: Option<MonsterNo>,
+}
+
 /// The `before_spawn` hooks for a monster of kind `kind` about to be made in `room` (`reason`:
 /// `pass`, `lair`, `specmon`, `preload`, `script`, `summon`, `sysop` or `action`). Each hook
-/// gets the same `ctx`, so a later one sees what an earlier one set. Returns the arrival line
-/// they left in `ctx.arrive`, if it's a string; anything else there is ignored and logged.
+/// gets the same `ctx`, so a later one sees what an earlier one set. Answers with what they
+/// left in it; a value of the wrong type is ignored and logged.
 pub fn before_spawn(
     world: &mut World,
     room: RoomKey,
     reason: &'static str,
     kind: MonsterNo,
-) -> Option<String> {
-    let h = host()?;
+) -> SpawnAnswer {
+    let none = SpawnAnswer::default();
+    let Some(h) = host() else {
+        return none;
+    };
     if world.room_hooks.depth >= MAX_DEPTH {
         tracing::warn!(
             target: "silvermere::script",
@@ -295,7 +309,7 @@ pub fn before_spawn(
             room = room.room.0,
             "room hooks nested {MAX_DEPTH} deep: this one is skipped"
         );
-        return None;
+        return none;
     }
     // the monster isn't made yet: a `who = 'monster'` filter takes it, `who = 'player'` doesn't
     let occupants = Occupants {
@@ -304,7 +318,7 @@ pub fn before_spawn(
     };
     let hooks = matching(&h, world, "before_spawn", room, None, occupants);
     if hooks.is_empty() {
-        return None;
+        return none;
     }
     let c = Ctx {
         event: "before_spawn",
@@ -316,9 +330,14 @@ pub fn before_spawn(
         dir: None,
         forced: false,
     };
-    let ctx = ctx_table(h.vm.lua(), &c).ok()?;
-    ctx.raw_set("reason", reason).ok()?;
-    ctx.raw_set("monster", i64::from(kind.0)).ok()?;
+    let made = ctx_table(h.vm.lua(), &c).and_then(|ctx| {
+        ctx.raw_set("reason", reason)?;
+        ctx.raw_set("monster", i64::from(kind.0))?;
+        Ok(ctx)
+    });
+    let Ok(ctx) = made else {
+        return none;
+    };
     world.room_hooks.depth += 1;
     world.room_hooks.before += 1;
     for (f, file) in hooks {
@@ -333,20 +352,48 @@ pub fn before_spawn(
     }
     world.room_hooks.depth -= 1;
     world.room_hooks.before -= 1;
-    match ctx.raw_get::<Value>("arrive") {
-        Ok(Value::String(line)) => Some(line.to_string_lossy()),
-        Ok(Value::Nil) => None,
-        Ok(other) => {
-            tracing::warn!(
-                target: "silvermere::script",
-                map = room.map.0,
-                room = room.room.0,
-                "before_spawn: ctx.arrive is a {}, not a line: ignored",
+    let ignored = |what: &str| {
+        tracing::warn!(
+            target: "silvermere::script",
+            map = room.map.0,
+            room = room.room.0,
+            "before_spawn: {what}: ignored"
+        );
+    };
+    let get = |key| ctx.raw_get::<Value>(key).unwrap_or(Value::Nil);
+    let arrive = match get("arrive") {
+        Value::String(line) => Some(line.to_string_lossy()),
+        Value::Nil => None,
+        other => {
+            ignored(&format!(
+                "ctx.arrive is a {}, not a line",
                 other.type_name()
-            );
+            ));
             None
         }
-        Err(_) => None,
+    };
+    let refused = match get("refuse") {
+        Value::Boolean(b) => b,
+        Value::Nil => false,
+        other => {
+            ignored(&format!("ctx.refuse is a {}, not true", other.type_name()));
+            false
+        }
+    };
+    let other = match get("monster") {
+        Value::Integer(n) => i32::try_from(n)
+            .ok()
+            .map(MonsterNo)
+            .filter(|n| world.monsters.contains_key(n)),
+        _ => None,
+    };
+    if other.is_none() {
+        ignored("ctx.monster isn't the number of a monster there is");
+    }
+    SpawnAnswer {
+        arrive,
+        refused,
+        kind: other.filter(|n| *n != kind),
     }
 }
 
