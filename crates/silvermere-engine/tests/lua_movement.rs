@@ -18,7 +18,7 @@ use silvermere_types::enums::ExitType;
 use silvermere_types::ids::RoomKey;
 
 use crate::casting::{KOBOLD, druid, lines, run, spawn, world};
-use silvermere_types::enums::{GroupRole, MonsterType};
+use silvermere_types::enums::{Direction, GroupRole, MonsterType};
 use silvermere_types::flags::ActiveMonsterFlags;
 use silvermere_types::ids::ActiveMonsterId;
 
@@ -225,6 +225,11 @@ const WALK: &str = "
       local ok, why = sm.monster(n):walk(dir, { any_area = true })
       return { tostring(ok), tostring(why) }
     end)
+    sm.on('walk_over', function(n, dir)
+      local ok, why = sm.monster(n):walk(dir, { any_area = true, any_map = true })
+      return { tostring(ok), tostring(why), tostring(sm.monster(n).spawn_room) }
+    end)
+    sm.on('gone', function(n) sm.monster(n):despawn() end)
     sm.on('bad_walk', function(n)
       return { pcall(function() sm.monster(n):walk('sideways') end),
                pcall(function() sm.monster(n):walk('north', 5) end),
@@ -302,6 +307,103 @@ fn a_monster_walks_through_an_exit_with_the_stock_lines() {
     );
     assert_eq!(where_is(&w, k), y.court);
     assert!(lines(&mut w, here).is_empty() && lines(&mut w, there).is_empty());
+    lua::stop();
+}
+
+/// The courtyard's west exit leads to the casting world's room, on map 1.
+fn road_out(w: &mut World, y: &Yard) -> RoomKey {
+    let out = RoomKey::new(1, crate::casting::ROOM);
+    let west = &mut w.rooms.get_mut(&y.court).unwrap().exits[usize::from(Direction::West.code())];
+    west.kind = ExitType::MapChange;
+    west.par1 = out.map.0;
+    west.target = out.room;
+    out
+}
+
+fn walk_over(w: &mut World, m: ActiveMonsterId, dir: &str) -> Vec<String> {
+    strings(&lua::fire(w, "walk_over", Tier::Action, |_, lua| {
+        (i64::from(m.0), dir).into_lua_multi(lua)
+    }))
+}
+
+// Only a walk that asks for it crosses maps, with the stock lines on both sides.
+#[test]
+fn a_monster_crosses_to_another_map_only_when_asked_to() {
+    let (mut w, y) = yard_world(WALK);
+    let out = road_out(&mut w, &y);
+    let k = kobold_in(&mut w, y.court, 40);
+    // the same area's, so the exit alone keeps it in
+    let area = w.rooms[&y.court].mongroup;
+    w.rooms.get_mut(&out).unwrap().mongroup = area;
+    for forced in [false, true] {
+        let (ok, _) = walk(&mut w, k, "west", forced, false);
+        assert_eq!(ok, "false");
+    }
+    let r = lua::fire(&mut w, "walk_anywhere", Tier::Action, |_, lua| {
+        (i64::from(k.0), "west").into_lua_multi(lua)
+    });
+    assert_eq!(strings(&r)[0], "false");
+    assert_eq!(where_is(&w, k), y.court);
+    let here = standing(&mut w, "Ayla", y.court);
+    let there = standing(&mut w, "Bran", out);
+    assert_eq!(walk_over(&mut w, k, "west"), ["true", "west", "0"]);
+    assert_eq!(where_is(&w, k), out);
+    assert!(w.room_state[&out].monsters.contains(&k));
+    assert!(!w.room_state[&y.court].monsters.contains(&k));
+    for id in [here, there] {
+        let seen = lines(&mut w, id);
+        assert!(seen.iter().any(|l| l.contains("kobold thief")), "{seen:?}");
+    }
+    lua::stop();
+}
+
+// A monster knows its generating room by number, on its own map. Across a map change it
+// counts for that room no more, and never for the room of that number on the new map.
+#[test]
+fn a_monster_that_crossed_maps_counts_for_no_room() {
+    let (mut w, y) = yard_world(WALK);
+    let out = road_out(&mut w, &y);
+    let k = kobold_in(&mut w, y.court, 40);
+    // generated in the courtyard, which is its own controlling room; and map 1 has a room of
+    // the same number, with a monster of its own
+    w.rooms.get_mut(&y.court).unwrap().ctlroom = y.court.room;
+    let twin = RoomKey {
+        map: out.map,
+        room: y.court.room,
+    };
+    if !w.rooms.contains_key(&twin) {
+        let mut rm = w.rooms[&out].clone();
+        rm.key = twin;
+        w.rooms.insert(twin, rm);
+        let s = w.room_state[&out].clone();
+        w.room_state.insert(twin, s);
+    }
+    w.rooms.get_mut(&twin).unwrap().ctlroom = twin.room;
+    for key in [y.court, twin] {
+        let s = w.room_state.get_mut(&key).unwrap();
+        (s.nummonsters, s.areacount, s.lastkill) = (1, 1, 7);
+    }
+    let kind = w.active_monsters.peek(k).unwrap().knownnum;
+    let alive = w.monsters[&kind].curalive;
+    let counts = |w: &World, key| {
+        let s = &w.room_state[&key];
+        (s.nummonsters, s.areacount)
+    };
+    assert_eq!(walk_over(&mut w, k, "west")[0], "true");
+    assert_eq!(counts(&w, y.court), (0, 0), "its home may make another");
+    assert_eq!(w.room_state[&y.court].lastkill, 7, "and nothing died there");
+    assert_eq!(counts(&w, twin), (1, 1));
+    assert_eq!(w.monsters[&kind].curalive, alive, "it's still alive");
+    let m = w.active_monsters.peek(k).unwrap();
+    assert!(
+        m.trail.iter().all(|r| r.0 == 0 || *r == out.room),
+        "{:?}",
+        m.trail
+    );
+    call(&mut w, "gone", vec![i64::from(k.0)]);
+    assert!(w.active_monsters.peek(k).is_none());
+    assert_eq!(counts(&w, twin), (1, 1), "not its room");
+    assert_eq!(counts(&w, y.court), (0, 0), "not twice");
     lua::stop();
 }
 

@@ -109,6 +109,10 @@ pub struct WalkOpts {
     /// The room past the exit may belong to another area (its `mongroup` isn't the
     /// monster's type). Only a script's walk may ask for it.
     pub any_area: bool,
+    /// A map change exit may be taken, as a player takes it. Only a script's walk may ask
+    /// for it. The monster no longer counts for the room that made it
+    /// ([`super::owned::leave_home`]).
+    pub any_map: bool,
 }
 
 /// The medium pass's wander with no usable exit: the game moves the monster
@@ -282,7 +286,10 @@ fn through_exit(
         return Err(Refused::NoExit);
     }
     let to = RoomKey {
-        map: mon.map,
+        map: match exit.params() {
+            ExitParams::MapChange { map } if opts.any_map => map,
+            _ => mon.map,
+        },
         room: exit.target,
     };
     let Some(torm) = world.room(to).cloned() else {
@@ -368,6 +375,7 @@ fn through_exit(
         | ExitParams::Toll { .. }
         | ExitParams::Hidden(_)
             if allowed == Some(true) => {}
+        ExitParams::MapChange { .. } if opts.any_map => {}
         ExitParams::Spell
         | ExitParams::Item(_)
         | ExitParams::Toll { .. }
@@ -396,9 +404,20 @@ fn through_exit(
             if !quiet {
                 announce(world, &mon.name, start, to, dir, usrnum);
             }
+            if to.map != start.map {
+                super::owned::leave_home(world, monnum);
+            }
             if let Some(m) = world.active_monsters.by_number_mut(monnum) {
                 m.room = to.room;
-                m.trail.copy_within(0..NAMTRAIL - 1, 1);
+                if to.map == start.map {
+                    m.trail.copy_within(0..NAMTRAIL - 1, 1);
+                } else {
+                    // the trail and the generating room are rooms of the monster's own
+                    // map: on another they'd name rooms it never saw
+                    m.map = to.map;
+                    m.trail = [RoomId(0); NAMTRAIL];
+                    m.genroom = RoomId(0);
+                }
                 m.trail[0] = to.room;
             }
             save_room(world, to);
