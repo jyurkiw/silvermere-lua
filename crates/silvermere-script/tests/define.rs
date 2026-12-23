@@ -501,6 +501,54 @@ fn a_shop_change_removes_items_and_later_changes_go_over_earlier_ones() {
 }
 
 #[test]
+fn a_shops_items_can_say_how_their_shelves_are_stocked() {
+    let mut w = world();
+    let (d, lock) = define(
+        &w,
+        IdLock::default(),
+        r#"
+        sm.define.shop{ id = "camp", like = 5, items = {
+          87, { item = 68, stock = 20, restock = 120, by = 5, chance = 50 } } }
+        -- 68 is on its shelves already: a number leaves it be, a table restocks it
+        sm.define.shop{ change = 5, items = { 68 } }"#,
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    let shelf = |w: &World, n: i64, item: i32| {
+        let shop = w.shops.iter().find(|s| i64::from(s.number.0) == n);
+        let s = shop.unwrap().stock.iter().find(|s| s.item.0 == item);
+        let s = s.unwrap();
+        (s.maxqty, s.qty, s.regentime, s.regennum, s.regenpct)
+    };
+    let camp = lock.get(Kind::Shop, "camp").unwrap();
+    assert_eq!(shelf(&w, camp, 87), (1, 1, 0, 1, 100));
+    assert_eq!(shelf(&w, camp, 68), (20, 20, 120, 5, 50));
+    assert_eq!(shelf(&w, 5, 68), (5, 0, 0, 0, 0), "as it was");
+    let (d, _) = define(
+        &w,
+        IdLock::default(),
+        "sm.define.shop{ change = 5, items = { { item = 68, stock = 3 } } }",
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    assert_eq!(shelf(&w, 5, 68), (3, 3, 0, 3, 100), "a restock fills it");
+
+    for (bad, says) in [
+        ("{ stock = 3 }", "needs its `item`"),
+        ("{ item = 68, qty = 3 }", "takes item, stock, restock"),
+        ("{ item = 68, stock = 0 }", "`stock` is 1 to 10000, not 0"),
+        ("{ item = 68, stock = 2, by = 3 }", "`by` is 1 to 2, not 3"),
+        ("{ item = 68, chance = 101 }", "`chance` is 1 to 100"),
+        ("{ 68 }", "takes item, stock, restock"),
+        ("true", "not a boolean"),
+    ] {
+        let script = format!("sm.define.shop{{ change = 5, items = {{ {bad} }} }}");
+        let e = define(&w, IdLock::default(), &script).unwrap_err();
+        assert!(e.contains(says), "{bad}: {e}");
+    }
+}
+
+#[test]
 fn a_trainer_is_a_training_shop_named_like_a_shop() {
     let mut w = world();
     let (d, lock) = define(
