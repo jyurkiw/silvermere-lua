@@ -840,6 +840,14 @@ pub fn on_medium(world: &mut World) {
     });
 }
 
+/// A slow cycle ran (every `secslow` seconds, 30): `long_tick` hooks, with no arguments,
+/// after all the cycle's own work. They have a budget of their own, for world events.
+pub fn on_slow(world: &mut World) {
+    fire(world, "long_tick", Tier::Long, |_, lua| {
+        ().into_lua_multi(lua)
+    });
+}
+
 /// Runs the functions a blow's hooks handed to `sm.after_blow`, now the blow or round is
 /// over, under one Action-tier budget. Called after each attack and each extra blow, and
 /// from the fast cycle for any a hook outside an attack handed over.

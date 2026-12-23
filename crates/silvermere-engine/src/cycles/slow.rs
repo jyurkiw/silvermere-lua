@@ -29,8 +29,8 @@ pub fn slow_cycle(world: &mut World) {
 }
 
 /// The second half of the slow cycle, after the restock count: a fresh anti-script letter
-/// in each of the three direction name tables, then maybe a random monster text. The
-/// `pollrate` adjustment that followed is not carried.
+/// in each of the three direction name tables, then maybe a random monster text, then the
+/// scripts' `long_tick`. The `pollrate` adjustment that followed is not carried.
 pub fn slow_cycle_end(world: &mut World) {
     // (sic) the letter is never 'Z': 'A'..'Y'.
     for dir in 0..NDIRS {
@@ -44,6 +44,7 @@ pub fn slow_cycle_end(world: &mut World) {
     }
     let roll = world.rng.range(0, 100);
     perform_random_event(world, roll);
+    crate::lua::on_slow(world);
 }
 
 /// A new session order: every session slot (`nterms`, connected or not) in

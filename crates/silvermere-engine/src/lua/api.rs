@@ -511,7 +511,8 @@ const fn rank(t: Tier) -> u8 {
         Tier::Blow => 0,
         Tier::Action => 1,
         Tier::Event => 2,
-        Tier::Load => 3,
+        Tier::Long => 3,
+        Tier::Load => 4,
     }
 }
 
@@ -835,6 +836,7 @@ impl Host for EngineHost<'_> {
                 Tier::Blow => "blow",
                 Tier::Action => "action",
                 Tier::Event => "event",
+                Tier::Long => "long",
                 Tier::Load => "load",
             }
             .into_lua_multi(lua),

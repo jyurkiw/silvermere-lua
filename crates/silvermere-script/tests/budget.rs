@@ -130,6 +130,7 @@ fn pcall_cannot_swallow_the_stop() {
 fn tiers_rise_with_rarity() {
     assert!(Tier::Blow.budget().0 < Tier::Action.budget().0);
     assert!(Tier::Action.budget().0 < Tier::Event.budget().0);
+    assert!(Tier::Event.budget().0 < Tier::Long.budget().0);
     assert!(Tier::Event.budget().0 < Tier::Load.budget().0);
 }
 

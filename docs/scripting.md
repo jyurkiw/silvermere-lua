@@ -22,6 +22,7 @@ memory_mb = 64      # all scripts together
 blow = 10000
 action = 100000
 event = 1000000
+long = 10000000
 load = 10000000
 ```
 
@@ -56,10 +57,11 @@ also stops the server's start, naming the file.
   | Blow | 10,000 | `fighter`, `blow`, `hit_roll`, `crit_roll`, `damage_roll`, `dodge_roll`, `monster_choice` |
   | Action | 100,000 | commands, `can_use`, `learns_power`, `keeps_combat`, `round_order`, `monster_may_attack`, `before_attack`, `counter`, `cast`, `swing` |
   | Event | 1,000,000 | `round_tick`, `medium_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `level_changed`, `rested`, `lua` clauses |
+  | Long | 10,000,000 | `long_tick` |
   | Load | 10,000,000 | loading a file |
 
   Some operations need at least a given tier: reading and telling work everywhere, but dealing damage, giving items or saving a value can't happen inside a Blow hook (see [The game API](#the-game-api)).
-  - `sm.tier()` says which tier the script is running at: `'blow'`, `'action'`, `'event'` or `'load'`.
+  - `sm.tier()` says which tier the script is running at: `'blow'`, `'action'`, `'event'`, `'long'` or `'load'`.
   - `sm.after_blow(fn)`, in a Blow hook, hands `fn` over to run at the Action tier once the attack, or the script's extra blow, is over: so a `blow` hook can throw the foe out of the room after the hit lands. Anywhere else it's an error (do the thing at once). An error in `fn` is logged as `after a blow`.
 - **Errors:** a hook that errors or runs out of budget is logged and skipped. The game goes on as if the hook weren't there. After 3 budget stops in a row, the script's file is switched off. Sysops see each script's hook counts with `/scripts` and switch a file back on with `/scripts on FILE`.
 
@@ -379,6 +381,7 @@ With no such file, `https://github.com/jyurkiw/silvermere-modules` is searched. 
 | `logout` | player (still in the game) | — |
 | `round_tick` | none: walk `sm.players()` | — |
 | `medium_tick` | none: every medium cycle (3 seconds, `secmed`), the beat wild monsters wander on. It runs after the players' updates and before the monsters' | — |
+| `long_tick` | none: every slow cycle (30 seconds, `secslow`), after all of the cycle's own work. It has ten times the budget of the other ticks: for world events that plan ahead, not for anything that must happen on time | — |
 | `equip_changed` | player | — |
 | `can_use` | player, item number, `"wear"` or `"wield"` | `false` refuses with the stock line; a string refuses with that line |
 | `before_attack` | player, monster, `"attack"` or `"cast"` | a monster takes the attack in its place; `false` or a string refuses (under [`cast` and `swing`](#changing-a-round-cast-and-swing)) |
