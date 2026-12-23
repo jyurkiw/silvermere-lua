@@ -661,6 +661,28 @@ pub fn refuse_use(
     let answers = fire(world, "can_use", Tier::Action, |h, lua| {
         (h.player(id)?, i64::from(item.0), how).into_lua_multi(lua)
     });
+    refusal(answers)
+}
+
+/// May the player on `id` buy `item` in shop `shop`? Asked for each of a shop's goods as LIST shows
+/// them, which leaves out a refused one, and again by BUY. The answers are [`refuse_use`]'s.
+pub fn refuse_buy(
+    world: &mut World,
+    id: crate::SessionId,
+    item: silvermere_types::ids::ItemNo,
+    shop: silvermere_types::ids::ShopNo,
+) -> Option<Option<silvermere_text::Msg>> {
+    if !has_hooks("can_buy") {
+        return None;
+    }
+    let answers = fire(world, "can_buy", Tier::Action, |h, lua| {
+        (h.player(id)?, i64::from(item.0), i64::from(shop.0)).into_lua_multi(lua)
+    });
+    refusal(answers)
+}
+
+/// The first refusal among a hook's answers: `false` for the stock line, a string for its own.
+fn refusal(answers: Vec<Value>) -> Option<Option<silvermere_text::Msg>> {
     for a in answers {
         match a {
             Value::Boolean(false) => return Some(None),
