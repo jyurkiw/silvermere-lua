@@ -518,6 +518,12 @@ pub fn buy_item(world: &mut World, id: SessionId, shopnum: ShopNo, name: &str) {
         .get(&item)
         .map(|i| i.name.clone())
         .unwrap_or_default();
+    // before the sale, which takes a copy of a limited item off the shelf
+    if let Some(line) = crate::lua::refuse_buy(world, id, item, shopnum) {
+        let line = line.unwrap_or(Msg::ShopCannotBuy { item: itm_name });
+        tell_user(world, id, line);
+        return;
+    }
     let result = if shop.shop_type == ShopType::DeedShop {
         deed_sale(world, id, shopnum, item, room)
     } else {

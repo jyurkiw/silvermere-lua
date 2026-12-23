@@ -15,9 +15,11 @@ use silvermere_engine::{SessionId, World};
 use silvermere_script::mlua::{IntoLuaMulti, Value};
 use silvermere_script::{IdLock, Tier};
 use silvermere_types::enums::{
-    ArmourType, ItemType, MessageLevel, WeaponClass, WeaponType, WornLocation,
+    ArmourType, ItemType, MessageLevel, ShopType, WeaponClass, WeaponType, WornLocation,
 };
-use silvermere_types::ids::{ClassNo, ItemNo};
+use silvermere_types::ids::{ClassNo, ItemNo, ShopNo};
+use silvermere_types::records::{Shop, ShopSlot};
+use silvermere_types::sizes::NSHOPITEMS;
 
 const ROOM: u32 = 1;
 const SHIELD: i32 = 10;
@@ -379,5 +381,80 @@ fn take_removes_carried_copies_and_counts_them() {
         fire_with(&mut w, id, "bad_take", Tier::Action, "nil"),
         Value::Boolean(false)
     );
+    lua::stop();
+}
+
+// What a shop has but won't sell: LIST leaves it out, BUY refuses it, and the shelf keeps it.
+#[test]
+fn a_script_keeps_goods_back_from_a_shops_buyers() {
+    let mut w = world();
+    let empty = ShopSlot {
+        item: ItemNo(0),
+        maxqty: 0,
+        qty: 0,
+        regentime: 0,
+        regennum: 0,
+        regenpct: 0,
+    };
+    let store = Shop {
+        number: ShopNo(1),
+        name: "Store".into(),
+        desc: Default::default(),
+        shop_type: ShopType::General,
+        minlevel: 0,
+        maxlevel: 0,
+        markup: 0,
+        ownable: 0,
+        expandable: 0,
+        trainclass: ClassNo(0),
+        stock: [empty; NSHOPITEMS],
+    };
+    w.shops.insert(ShopNo(1), store);
+    scripted(
+        &mut w,
+        r#"
+        SHOP = sm.define.shop{ id = 'tent', name = 'Tent', like = 1,
+          items = { { item = 10, stock = 5 }, { item = 11, stock = 5 }, { item = 12, stock = 5 } } }
+        sm.on('can_buy', function(p, item, shop)
+          if shop ~= sm.id.shop('tent') or p.name ~= 'Wilf' then return end
+          if item == 10 then return 'The smith shakes his head.' end
+          if item == 12 then return false end
+        end)
+        "#,
+    );
+    lua::define_into_world(&mut w).expect("the shop is defined");
+    let shop = w.shops.values().find(|s| s.name == "Tent").unwrap().number;
+    for s in w.shops.get_mut(&shop).unwrap().stock.iter_mut() {
+        s.qty = s.maxqty as _;
+    }
+    let ids = [
+        enter(&mut w, "Wilf", ROOM, MessageLevel::High),
+        enter(&mut w, "Ann", ROOM, MessageLevel::High),
+    ];
+    let seen = |w: &mut World, id, name: Option<&str>| {
+        w.session_mut(id).unwrap().character.as_mut().unwrap().class = ClassNo(1);
+        text_of(w, id);
+        match name {
+            None => silvermere_engine::display::shop::display_shop_items(w, id, shop),
+            Some(n) => silvermere_engine::commands::shop::buy_item(w, id, shop, n),
+        }
+        text_of(w, id)
+    };
+    let list = seen(&mut w, ids[0], None);
+    assert!(list.contains("cloak"), "{list}");
+    assert!(
+        !list.contains("shield") && !list.contains("dagger"),
+        "{list}"
+    );
+    let list = seen(&mut w, ids[1], None);
+    assert!(list.contains("shield") && list.contains("dagger"), "{list}");
+
+    let line = seen(&mut w, ids[0], Some("shield"));
+    assert!(line.contains("The smith shakes his head."), "{line}");
+    let line = seen(&mut w, ids[0], Some("dagger"));
+    assert!(line.contains("dagger"), "the stock refusal: {line}");
+    let line = seen(&mut w, ids[1], Some("dagger"));
+    let left: Vec<_> = w.shops[&shop].stock.iter().take(3).map(|s| s.qty).collect();
+    assert_eq!(left, [5, 5, 4], "only what was sold is gone: {line}");
     lua::stop();
 }

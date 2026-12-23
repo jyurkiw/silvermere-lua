@@ -140,6 +140,9 @@ pub fn display_shop_items(world: &mut World, id: SessionId, shopnum: ShopNo) {
         let Some(itm) = world.items.get(&item).cloned() else {
             continue;
         };
+        if crate::lua::refuse_buy(world, id, item, shopnum).is_some() {
+            continue;
+        }
         if !shown {
             tell_user(world, id, Msg::ShopListIntro);
             tell_user(world, id, Msg::ShopListHeader);

@@ -55,7 +55,7 @@ also stops the server's start, naming the file.
   | Tier | Budget | Used by |
   |---|---|---|
   | Blow | 10,000 | `fighter`, `blow`, `hit_roll`, `crit_roll`, `damage_roll`, `dodge_roll`, `monster_choice` |
-  | Action | 100,000 | commands, `can_use`, `learns_power`, `keeps_combat`, `round_order`, `monster_may_attack`, `before_attack`, `counter`, `cast`, `swing` |
+  | Action | 100,000 | commands, `can_use`, `can_buy`, `learns_power`, `keeps_combat`, `round_order`, `monster_may_attack`, `before_attack`, `counter`, `cast`, `swing` |
   | Event | 1,000,000 | `round_tick`, `medium_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `level_changed`, `rested`, `lua` clauses |
   | Long | 10,000,000 | `long_tick` |
   | Load | 10,000,000 | loading a file |
@@ -385,6 +385,7 @@ With no such file, `https://github.com/jyurkiw/silvermere-modules` is searched. 
 | `long_tick` | none: every slow cycle (30 seconds, `secslow`), after all of the cycle's own work. It has ten times the budget of the other ticks: for world events that plan ahead, not for anything that must happen on time | — |
 | `equip_changed` | player | — |
 | `can_use` | player, item number, `"wear"` or `"wield"` | `false` refuses with the stock line; a string refuses with that line |
+| `can_buy` | player, item number, shop number | asked by LIST for each of a shop's goods, and by BUY. `false` or a string leaves the item out of the list, and BUY refuses with the stock line or that one. The shelf keeps its stock, and SELL isn't asked. `sm.id.shop('name')` is a pack's own shop's number |
 | `before_attack` | player, monster, `"attack"` or `"cast"` | a monster takes the attack in its place; `false` or a string refuses (under [`cast` and `swing`](#changing-a-round-cast-and-swing)) |
 | `fighter` | attacker, defender, `a`, `d`, move | change `a` and `d` in place (below) |
 | `blow` | attacker, defender, `b`, move | set `b.damage` to change a hit's damage. A hit brought to 0 becomes one the armour stopped |
