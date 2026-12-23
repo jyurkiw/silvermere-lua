@@ -209,6 +209,28 @@ fn despawning_takes_a_monster_out_with_nothing_left() {
 }
 
 #[test]
+fn a_rooms_own_monster_that_is_despawned_can_be_made_again() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('despawn', function(p, m) return m:despawn('test') end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let mut room = w.room(ROOM).unwrap().clone();
+    room.specmon = RAT;
+    w.rooms.insert(ROOM, room);
+    // another monster is in the room too, and is still counted afterwards
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    w.monsters.get_mut(&RAT).unwrap().curalive = 1;
+    let state = w.room_state.get_mut(&ROOM).unwrap();
+    (state.specalive, state.nummonsters) = (true, 1);
+    call(&mut w, "despawn", Tier::Action, k, rat);
+    assert!(!w.room_state.get(&ROOM).unwrap().specalive);
+    assert_eq!(counts(&w), (1, 0));
+    lua::stop();
+}
+
+#[test]
 fn killing_an_owned_monster_gives_nothing() {
     let mut w = world();
     scripted(
