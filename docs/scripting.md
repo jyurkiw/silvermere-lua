@@ -524,10 +524,14 @@ end)
   | `after_exit` | after the move, every way out | — |
   | `after_enter` | after the move, every way in | — |
   | `tick` | each combat round, once for each hooked room with a player or monster in it; `who` is nil. A `who` filter ticks only rooms with a player (or a monster) in them | — |
-  | `before_spawn` | before a monster is made in the room, once the spawn's own rules allow it; `who` is nil, and a `who = 'monster'` filter takes it | — (set `ctx.arrive`, below) |
+  | `before_spawn` | before a monster is made in the room, once the spawn's own rules allow it; `who` is nil, and a `who = 'monster'` filter takes it | — (set `ctx.refuse`, `ctx.monster` or `ctx.arrive`, below) |
 
 - **`ctx`** has `event`; `room` (`{ map, room }`, the hooked room); `from` (on entering) or `to` (on leaving), the room on the other side; `how` (`"walk"`, `"teleport"`, `"death"` for the way out of the room a player died in, `"respawn"` into the death room); `forced`; `dir` (`before_exit`: `"north"`, ...); and `who = { kind, id }`.
-- **`before_spawn`** gets `ctx.reason`, why the monster is made (`"pass"` the spawn pass, `"lair"` a Lair filling as a player walks in, `"specmon"` the room's own monster, `"preload"` the start-up and periodic Lair and Shop fill, `"script"` `sm.room.spawn`, `"summon"` a spell, `"sysop"`, `"action"` a stock room script), and `ctx.monster`, the kind's number. Setting **`ctx.arrive`** to a line replaces the kind's arrival line for this spawn; `%s` in it is the monster's name. Every hook for the spawn gets the same `ctx`, so a later hook sees what an earlier one set, and the last line set is used. A hook may spawn or kill in the room; the spawn then checks the room's limits again and may not happen.
+- **`before_spawn`** gets `ctx.reason`, why the monster is made (`"pass"` the spawn pass, `"lair"` a Lair filling as a player walks in, `"specmon"` the room's own monster, `"preload"` the start-up and periodic Lair and Shop fill, `"script"` `sm.room.spawn`, `"summon"` a spell, `"sysop"`, `"action"` a stock room script), and `ctx.monster`, the kind's number. Setting **`ctx.arrive`** to a line replaces the kind's arrival line for this spawn; `%s` in it is the monster's name. Every hook for the spawn gets the same `ctx`, so a later hook sees what an earlier one set, and the last line set is used.
+  - **`ctx.refuse = true`** keeps the monster from being made. Whatever made it carries on as if the room were full, and tries again when it next would.
+  - **Another number in `ctx.monster`** makes that kind instead. It must be let in by its own rules (how many may be alive, a unique one's wait) and the room's, else nothing is made. Put in place of a room's own monster (`specmon`) it's an ordinary one, so the room counts it and still wants its own: the hook is asked again at the next walk in.
+
+  A hook may spawn or kill in the room; the spawn then checks the room's limits again and may not happen.
 
   ```lua
   -- the Old Trade Road's dogs arrive at their carcass

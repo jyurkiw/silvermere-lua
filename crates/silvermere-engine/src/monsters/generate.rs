@@ -9,8 +9,9 @@
 //! The pool and pick, the delay and the unique wait are `silvermere_rules::spawn`.
 //!
 //! Once every refusal has passed, a room's `before_spawn` hooks run (`crate::lua::rooms`).
-//! They see the room, the [`Reason`] and the chosen kind, and may set the arrival line. A hook
-//! can change the room (spawn or kill there), so the room's limits are checked again after.
+//! They see the room, the [`Reason`] and the chosen kind, and may refuse the spawn, put another
+//! kind in its place or set the arrival line. A hook can change the room (spawn or kill there),
+//! so the room's limits are checked again after, for the kind it's now to be.
 //!
 //! Not carried: the crash-recovery flag, the developer-mode audit line, the retries when
 //! a new record's number clashes (numbers come from the free list and never clash), the
@@ -165,7 +166,7 @@ fn generate(world: &mut World, room: RoomKey, req: Request, skip: Skip) -> Optio
     // forced spawn into a missing room crashed the original; here it stops.)
     let rm = world.room(room)?.clone();
     let state = world.room_state.get(&room)?.clone();
-    let own_specmon = monnum.0 != 0 && rm.specmon == monnum;
+    let mut own_specmon = monnum.0 != 0 && rm.specmon == monnum;
     if state.nummonsters >= rm.maxmonsters && !own_specmon && !force && !skip.limit {
         return None;
     }
@@ -202,7 +203,7 @@ fn generate(world: &mut World, room: RoomKey, req: Request, skip: Skip) -> Optio
         }
     }
     // the known monster
-    let known_no = if monnum.0 != 0 {
+    let mut known_no = if monnum.0 != 0 {
         if rm.specmon == monnum && state.specalive {
             return None;
         }
@@ -211,29 +212,37 @@ fn generate(world: &mut World, room: RoomKey, req: Request, skip: Skip) -> Optio
         let pool = spawn::pool(&world.monqref, areatype, minlevel, maxlevel);
         spawn::pick(&pool, &mut world.rng)?
     };
-    let kmon = world.monsters.get(&known_no)?.clone();
-    // tournament play: no guards, no angels
-    if world.config.tournament_play
-        && matches!(kmon.montype, MonsterType::Guard | MonsterType::Angel)
-    {
+    let mut kmon = world.monsters.get(&known_no)?.clone();
+    if !kind_may(world, &kmon) {
         return None;
-    }
-    // how many may be alive; a killed unique monster's wait
-    if kmon.maxalive > 0 {
-        if kmon.curalive >= kmon.maxalive {
-            return None;
-        }
-        if kmon.maxalive == 1 {
-            let now = world.wall;
-            if !spawn::unique_ready(kmon.killed_at, now, kmon.regenhrs, &mut world.rng) {
-                return None;
-            }
-        }
     }
     // the room's before_spawn hooks; what they did to the room is checked again
     let mut arrive = None;
     if crate::lua::rooms::spawn_hooked(room) {
-        arrive = crate::lua::rooms::before_spawn(world, room, reason.word(), known_no);
+        let answer = crate::lua::rooms::before_spawn(world, room, reason.word(), known_no);
+        if answer.refused {
+            return None;
+        }
+        arrive = answer.arrive;
+        if let Some(other) = answer.kind {
+            // another kind in its place: held to the rules of its own kind, and to the
+            // room's as an ordinary monster unless it's now the room's own
+            known_no = other;
+            kmon = world.monsters.get(&other)?.clone();
+            if !kind_may(world, &kmon) {
+                return None;
+            }
+            own_specmon = rm.specmon == other;
+            let c = RoomKey {
+                map: room.map,
+                room: rm.ctlroom,
+            };
+            let counted = rm.ctlroom.0 != 0
+                && !own_specmon
+                && world.room(c).is_some()
+                && world.room_state.contains_key(&c);
+            ctl = counted.then_some(c);
+        }
         if !still_room(
             world,
             room,
@@ -333,6 +342,26 @@ fn generate(world: &mut World, room: RoomKey, req: Request, skip: Skip) -> Optio
         );
     }
     Some(number)
+}
+
+/// Whether the kind's own rules let another be made: no guards or angels in tournament play,
+/// how many may be alive, and a killed unique monster's wait.
+fn kind_may(world: &mut World, kmon: &KnownMonster) -> bool {
+    if world.config.tournament_play
+        && matches!(kmon.montype, MonsterType::Guard | MonsterType::Angel)
+    {
+        return false;
+    }
+    if kmon.maxalive > 0 {
+        if kmon.curalive >= kmon.maxalive {
+            return false;
+        }
+        if kmon.maxalive == 1 {
+            let now = world.wall;
+            return spawn::unique_ready(kmon.killed_at, now, kmon.regenhrs, &mut world.rng);
+        }
+    }
+    true
 }
 
 /// Whether `room` can still take `known` after its `before_spawn` hooks ran, by the same

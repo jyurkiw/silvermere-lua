@@ -683,6 +683,87 @@ fn a_spawn_its_hook_made_room_for_no_longer_happens() {
     silvermere_engine::lua::stop();
 }
 
+// A before_spawn hook may refuse a spawn, or put another kind in its place.
+#[test]
+fn a_before_spawn_hook_refuses_or_changes_the_kind() {
+    let mut w = scripted(
+        world(),
+        &format!(
+            "ANSWER, SEEN = nil, ''
+             sm.room.on('before_spawn', {{ map = 1, rooms = {{ {NORMAL} }} }}, function(ctx)
+               if ANSWER == 'refuse' then ctx.refuse = true
+               elseif ANSWER == 'nonsense' then ctx.refuse, ctx.monster = 'yes', 'rat'
+               elseif ANSWER then ctx.monster = ANSWER end
+             end)
+             sm.room.on('before_spawn', {{ map = 1, rooms = {{ {NORMAL} }} }}, function(ctx)
+               SEEN = tostring(ctx.monster)
+             end)
+             sm.on('answer', function(a) ANSWER = a end)
+             sm.on('seen', function() return SEEN end)"
+        ),
+    );
+    // a word, or a kind's number
+    let set = |w: &mut World, answer: &str| {
+        use silvermere_script::mlua::IntoLuaMulti;
+        silvermere_engine::lua::fire(w, "answer", silvermere_script::Tier::Action, |_, lua| {
+            match answer.parse::<i64>() {
+                Ok(n) => n.into_lua_multi(lua),
+                Err(_) => answer.into_lua_multi(lua),
+            }
+        });
+    };
+    let kinds = |w: &World| -> Vec<i32> {
+        here(w, NORMAL)
+            .into_iter()
+            .map(|n| w.active_monsters.peek(n).unwrap().knownnum.0)
+            .collect()
+    };
+    let make = |w: &mut World, kind: i32| {
+        let req = Request {
+            areatype: -1,
+            monnum: MonsterNo(kind),
+            minlevel: 0,
+            maxlevel: 0,
+            owner: None,
+            ally: false,
+            force: false,
+            reason: silvermere_engine::monsters::generate::Reason::Specmon,
+        };
+        generate_monster(w, key(NORMAL), req)
+    };
+    w.rooms.get_mut(&key(NORMAL)).unwrap().maxmonsters = 2;
+    set(&mut w, "refuse");
+    assert!(make(&mut w, 1).is_none());
+    assert_eq!(w.room_state[&key(NORMAL)].nummonsters, 0);
+    // values of the wrong type change nothing
+    set(&mut w, "nonsense");
+    assert!(make(&mut w, 1).is_some());
+    assert_eq!(kinds(&w), [1]);
+    // another kind, which a later hook sees; it's counted as its own kind
+    w.monsters.get_mut(&MonsterNo(3)).unwrap().maxalive = 5;
+    let alive = w.monsters[&MonsterNo(3)].curalive;
+    set(&mut w, "3");
+    assert!(make(&mut w, 1).is_some());
+    assert_eq!(kinds(&w), [1, 3]);
+    assert_eq!(ask(&mut w, "seen"), "3");
+    assert_eq!(w.monsters[&MonsterNo(3)].curalive, alive + 1);
+    assert_eq!(w.room_state[&key(NORMAL)].nummonsters, 2);
+    // in place of the room's own monster it's an ordinary one: the full room has no place
+    // for it, and the room's own isn't alive
+    w.rooms.get_mut(&key(NORMAL)).unwrap().specmon = MonsterNo(1);
+    assert!(make(&mut w, 1).is_none());
+    w.rooms.get_mut(&key(NORMAL)).unwrap().maxmonsters = 3;
+    assert!(make(&mut w, 1).is_some());
+    assert_eq!(kinds(&w), [1, 3, 3]);
+    assert!(!w.room_state[&key(NORMAL)].specalive);
+    // the kind's own limit holds
+    w.rooms.get_mut(&key(NORMAL)).unwrap().maxmonsters = 9;
+    let k = w.monsters.get_mut(&MonsterNo(3)).unwrap();
+    k.maxalive = k.curalive;
+    assert!(make(&mut w, 1).is_none());
+    silvermere_engine::lua::stop();
+}
+
 // --- wandering and following -------------------------------------------------------
 
 /// A room of monster group `group` with exits `exits`.
