@@ -496,7 +496,7 @@ fn tier_needed(op: &str) -> Tier {
         | "room_players" | "room_wild_monsters" | "room_exits" | "room_flags" | "room_tell"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" | "script_tier" | "after_blow"
-        | "script_warn" | "debug_write" | "now" | "store_get" | "store_rows" => Tier::Blow,
+        | "script_warn" | "debug_write" | "now" | "monster_list" | "store_get" | "store_rows" => Tier::Blow,
         "spell_get" | "item_available" | "spell_rounds" | "monster_resist" | "book" => Tier::Blow,
         "player_resist" | "monster_ability" => Tier::Blow,
         "player_damage" | "end_player_spell" => Tier::Action,
@@ -512,9 +512,14 @@ fn tier_needed(op: &str) -> Tier {
         }
         // a saved value is a database write: not on every blow
         "saved_set" | "saved_world_set" | "store_put" | "store_delete" => Tier::Action,
+        // nor a line of the server's log
+        "log" => Tier::Action,
         _ => Tier::Event,
     }
 }
+
+/// The most characters of a script's line in the server's log.
+const LOG_LINE: usize = 1000;
 
 const fn rank(t: Tier) -> u8 {
     match t {
@@ -572,6 +577,33 @@ impl Host for EngineHost<'_> {
                 ok.into_lua_multi(lua)
             }
             "now" => w.wall.into_lua_multi(lua),
+            "monster_list" => {
+                let cache = w.active_monsters.cache();
+                (cache.monsbuf(), cache.pinned_count()).into_lua_multi(lua)
+            }
+            "log" => {
+                let level: String = arg(lua, &args, 0, op)?;
+                let text: String = arg(lua, &args, 1, op)?;
+                let pack = silvermere_script::define::script_pack(lua)
+                    .unwrap_or_else(|| "scripts".to_string());
+                // one line of the log, whatever is in it
+                let text: String = text
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .take(LOG_LINE)
+                    .collect();
+                match level.as_str() {
+                    "info" => tracing::info!(target: "silvermere::script", pack, "{text}"),
+                    "warn" => tracing::warn!(target: "silvermere::script", pack, "{text}"),
+                    "error" => tracing::error!(target: "silvermere::script", pack, "{text}"),
+                    _ => {
+                        return Err(silvermere_script::mlua::Error::runtime(format!(
+                            "sm.log: no level `{level}` (info, warn, error)"
+                        )));
+                    }
+                }
+                ().into_lua_multi(lua)
+            }
             "script_warn" => {
                 let file: String = arg(lua, &args, 0, op)?;
                 let text: String = arg(lua, &args, 1, op)?;
