@@ -191,10 +191,34 @@ pub struct ShopDef {
     pub like: Option<i64>,
     pub name: Option<String>,
     pub items: Vec<i64>,
+    /// How the shelf of an item in `items` is stocked, for those that say.
+    pub shelves: Vec<(i64, Shelf)>,
     /// Items a change takes out of the shop's slots, before `items` go in.
     pub remove: Vec<i64>,
     /// `sm.define.trainer`: a new shop of the Training type, built from nothing.
     pub training: Option<Training>,
+}
+
+/// An item's shelf: how many it holds, and how it's filled again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shelf {
+    pub stock: u16,
+    /// Minutes between restocks; 0 restocks at a start and in the daily cleanup only.
+    pub restock: u16,
+    /// Copies a restock adds.
+    pub by: i16,
+    /// The percent of restocks that bring any.
+    pub chance: u8,
+}
+
+impl Shelf {
+    /// What an item given by its number alone gets.
+    const PLAIN: Shelf = Shelf {
+        stock: 1,
+        restock: 0,
+        by: 1,
+        chance: 100,
+    };
 }
 
 /// What a trainer trains: TRAIN's checks read these from the shop record
@@ -1308,10 +1332,28 @@ impl Collector {
         if matches!(target, Target::New(_)) && like.is_none() {
             return Err(err(w, "a new shop needs `like`, the shop it copies"));
         }
-        let items: Vec<i64> = match opt::<Table>(t, w, "items")? {
-            None => Vec::new(),
-            Some(list) => list.sequence_values::<i64>().collect::<mlua::Result<_>>()?,
-        };
+        let (mut items, mut shelves) = (Vec::new(), Vec::new());
+        if let Some(list) = opt::<Table>(t, w, "items")? {
+            for entry in list.sequence_values::<Value>() {
+                match entry? {
+                    Value::Integer(n) => items.push(n),
+                    Value::Table(entry) => {
+                        let (item, shelf) = shelf(&entry)?;
+                        items.push(item);
+                        shelves.push((item, shelf));
+                    }
+                    other => {
+                        return Err(err(
+                            w,
+                            format!(
+                                "items are numbers, or {{ item = n, stock = n }}: not a {}",
+                                other.type_name()
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
         if items.len() > silvermere_types::NSHOPITEMS {
             return Err(err(
                 w,
@@ -1333,6 +1375,7 @@ impl Collector {
             like,
             name: opt(t, w, "name")?,
             items,
+            shelves,
             remove,
             training: None,
         };
@@ -1399,6 +1442,7 @@ impl Collector {
             like: None,
             name: Some(name),
             items: Vec::new(),
+            shelves: Vec::new(),
             remove: Vec::new(),
             training: Some(Training {
                 trainclass,
@@ -2802,18 +2846,23 @@ impl Definitions {
                     problems.push(format!("shop {n}: item {item} is not in the world"));
                     continue;
                 }
-                if rec.stock.iter().any(|x| i64::from(x.item.0) == item) {
+                let said = s.shelves.iter().find(|(n, _)| *n == item).map(|x| x.1);
+                let held = rec.stock.iter().position(|x| i64::from(x.item.0) == item);
+                // sold already: only a shelf that says how it's stocked changes anything
+                if held.is_some() && said.is_none() {
                     continue;
                 }
-                match rec.stock.iter_mut().find(|x| x.item.0 == 0) {
-                    Some(slot) => {
-                        *slot = ShopSlot {
+                let shelf = said.unwrap_or(Shelf::PLAIN);
+                let at = held.or_else(|| rec.stock.iter().position(|x| x.item.0 == 0));
+                match at {
+                    Some(at) => {
+                        rec.stock[at] = ShopSlot {
                             item: ItemNo(item as i32),
-                            maxqty: 1,
-                            qty: 1,
-                            regentime: 0,
-                            regennum: 1,
-                            regenpct: 100,
+                            maxqty: shelf.stock,
+                            qty: shelf.stock,
+                            regentime: shelf.restock,
+                            regennum: shelf.by,
+                            regenpct: shelf.chance,
                         };
                     }
                     None => problems.push(format!("shop {n}: no free slot for item {item}")),
@@ -3006,6 +3055,46 @@ impl Definitions {
 }
 
 /// The shop record of `sm.define.trainer`: the Training type, no stock, no description.
+/// An entry of a shop's `items` that says how its shelf is stocked:
+/// `{ item = n, stock = 20, restock = 120, by = 5, chance = 50 }`.
+fn shelf(t: &Table) -> mlua::Result<(i64, Shelf)> {
+    let w = "shop";
+    for pair in t.pairs::<Value, Value>() {
+        let (key, _) = pair?;
+        let known = ["item", "stock", "restock", "by", "chance"];
+        let name = key.as_string().map(|s| s.to_string_lossy());
+        if !name.as_ref().is_some_and(|n| known.contains(&n.as_str())) {
+            return Err(err(
+                w,
+                format!("an entry of `items` takes {}", known.join(", ")),
+            ));
+        }
+    }
+    let Some(item) = opt::<i64>(t, w, "item")? else {
+        return Err(err(w, "an entry of `items` needs its `item`"));
+    };
+    let number = |field: &str, low: i64, high: i64, unsaid: i64| -> mlua::Result<i64> {
+        let n = opt::<i64>(t, w, field)?.unwrap_or(unsaid);
+        if (low..=high).contains(&n) {
+            Ok(n)
+        } else {
+            Err(err(
+                w,
+                format!("item {item}: `{field}` is {low} to {high}, not {n}"),
+            ))
+        }
+    };
+    let stock = number("stock", 1, 10_000, 1)?;
+    let shelf = Shelf {
+        stock: stock as u16,
+        // a week at the most
+        restock: number("restock", 0, 10_080, 0)? as u16,
+        by: number("by", 1, stock, stock)? as i16,
+        chance: number("chance", 1, 100, 100)? as u8,
+    };
+    Ok((item, shelf))
+}
+
 fn trainer_shop(number: i64, name: Option<String>, tr: &Training) -> Shop {
     let empty = ShopSlot {
         item: ItemNo(0),
