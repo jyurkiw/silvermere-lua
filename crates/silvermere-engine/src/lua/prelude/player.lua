@@ -132,3 +132,10 @@ function Player.add_exp(p, amount)
   if math.type(amount) ~= 'integer' or amount < 0 then error('p:add_exp(whole number, 0 or more)', 2) end
   return op('add_exp', rawget(p, 'id'), amount)
 end
+-- evil points, as an attack on somebody good costs, for something already done
+function Player.add_evil(p, points)
+  if math.type(points) ~= 'integer' or points < 0 or points > 300 then
+    error('p:add_evil(whole number, 0 to 300)', 2)
+  end
+  return op('add_evil', rawget(p, 'id'), points)
+end

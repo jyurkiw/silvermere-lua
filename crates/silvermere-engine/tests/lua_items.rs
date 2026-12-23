@@ -453,6 +453,67 @@ fn add_exp_gives_experience_with_the_gain_line() {
     lua::stop();
 }
 
+/// `p:add_evil(n)` charges for a deed that's done: warnings don't refuse it, a changed
+/// alignment takes off what it forbids, and the stock limits hold.
+#[test]
+fn add_evil_charges_for_what_is_done() {
+    use silvermere_types::flags::PlayerSettings;
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('evil', function(p, n) return p:add_evil(n) end)
+         sm.on('bad_evil', function(p, n) return (pcall(p.add_evil, p, n)) end)",
+    );
+    let id = carrying(&mut w, "Ann");
+    let evil = |w: &World| w.session(id).unwrap().player().unwrap().evil;
+    let edit = |w: &mut World, f: &dyn Fn(&mut silvermere_types::records::Character)| {
+        f(w.session_mut(id).unwrap().character.as_mut().unwrap());
+    };
+    edit(&mut w, &|c| {
+        c.evil = 0;
+        c.settings.insert(PlayerSettings::EVILWARN);
+    });
+    let yes = Value::Boolean(true);
+    let no = Value::Boolean(false);
+    assert_eq!(fire_with(&mut w, id, "evil", Tier::Blow, "10"), Value::Nil);
+    assert_eq!(evil(&w), 0);
+    text_of(&mut w, id);
+    assert_eq!(fire_with(&mut w, id, "evil", Tier::Action, "10"), yes);
+    assert_eq!(evil(&w), 10);
+    let c = w.session(id).unwrap().player().unwrap();
+    assert!(c.settings.contains(PlayerSettings::EVILADDED));
+    assert!(!text_of(&mut w, id).is_empty(), "they are told");
+    assert_eq!(fire_with(&mut w, id, "evil", Tier::Action, "0"), no);
+    for bad in ["-1", "1.5", "301", "nil"] {
+        assert_eq!(
+            fire_with(&mut w, id, "bad_evil", Tier::Action, bad),
+            no,
+            "{bad}"
+        );
+    }
+    // a good dagger comes out of a hand that isn't good any more
+    w.items.get_mut(&ItemNo(DAGGER)).unwrap().abilities[0] =
+        (silvermere_types::enums::Ability::Good, 0);
+    edit(&mut w, &|c| {
+        c.evil = -60;
+        c.weapon = ItemNo(DAGGER);
+    });
+    assert_eq!(fire_with(&mut w, id, "evil", Tier::Action, "100"), yes);
+    assert_eq!(evil(&w), 40);
+    assert_eq!(
+        w.session(id).unwrap().player().unwrap().weapon,
+        ItemNo::default()
+    );
+    // the stock limits
+    edit(&mut w, &|c| c.evil = 301);
+    assert_eq!(fire_with(&mut w, id, "evil", Tier::Action, "10"), no);
+    edit(&mut w, &|c| c.evil = 0);
+    w.config.tournament_play = true;
+    assert_eq!(fire_with(&mut w, id, "evil", Tier::Action, "10"), no);
+    assert_eq!(evil(&w), 0);
+    lua::stop();
+}
+
 /// `p:take(item, n)` takes up to n carried copies, at the action tier, and says how many.
 #[test]
 fn take_removes_carried_copies_and_counts_them() {

@@ -35,7 +35,7 @@ pub mod points;
 pub mod timers;
 
 pub use forgive::attempt_to_forgive;
-pub use points::{add_evil_points, update_allowed_worn_items};
+pub use points::{add_evil_points, charge_evil, update_allowed_worn_items};
 pub use timers::{
     EvilTimer, Give, TimerKind, add_evil_timer, already_evil, decrement_evil_timers,
     display_evil_star, is_in_retaliation, remove_single_timer, should_give_evil, shows_evil_star,
