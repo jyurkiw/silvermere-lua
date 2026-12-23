@@ -97,6 +97,63 @@ pub fn persist_stock(world: &mut World, shop: ShopNo) {
             shop,
             qty,
         }));
+    keep_shelves(world, shop);
+}
+
+/// Where a kept shelf's count is saved: among the scripts' world values, under a name no
+/// pack can have. By item and not by slot, so a pack may move its shelves about.
+fn shelf_key(shop: ShopNo, item: ItemNo) -> String {
+    format!("@shelf:{}:{}", shop.0, item.0)
+}
+
+/// Saves the counts of `shop`'s kept shelves ([`World::kept_shelves`]) that have changed.
+/// `shop_stock` can't hold them: a script's shop isn't in the database.
+fn keep_shelves(world: &mut World, shop: ShopNo) {
+    let Some(shp) = world.shops.get(&shop) else {
+        return;
+    };
+    let first = (shop, ItemNo(i32::MIN));
+    let last = (shop, ItemNo(i32::MAX));
+    for &(_, item) in world.kept_shelves.range(first..=last) {
+        let Some(slot) = shp.stock.iter().find(|s| s.item == item) else {
+            continue;
+        };
+        let key = shelf_key(shop, item);
+        // as `sm.saved_world` writes a whole number
+        let value = format!("i{}", slot.qty);
+        if world.script_world_state.get(&key) == Some(&value) {
+            continue;
+        }
+        world.script_world_state.insert(key.clone(), value.clone());
+        world
+            .outbox
+            .push(EngineOutput::Persist(PersistRequest::ScriptWorldState {
+                key,
+                value: Some(value),
+            }));
+    }
+}
+
+/// Puts the saved counts on the kept shelves, never more than a shelf holds now. One with
+/// nothing saved is new: it stays at its `start`, which is saved, so that it's new only once.
+pub fn settle_kept_shelves(world: &mut World) {
+    let mut shops = std::collections::BTreeSet::new();
+    for &(shop, item) in &world.kept_shelves {
+        shops.insert(shop);
+        let saved = world
+            .script_world_state
+            .get(&shelf_key(shop, item))
+            .and_then(|v| v.strip_prefix('i')?.parse::<u16>().ok());
+        if let Some(qty) = saved
+            && let Some(shp) = world.shops.get_mut(&shop)
+            && let Some(slot) = shp.stock.iter_mut().find(|s| s.item == item)
+        {
+            slot.qty = qty.min(slot.maxqty);
+        }
+    }
+    for shop in shops {
+        keep_shelves(world, shop);
+    }
 }
 
 /// What [`get_shop_item_from_name`] found.

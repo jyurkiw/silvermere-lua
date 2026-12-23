@@ -229,6 +229,8 @@ pub fn define_into_world(world: &mut World) -> Result<(), String> {
     world.classes = classes.into_iter().map(|r| (r.number, r)).collect();
     world.items = items.into_iter().map(|r| (r.number, r)).collect();
     world.shops = shops.into_iter().map(|r| (r.number, r)).collect();
+    world.kept_shelves = defs.kept_shelves();
+    crate::shops::settle_kept_shelves(world);
     world.spells = spells.into_iter().map(|r| (r.number, r)).collect();
     world.text_blocks = text_blocks
         .into_iter()

@@ -209,6 +209,9 @@ pub struct Shelf {
     pub by: i16,
     /// The percent of restocks that bring any.
     pub chance: u8,
+    /// How many are on it the first time. A shelf that says so keeps its count over a restart
+    /// ([`Definitions::kept_shelves`]); `None` is a full shelf at every start.
+    pub start: Option<u16>,
 }
 
 impl Shelf {
@@ -218,6 +221,7 @@ impl Shelf {
         restock: 0,
         by: 1,
         chance: 100,
+        start: None,
     };
 }
 
@@ -3010,7 +3014,7 @@ impl Definitions {
                         rec.stock[at] = ShopSlot {
                             item: ItemNo(item as i32),
                             maxqty: shelf.stock,
-                            qty: shelf.stock,
+                            qty: shelf.start.unwrap_or(shelf.stock),
                             regentime: shelf.restock,
                             regennum: shelf.by,
                             regenpct: shelf.chance,
@@ -3205,6 +3209,29 @@ impl Definitions {
     }
 }
 
+impl Definitions {
+    /// The shelves whose count is kept over a restart: those that say what they `start` with.
+    /// Changes count in load order, each over the last, as [`Definitions::apply`] makes them.
+    pub fn kept_shelves(&self) -> std::collections::BTreeSet<(ShopNo, ItemNo)> {
+        let mut kept = std::collections::BTreeSet::new();
+        for s in &self.shops {
+            let shop = ShopNo(s.target.number() as i32);
+            for &item in &s.remove {
+                kept.remove(&(shop, ItemNo(item as i32)));
+            }
+            for &(item, shelf) in &s.shelves {
+                let key = (shop, ItemNo(item as i32));
+                if shelf.start.is_some() {
+                    kept.insert(key);
+                } else {
+                    kept.remove(&key);
+                }
+            }
+        }
+        kept
+    }
+}
+
 /// The shop record of `sm.define.trainer`: the Training type, no stock, no description.
 /// An entry of a shop's `items` that says how its shelf is stocked:
 /// `{ item = n, stock = 20, restock = 120, by = 5, chance = 50 }`.
@@ -3212,7 +3239,7 @@ fn shelf(t: &Table) -> mlua::Result<(i64, Shelf)> {
     let w = "shop";
     for pair in t.pairs::<Value, Value>() {
         let (key, _) = pair?;
-        let known = ["item", "stock", "restock", "by", "chance"];
+        let known = ["item", "stock", "restock", "by", "chance", "start"];
         let name = key.as_string().map(|s| s.to_string_lossy());
         if !name.as_ref().is_some_and(|n| known.contains(&n.as_str())) {
             return Err(err(
@@ -3242,6 +3269,10 @@ fn shelf(t: &Table) -> mlua::Result<(i64, Shelf)> {
         restock: number("restock", 0, 10_080, 0)? as u16,
         by: number("by", 1, stock, stock)? as i16,
         chance: number("chance", 1, 100, 100)? as u8,
+        start: match opt::<i64>(t, w, "start")? {
+            Some(_) => Some(number("start", 0, stock, stock)? as u16),
+            None => None,
+        },
     };
     Ok((item, shelf))
 }
