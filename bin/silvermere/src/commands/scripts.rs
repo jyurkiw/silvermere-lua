@@ -88,12 +88,25 @@ pub enum DbCmd {
 pub struct SpaceFlags {
     /// A PostgreSQL connection allowed to create roles and schemas, used to make the spaces
     /// packs ask for. Used for this run only, never stored.
-    #[arg(long, value_name = "URL")]
+    #[arg(long, value_name = "URL", value_parser = postgres_url)]
     admin_url: Option<String>,
     /// Print the SQL that makes the spaces packs ask for, and stop: run it as a database
     /// admin, then run this again.
     #[arg(long, conflicts_with = "admin_url")]
     print_sql: bool,
+}
+
+/// `--admin-url`'s value: refused here when it isn't a PostgreSQL address, before anything is
+/// downloaded.
+fn postgres_url(s: &str) -> Result<String, String> {
+    if s.starts_with("postgres://") || s.starts_with("postgresql://") {
+        return Ok(s.to_string());
+    }
+    Err(
+        "it's a PostgreSQL connection, like postgres://user:password@localhost/silvermere, \
+         not the admin API's or the web console's address"
+            .into(),
+    )
 }
 
 impl SpaceFlags {

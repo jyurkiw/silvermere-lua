@@ -74,7 +74,7 @@ Making roles and schemas takes rights silvermere's own user shouldn't have, so
 `scripts install` and `scripts update` take one of:
 
 - **`--admin-url URL`**: a connection allowed to create roles and schemas, used for this
-  run only and never stored:
+  run only and never stored. It's a PostgreSQL address, not the admin API's:
 
   ```sh
   silvermere scripts install jyurkiw/silvermere-modules:caravans \
