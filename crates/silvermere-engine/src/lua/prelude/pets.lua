@@ -17,16 +17,20 @@ function Monster.despawn(m, reason)
   return op('despawn', rawget(m, 'id'), reason ~= nil and tostring(reason) or nil)
 end
 -- { wild = true }: both are wild, and the script means them to fight. With exp = false too, a
--- kill between the two pays no player
+-- kill between the two pays no player; with unseen = true it goes on with no player in the room
 function Monster.attack(m, target, opts)
   if type(target) ~= 'table' or (opts ~= nil and type(opts) ~= 'table') then
-    error('m:attack(monster, { wild = true, exp = false } or nil)', 2)
+    error('m:attack(monster, { wild = true, exp = false, unseen = true } or nil)', 2)
   end
   local wild = opts ~= nil and opts.wild == true
   if opts ~= nil and opts.exp == false and not wild then
     error("m:attack: exp = false goes with wild = true: a pet's kill is its owner's", 2)
   end
-  return op('monster_attack', rawget(m, 'id'), rawget(target, 'id'), wild, wild and opts.exp == false)
+  if opts ~= nil and opts.unseen and not wild then
+    error('m:attack: unseen = true goes with wild = true: a pet fights beside its owner', 2)
+  end
+  return op('monster_attack', rawget(m, 'id'), rawget(target, 'id'), wild, wild and opts.exp == false,
+    wild and opts.unseen == true)
 end
 function Monster.stop(m) op('monster_attack', rawget(m, 'id'), nil) end
 function Monster.anger(m, p)

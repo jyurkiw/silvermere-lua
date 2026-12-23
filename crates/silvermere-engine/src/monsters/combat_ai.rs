@@ -83,6 +83,41 @@ pub fn do_monster_combat(world: &mut World) {
             write_back_evicted(world);
         }
     }
+    unseen_fights(world);
+}
+
+/// The round of the wild monsters a script set on each other to fight with nobody there
+/// (`unseen = true`), in every room without a player: the same blows as in front of one.
+fn unseen_fights(world: &mut World) {
+    let World {
+        unseen_fights,
+        monster_targets,
+        ..
+    } = world;
+    // the ones that died or were called off
+    unseen_fights.retain(|n| monster_targets.contains_key(n));
+    if world.unseen_fights.is_empty() {
+        return;
+    }
+    let watched: std::collections::BTreeSet<RoomKey> = world
+        .session_ids()
+        .into_iter()
+        .filter(|&id| world.is_in_game(id))
+        .filter_map(|id| player(world, id))
+        .map(|p| RoomKey {
+            map: p.map,
+            room: p.room,
+        })
+        .collect();
+    for n in world.unseen_fights.clone() {
+        let Some(t) = super::owned::target_of(world, n) else {
+            continue;
+        };
+        if super::owned::room_of(world, n).is_some_and(|r| !watched.contains(&r)) {
+            crate::combat::attack::monster_round_on_monster(world, n, t);
+            write_back_evicted(world);
+        }
+    }
 }
 
 /// One monster's turn in `room`.
