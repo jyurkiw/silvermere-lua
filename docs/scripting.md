@@ -634,6 +634,8 @@ A clause that returns `false` stops the line, as a failed check does.
     - `p:tell(text, { tag = 'dbg', colour = 'cyan' })`: a tagged line, which starts with `[dbg] ` exactly, for a client trigger to match (to hide it, or log it apart). A tag is 1-16 lower-case letters, digits and `_`; `colour` is as above and may be left out.
     - `p:wearing(location)`: the item worn there (`'OffHand'`, `'Head'`, ...) or nil.
     - `p:carries()`: a list of item numbers in the pack.
+    - `p:can_use(item)`: whether the player's class, race, level and alignment let them use an item, by number: what puts `(You can't use)` in a shop's list. `can_use` hooks aren't asked.
+    - `p:look_at(item)`: shows the player an item's description, as LOOK does, wherever the item is. Returns `false` if there's no such item.
     - `p:give(item)`: to the pack, or to the floor when the pack is full. Returns `'pack'`, `'floor'`, or `'none'` for a limited item with no copy free. An Action-tier call.
     - `p:give{ gold = 5, silver = 2 }`: coins, any of `copper`, `silver`, `gold`, `platinum` and `runic`. The purse takes what the player can carry, the dearest coins first, as GET would let them pick up; the rest is left on the floor of their room. Returns `'pack'` when all of it went in the purse, `'floor'` when some is on the floor. Nothing is said to the player: the script tells them. An Action-tier call.
     - `p:take(item, n)`: takes up to `n` copies (1 when left out) of an item the player carries, from the pack, then the key ring, as dropping it would: a worn or wielded item with no copy left comes off. Returns how many it took. An Action-tier call.

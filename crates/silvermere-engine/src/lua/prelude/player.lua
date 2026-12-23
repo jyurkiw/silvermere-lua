@@ -21,6 +21,10 @@ function Player.tell(p, text, colour)
 end
 function Player.wearing(p, location) return op('wearing', rawget(p, 'id'), location) end
 function Player.carries(p) return op('carried', rawget(p, 'id')) end
+-- whether the player's class, race, level and alignment let them use an item, as a shop's list says
+function Player.can_use(p, item) return op('can_use_item', rawget(p, 'id'), item) end
+-- an item's description, as LOOK shows it, wherever the item is
+function Player.look_at(p, item) return op('look_at_item', rawget(p, 'id'), item) end
 function Player.say_room(p, text, colour)
   op('say_room', rawget(p, 'id'), tostring(text), colour)
 end
