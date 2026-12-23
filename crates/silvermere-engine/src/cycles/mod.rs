@@ -9,7 +9,7 @@
 //!
 //! | Pass | Order | File |
 //! |---|---|---|
-//! | slow, 30 s | shuffle the session order; each player (moves, evil timers, hunger, thirst, poison, bleed or aid, HP regen, mana regen, `sesstime`, prompt); each monster (poison, regen); then the scheduler's restock count; the direction letters; the random monster text | [`slow`], [`monsters`] |
+//! | slow, 30 s | shuffle the session order; each player (moves, evil timers, hunger, thirst, poison, bleed or aid, HP regen, mana regen, `sesstime`, prompt); each monster (poison, regen); then the scheduler's restock count; the direction letters; the random monster text; the scripts' `long_tick` | [`slow`], [`monsters`] |
 //! | medium, 3 s | each player (room spell every other pass, per-period counters, `moves` unless over 66%, `ST_JUSTARRIVED`, light burn, light timer, spell rounds); then the monsters (T-035) | [`medium`] |
 //! | fast, 1 s | each player (follow the leader, rest every 21st tick, meditate every 15th, the stun, the command delay and queue); then the monsters (T-035) | [`fast`] |
 //! | polls, after each tick | the pending monster passes, a cache slot at a time, while anyone is in the game (T-086) | [`monsters`] |

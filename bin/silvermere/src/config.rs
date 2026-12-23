@@ -135,6 +135,8 @@ pub struct BudgetsCfg {
     pub action: u64,
     /// Hooks that run on world events: `round_tick`, `login`, `logout`, `monster_loot`, ...
     pub event: u64,
+    /// Hooks that run once a slow cycle (30 seconds): `long_tick`.
+    pub long: u64,
     /// Running a script file's top level at start.
     pub load: u64,
 }
@@ -146,6 +148,7 @@ impl Default for BudgetsCfg {
             blow: b.blow,
             action: b.action,
             event: b.event,
+            long: b.long,
             load: b.load,
         }
     }
@@ -203,6 +206,7 @@ impl ScriptsCfg {
                 blow: b.blow,
                 action: b.action,
                 event: b.event,
+                long: b.long,
                 load: b.load,
             },
         }
@@ -817,6 +821,7 @@ impl Config {
             ("blow", b.blow),
             ("action", b.action),
             ("event", b.event),
+            ("long", b.long),
             ("load", b.load),
         ] {
             if v < u64::from(silvermere_script::vm::HOOK_EVERY) {
@@ -914,6 +919,7 @@ memory_mb = 8192
 [scripts.budgets]
 blow = 50000
 event = 5000000
+long = 20000000
 ",
         )
         .unwrap();
@@ -921,6 +927,7 @@ event = 5000000
         assert_eq!(l.memory, 8192 << 20);
         assert_eq!(l.budgets.blow, 50_000);
         assert_eq!(l.budgets.event, 5_000_000);
+        assert_eq!(l.budgets.long, 20_000_000);
         assert_eq!(
             l.budgets.action,
             silvermere_script::Budgets::default().action

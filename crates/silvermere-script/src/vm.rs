@@ -34,6 +34,8 @@ pub enum Tier {
     Action,
     /// Runs on world events: ticks, logins, quest steps.
     Event,
+    /// Runs once a slow cycle (30 seconds): `long_tick`, for world events that plan ahead.
+    Long,
     /// Running a script file's top level when scripts load.
     Load,
 }
@@ -46,6 +48,7 @@ impl Tier {
             Tier::Blow => 10_000,
             Tier::Action => 100_000,
             Tier::Event => 1_000_000,
+            Tier::Long => 10_000_000,
             Tier::Load => 10_000_000,
         })
     }
@@ -60,6 +63,8 @@ pub struct Budgets {
     pub action: u64,
     /// [`Tier::Event`].
     pub event: u64,
+    /// [`Tier::Long`].
+    pub long: u64,
     /// [`Tier::Load`].
     pub load: u64,
 }
@@ -70,6 +75,7 @@ impl Default for Budgets {
             blow: Tier::Blow.budget().0,
             action: Tier::Action.budget().0,
             event: Tier::Event.budget().0,
+            long: Tier::Long.budget().0,
             load: Tier::Load.budget().0,
         }
     }
@@ -82,6 +88,7 @@ impl Budgets {
             Tier::Blow => self.blow,
             Tier::Action => self.action,
             Tier::Event => self.event,
+            Tier::Long => self.long,
             Tier::Load => self.load,
         })
     }

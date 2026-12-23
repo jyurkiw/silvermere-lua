@@ -136,6 +136,7 @@ memory_mb = 64   # most memory the scripts may hold, in MiB; no upper limit
 blow = 10000   # Lua instructions per call in hooks run on every blow
 action = 100000   # ... in hooks run on a player's action (commands, cast, can_use)
 event = 1000000   # ... in hooks run on world events (round_tick, login, loot)
+long = 10000000   # ... in long_tick hooks, once every 30 seconds
 load = 10000000   # ... running a script file's top level at start
 
 [scripts.store]

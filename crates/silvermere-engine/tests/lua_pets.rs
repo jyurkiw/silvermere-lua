@@ -869,6 +869,64 @@ fn medium_tick_runs_once_a_medium_cycle() {
     lua::stop();
 }
 
+// `long_tick` runs once a slow cycle, last of all, at a tier of its own that may do whatever
+// the Event tier may.
+#[test]
+fn long_tick_runs_once_a_slow_cycle() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "
+        TICKS, TIER, SAVED = 0, '', 0
+        sm.on('long_tick', function(...)
+          TICKS, TIER = TICKS + 1, sm.tier() .. select('#', ...)
+          local s = sm.saved_world()
+          s.ticks = (s.ticks or 0) + 1
+          SAVED = s.ticks
+        end)
+    ",
+    );
+    for n in 1..=3 {
+        w.slow_cycle();
+        let host = lua::host().unwrap();
+        assert_eq!(host.global::<i64>("TICKS").unwrap(), n - 1, "not yet");
+        w.slow_cycle_end();
+    }
+    let host = lua::host().unwrap();
+    assert_eq!(host.global::<i64>("TICKS").unwrap(), 3);
+    assert_eq!(host.global::<String>("TIER").unwrap(), "long0");
+    assert_eq!(host.global::<i64>("SAVED").unwrap(), 3);
+    lua::stop();
+}
+
+// The same work is stopped on the medium tick and finishes on the long one; past the long
+// budget it's stopped there too.
+#[test]
+fn long_tick_has_a_budget_of_its_own() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "
+        N, MEDIUM, LONG = 1000000, 0, 0
+        local function work() local x = 0 for i = 1, N do x = x + i end end
+        sm.on('medium_tick', function() work() MEDIUM = MEDIUM + 1 end)
+        sm.on('long_tick', function() work() LONG = LONG + 1 end)
+        sm.on('login', function() N = 10000000 end)
+    ",
+    );
+    let count = |name: &str| lua::host().unwrap().global::<i64>(name).unwrap();
+    w.medium_cycle();
+    w.slow_cycle_end();
+    assert_eq!((count("MEDIUM"), count("LONG")), (0, 1));
+    lua::fire(&mut w, "login", Tier::Event, |_, lua| {
+        use silvermere_script::mlua::IntoLuaMulti;
+        ().into_lua_multi(lua)
+    });
+    w.slow_cycle_end();
+    assert_eq!(count("LONG"), 1, "stopped");
+    lua::stop();
+}
+
 // A monster someone comes to own is on its owner's side: a fight it was in with another
 // owner's pet ends, both ways.
 #[test]
