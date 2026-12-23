@@ -542,7 +542,7 @@ fn tier_needed(op: &str) -> Tier {
         | "room_players" | "room_wild_monsters" | "room_exits" | "room_flags" | "room_tell"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" | "script_tier" | "after_blow"
-        | "script_warn" | "debug_write" | "now" | "monster_list" | "store_get" | "store_rows" => Tier::Blow,
+        | "can_use_item" | "look_at_item" | "script_warn" | "debug_write" | "now" | "monster_list" | "store_get" | "store_rows" => Tier::Blow,
         "spell_get" | "item_available" | "spell_rounds" | "monster_resist" | "book" => Tier::Blow,
         "player_resist" | "monster_ability" => Tier::Blow,
         "player_damage" | "end_player_spell" => Tier::Action,
@@ -820,6 +820,31 @@ impl Host for EngineHost<'_> {
                 let (value, has) = super::combat::monster_ability_named(w, n, &name)
                     .map_err(silvermere_script::mlua::Error::runtime)?;
                 (value, has).into_lua_multi(lua)
+            }
+            "can_use_item" => {
+                let id = session_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                let item = i32::try_from(n)
+                    .ok()
+                    .and_then(|n| w.items.get(&silvermere_types::ids::ItemNo(n)));
+                let plr = w.session(id).and_then(|s| s.player());
+                item.zip(plr)
+                    .is_some_and(|(i, p)| crate::items::equip::user_can_use(w, p, i))
+                    .into_lua_multi(lua)
+            }
+            "look_at_item" => {
+                let id = session_arg(lua, &args, op)?;
+                let n: i64 = arg(lua, &args, 1, op)?;
+                let item = i32::try_from(n)
+                    .map(silvermere_types::ids::ItemNo)
+                    .ok()
+                    .filter(|n| w.items.contains_key(n));
+                let there = w.session(id).and_then(|s| s.player()).is_some();
+                let Some(item) = item.filter(|_| there) else {
+                    return false.into_lua_multi(lua);
+                };
+                crate::display::describe::display_item_desc(w, id, item);
+                true.into_lua_multi(lua)
             }
             "player_resist" => {
                 let id = session_arg(lua, &args, op)?;

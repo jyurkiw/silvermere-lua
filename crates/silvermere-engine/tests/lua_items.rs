@@ -453,6 +453,40 @@ fn add_exp_gives_experience_with_the_gain_line() {
     lua::stop();
 }
 
+/// `p:can_use(n)` is the stock answer, and `p:look_at(n)` the stock description, for an item
+/// that needn't be there.
+#[test]
+fn can_use_and_look_at_an_item_that_is_not_here() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('can', function(p, n) return p:can_use(n) end)
+         sm.on('look', function(p, n) return p:look_at(n) end)",
+    );
+    let id = carrying(&mut w, "Ann");
+    let yes = Value::Boolean(true);
+    let no = Value::Boolean(false);
+    let dagger = DAGGER.to_string();
+    let it = w.items.get_mut(&ItemNo(DAGGER)).unwrap();
+    it.desc[0] = "A short blade.".into();
+    assert_eq!(fire_with(&mut w, id, "can", Tier::Blow, &dagger), yes);
+    text_of(&mut w, id);
+    assert_eq!(fire_with(&mut w, id, "look", Tier::Blow, &dagger), yes);
+    assert!(text_of(&mut w, id).contains("A short blade."));
+    let it = w.items.get_mut(&ItemNo(DAGGER)).unwrap();
+    it.abilities[0] = (silvermere_types::enums::Ability::MinLevel, 99);
+    assert_eq!(fire_with(&mut w, id, "can", Tier::Blow, &dagger), no);
+    // no such item, and nobody there
+    for n in ["31999", "-1", "math.maxinteger"] {
+        assert_eq!(fire_with(&mut w, id, "can", Tier::Blow, n), no);
+        assert_eq!(fire_with(&mut w, id, "look", Tier::Blow, n), no);
+    }
+    let gone = SessionId(id.0 + 1);
+    assert_eq!(fire_with(&mut w, gone, "can", Tier::Blow, &dagger), no);
+    assert_eq!(fire_with(&mut w, gone, "look", Tier::Blow, &dagger), no);
+    lua::stop();
+}
+
 /// `p:add_evil(n)` charges for a deed that's done: warnings don't refuse it, a changed
 /// alignment takes off what it forbids, and the stock limits hold.
 #[test]
