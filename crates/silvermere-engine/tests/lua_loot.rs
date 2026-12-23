@@ -240,6 +240,34 @@ fn a_script_reads_a_dead_monsters_coins_and_drops_more() {
     lua::stop();
 }
 
+/// `m.undead` is what the kind's record says, and nil for a monster that isn't there.
+#[test]
+fn a_script_can_ask_whether_a_monster_is_undead() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('ask', function(a, b)
+           return { a.undead == true, b.undead == false, sm.monster(9999).undead == nil,
+                    pcall(function() b.undead = true end) }
+         end)",
+    );
+    w.monsters.get_mut(&KOBOLD).unwrap().undead = 1;
+    w.monsters.get_mut(&RAT).unwrap().undead = 0;
+    let (rat, kobold) = (
+        spawn(&mut w, RAT, ARENA, 1),
+        spawn(&mut w, KOBOLD, ARENA, 2),
+    );
+    let out = lua::fire(&mut w, "ask", Tier::Blow, |h, l| {
+        (h.monster(kobold)?, h.monster(rat)?).into_lua_multi(l)
+    });
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    let said: Vec<bool> = (1..=4).map(|i| t.get(i).unwrap()).collect();
+    assert_eq!(said, [true, true, true, false], "and it's read-only");
+    lua::stop();
+}
+
 /// A kill in a fight between two wild monsters with no player in the room: its coins and items
 /// drop, `monster_loot` runs with no killer, and a script can drop more there.
 #[test]

@@ -2015,6 +2015,12 @@ fn monster_field(
             .monsters
             .get(&m.knownnum)
             .map_or(0, |k| i64::from(k.charmlvl))),
+        // whether its kind is undead, as its record says
+        "undead" => w
+            .monsters
+            .get(&m.knownnum)
+            .is_some_and(|k| k.undead != 0)
+            .into_lua(lua),
         "down" => m
             .flags
             .contains(silvermere_types::flags::ActiveMonsterFlags::DOWN)
