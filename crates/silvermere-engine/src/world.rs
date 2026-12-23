@@ -189,6 +189,9 @@ pub struct ScriptedRecords {
     pub rooms: std::collections::BTreeSet<RoomKey>,
     /// The monster kinds (`sm.define.monster`).
     pub monsters: std::collections::BTreeSet<MonsterNo>,
+    /// The shop shelves that say what they `start` with (`sm.define.shop`): their counts are
+    /// kept by shop and item ([`crate::shops::settle_kept_shelves`]).
+    pub shelves: std::collections::BTreeSet<(ShopNo, ItemNo)>,
 }
 
 slotmap::new_key_type! {
@@ -293,6 +296,9 @@ pub struct World {
     /// The Lua scripts' world-wide saved values (`sm.saved_world`), by key with the pack's
     /// name before it, written back through the persistence worker as they change.
     pub script_world_state: BTreeMap<String, String>,
+    /// The shelves of scripts' shops whose counts are kept over a restart
+    /// ([`ScriptedRecords::shelves`]).
+    pub kept_shelves: std::collections::BTreeSet<(ShopNo, ItemNo)>,
     /// How much the scripts may save (`[scripts.store]`).
     pub script_store_limits: silvermere_script::saved::Limits,
     /// The packs' stores (`sm.store`), loaded from their pack tables at start.
@@ -495,6 +501,7 @@ impl World {
             script_state: BTreeMap::new(),
             script_saved_loose: Default::default(),
             script_world_state: BTreeMap::new(),
+            kept_shelves: Default::default(),
             script_store_limits: Default::default(),
             pack_stores: Default::default(),
             script_debug: None,
@@ -619,6 +626,8 @@ impl World {
         world.room_cache_free =
             room_cache_free(world.rooms.keys().copied(), world.config.buffers.roombuf);
         world.check_special_rooms()?;
+        world.kept_shelves = snapshot.scripted.shelves.clone();
+        crate::shops::settle_kept_shelves(&mut world);
         // Every shop queues its restocks once
         let mut rng = world.rng.clone();
         crate::shops::initiate_all(&mut world, &mut rng);
@@ -691,6 +700,9 @@ impl World {
                 }
             }
         }
+        // a script's kept shelf goes by its item, whatever slot that has now
+        self.kept_shelves = snapshot.scripted.shelves.clone();
+        crate::shops::settle_kept_shelves(self);
         for (n, live) in gang_shops {
             if let Some(s) = self.shops.get_mut(&n)
                 && s.shop_type == ShopType::GangShop

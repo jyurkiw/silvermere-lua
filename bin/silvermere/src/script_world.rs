@@ -279,6 +279,7 @@ pub fn apply(sw: &ScriptWorld, snapshot: &mut WorldSnapshot) -> anyhow::Result<(
             .map(|r| RoomKey::new(r.map, r.room))
             .collect(),
         monsters: monsters(sw),
+        shelves: sw.defs.kept_shelves(),
     };
     Ok(())
 }

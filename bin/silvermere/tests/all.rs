@@ -33,6 +33,7 @@ mod reload;
 mod rlogin_e2e;
 mod script_room_restart;
 mod serve_in_process;
+mod shelf_restart;
 mod shutdown;
 mod shutdown_barrier;
 mod single_writer;

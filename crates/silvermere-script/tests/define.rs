@@ -539,6 +539,11 @@ fn a_shops_items_can_say_how_their_shelves_are_stocked() {
         ("{ item = 68, stock = 0 }", "`stock` is 1 to 10000, not 0"),
         ("{ item = 68, stock = 2, by = 3 }", "`by` is 1 to 2, not 3"),
         ("{ item = 68, chance = 101 }", "`chance` is 1 to 100"),
+        (
+            "{ item = 68, stock = 2, start = 3 }",
+            "`start` is 0 to 2, not 3",
+        ),
+        ("{ item = 68, start = -1 }", "`start` is 0 to 1, not -1"),
         ("{ 68 }", "takes item, stock, restock"),
         ("true", "not a boolean"),
     ] {
@@ -546,6 +551,44 @@ fn a_shops_items_can_say_how_their_shelves_are_stocked() {
         let e = define(&w, IdLock::default(), &script).unwrap_err();
         assert!(e.contains(says), "{bad}: {e}");
     }
+}
+
+#[test]
+fn a_shelf_can_start_with_fewer_than_it_holds() {
+    let mut w = world();
+    let (d, lock) = define(
+        &w,
+        IdLock::default(),
+        r#"
+        sm.define.shop{ id = "smithy", like = 5, items = {
+          { item = 87, stock = 3, restock = 240, by = 1, chance = 10, start = 0 },
+          { item = 68, stock = 4, start = 4 } } }
+        sm.define.shop{ change = 5, items = {
+          { item = 68, stock = 3, start = 1 }, { item = 87, stock = 2, start = 1 } } }
+        -- the last word counts
+        sm.define.shop{ change = 5, items = { { item = 87, stock = 2 } } }"#,
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    let smithy = lock.get(Kind::Shop, "smithy").unwrap();
+    let shelf = |n: i64, item: i32| {
+        let shop = w.shops.iter().find(|s| i64::from(s.number.0) == n);
+        let s = shop.unwrap().stock.iter().find(|s| s.item.0 == item);
+        s.map(|s| (s.maxqty, s.qty, s.regentime, s.regennum, s.regenpct))
+            .unwrap()
+    };
+    assert_eq!(shelf(smithy, 87), (3, 0, 240, 1, 10));
+    assert_eq!(shelf(smithy, 68), (4, 4, 0, 4, 100));
+    assert_eq!(shelf(5, 68), (3, 1, 0, 3, 100));
+    assert_eq!(shelf(5, 87), (2, 2, 0, 2, 100));
+    let kept: Vec<(i64, i32)> = d
+        .kept_shelves()
+        .into_iter()
+        .map(|(s, i)| (i64::from(s.0), i.0))
+        .collect();
+    let mut want = vec![(smithy, 68), (smithy, 87), (5, 68)];
+    want.sort_unstable();
+    assert_eq!(kept, want);
 }
 
 #[test]
