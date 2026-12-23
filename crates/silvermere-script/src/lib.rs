@@ -20,7 +20,9 @@ mod rng;
 pub mod saved;
 pub mod vm;
 
-pub use define::{Collector, Definitions, Origin, Record, ScriptedLair, StockNames, WorldRecords};
+pub use define::{
+    Collector, Definitions, Origin, Record, ScriptedCast, ScriptedLair, StockNames, WorldRecords,
+};
 pub use error::ScriptError;
 pub use ids::{IdLock, Kind};
 pub use load::{LoadErrors, Loaded, load_dir, load_sources, script_files};

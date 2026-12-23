@@ -3,7 +3,7 @@
 //! paragraph.
 
 use silvermere_script::define::{Definitions, StockNames, WorldRecords, install, wrap_desc};
-use silvermere_script::{IdLock, Kind, Origin, Record, ScriptedLair, load_sources};
+use silvermere_script::{IdLock, Kind, Origin, Record, ScriptedCast, ScriptedLair, load_sources};
 use silvermere_types::enums::{ExitType, RoomType};
 use silvermere_types::ids::{RoomId, RoomKey};
 use silvermere_types::records::{Exit, Room};
@@ -564,6 +564,65 @@ fn a_scripted_lairs_fields_are_checked() {
         ),
     ] {
         let e = run(IdLock::default(), &format!("sm.define.lair{{ {fields} }}")).unwrap_err();
+        assert!(e.contains(why), "{fields}: {e}");
+    }
+}
+
+/// A script says which spells its hooks cast for a monster, for tools; its record stays as it is.
+#[test]
+fn a_scripted_cast_is_declared_and_changes_no_monster() {
+    let d = run_sources(&[(
+        "packs/shrine/fight.lua",
+        "sm.define.cast{ monster = 18, spell = 30, when = 'every 5 rounds' }",
+    )])
+    .unwrap();
+    assert_eq!(
+        d.casts,
+        vec![ScriptedCast {
+            monster: 18,
+            spell: 30,
+            when: "every 5 rounds".into(),
+            pack: Some("shrine".into()),
+        }]
+    );
+    assert!(d.monsters.is_empty() && d.origins.is_empty());
+}
+
+#[test]
+fn a_scripted_casts_fields_are_checked() {
+    for (fields, why) in [
+        ("spell = 1, when = 'x'", "`monster` is a number"),
+        ("monster = 1, spell = 0, when = 'x'", "`spell` is a number"),
+        ("monster = 1, spell = 1", "`when` is a text"),
+        ("monster = 1, spell = 1, when = ' '", "`when` is a text"),
+        (
+            "monster = 1, spell = 1, when = 'x', pct = 5",
+            "the fields are",
+        ),
+    ] {
+        let e = run(IdLock::default(), &format!("sm.define.cast{{ {fields} }}")).unwrap_err();
+        assert!(e.contains(why), "{fields}: {e}");
+    }
+}
+
+/// A map's name, for tools: the last one said stands.
+#[test]
+fn a_map_is_named() {
+    let d = run_sources(&[(
+        "packs/road/road.lua",
+        "sm.define.map{ map = 19, name = 'The Road' }
+         sm.define.map{ map = 19, name = 'The Old Trade Road' }",
+    )])
+    .unwrap();
+    assert_eq!(d.maps.len(), 1);
+    assert_eq!(d.maps[&19], "The Old Trade Road");
+    assert!(d.rooms.is_empty() && d.origins.is_empty());
+    for (fields, why) in [
+        ("name = 'x'", "`map` is a number"),
+        ("map = 1, name = ''", "`name` is the map's name"),
+        ("map = 1, name = 'x', rooms = 5", "the fields are"),
+    ] {
+        let e = run(IdLock::default(), &format!("sm.define.map{{ {fields} }}")).unwrap_err();
         assert!(e.contains(why), "{fields}: {e}");
     }
 }
