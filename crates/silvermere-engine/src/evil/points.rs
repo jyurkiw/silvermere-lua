@@ -94,6 +94,32 @@ pub fn add_evil_points(
     false
 }
 
+/// Evil points for something already done, as a script charges them (`p:add_evil`): the charge
+/// of [`add_evil_points`] against a monster, but with nothing to refuse any more, so the
+/// player's evil warnings don't stop it. Nothing in tournament play, for a character forced
+/// lawful, or past the most an evil character is charged at. Whether they were charged.
+pub fn charge_evil(world: &mut World, id: SessionId, points: i16) -> bool {
+    let Some(plr) = player(world, id) else {
+        return false;
+    };
+    let attacker = Attacker {
+        evil: plr.evil,
+        lawful: is_lawful(world, plr),
+        warnings: false,
+    };
+    if world.config.tournament_play || points <= 0 || evil::cost(points, attacker, None).is_err() {
+        return false;
+    }
+    let oldlevel = legal_level(attacker.evil);
+    let Some(charge) = settle(world, id, points, attacker, None) else {
+        return false;
+    };
+    if legal_level(charge.evil) != oldlevel {
+        update_allowed_worn_items(world, id);
+    }
+    true
+}
+
 /// The refusal or the charge: the message, the points and
 /// `PS_EVILADDED`. `None` when refused.
 fn settle(

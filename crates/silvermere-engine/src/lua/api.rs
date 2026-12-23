@@ -547,7 +547,7 @@ fn tier_needed(op: &str) -> Tier {
         "player_resist" | "monster_ability" => Tier::Blow,
         "player_damage" | "end_player_spell" => Tier::Action,
         "give_item" | "give_coins" | "take_item" | "take_coins" | "drop_item" | "drop_coins"
-        | "add_exp" => Tier::Action,
+        | "add_exp" | "add_evil" => Tier::Action,
         "monster_heal" | "monster_walk" | "player_walk" | "player_heal" | "add_mana" | "spend_mana"
         | "monster_add_spell" | "monster_cast" => Tier::Action,
         "damage" | "extra_blow" => Tier::Action,
@@ -1219,6 +1219,12 @@ impl Host for EngineHost<'_> {
                 }
                 crate::progression::add_experience(w, id, amount, true)
                     .added
+                    .into_lua_multi(lua)
+            }
+            "add_evil" => {
+                let id = session_arg(lua, &args, op)?;
+                let points: i64 = arg(lua, &args, 1, op)?;
+                crate::evil::charge_evil(w, id, i16::try_from(points).unwrap_or(0))
                     .into_lua_multi(lua)
             }
             "drop_item" => {
