@@ -728,7 +728,7 @@ pub fn user_allowed_in_room(
         }
     }
     if !look_only {
-        if !world.config.tournament_play && rm.flags.contains(RoomFlags::PROTECTED) {
+        if !world.config.tournament_play && world.is_protected(room) {
             if HOOKS.combat.in_autocombat(world, id) {
                 tell_user(world, id, Msg::RoomInCombat);
                 return false;

@@ -166,6 +166,38 @@ fn a_rooms_flags_are_read_by_name() {
     lua::stop();
 }
 
+// `sm.room.set_protected` puts a room's protection on or off, over its own flag, and `nil`
+// gives it its own back.
+#[test]
+fn a_rooms_protection_is_put_on_and_off() {
+    let (mut w, y) = yard_world(
+        "sm.on('protect', function(map, room, on)
+           local set = nil
+           if on == 1 then set = true elseif on == 0 then set = false end
+           return { tostring(sm.room.set_protected(map, room, set)),
+                    tostring(sm.room.flags(map, room).protected) }
+         end)
+         sm.on('bad', function(map, room)
+           return { tostring(pcall(sm.room.set_protected, map, room, 'yes')) }
+         end)",
+    );
+    let (m, court) = (i64::from(y.court.map.0), i64::from(y.court.room.0));
+    let set = |w: &mut World, room, on| strings(&call(w, "protect", vec![m, room, on]));
+    assert!(!w.is_protected(y.court));
+    assert_eq!(set(&mut w, court, 1), ["true", "true"]);
+    assert!(w.is_protected(y.court) && !w.is_protected(y.stable));
+    assert_eq!(set(&mut w, court, -1), ["true", "false"]);
+    // a room protected by its own flag
+    w.rooms.get_mut(&y.court).unwrap().flags |= silvermere_types::flags::RoomFlags::PROTECTED;
+    assert!(w.is_protected(y.court));
+    assert_eq!(set(&mut w, court, 0), ["true", "false"]);
+    assert!(!w.is_protected(y.court));
+    assert_eq!(set(&mut w, court, -1), ["true", "true"]);
+    assert_eq!(set(&mut w, 99_999, 1), ["false", "nil"]);
+    assert_eq!(strings(&call(&mut w, "bad", vec![m, court])), ["false"]);
+    lua::stop();
+}
+
 #[test]
 fn a_line_goes_to_a_room_the_script_isnt_in() {
     let (mut w, y) = yard_world(

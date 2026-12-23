@@ -60,6 +60,14 @@ function sm.room.flags(map, room)
   room_key(map, room, 'sm.room.flags(map, room)')
   return op('room_flags', map, room)
 end
+-- no fighting in the room (true), or fighting in a protected one (false), until it's set
+-- again or the server restarts; nil: as the room's own flag says
+function sm.room.set_protected(map, room, on)
+  local usage = 'sm.room.set_protected(map, room, true, false or nil)'
+  room_key(map, room, usage)
+  if on ~= nil and type(on) ~= 'boolean' then error(usage, 2) end
+  return op('room_protect', map, room, on)
+end
 sm.room.directions = { 'north', 'south', 'east', 'west', 'northeast', 'northwest',
                        'southeast', 'southwest', 'up', 'down' }
 -- a line to everyone in a room, but those left out (`except`: a player, or a list of two)

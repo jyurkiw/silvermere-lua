@@ -5,7 +5,7 @@ use silvermere_rules::hangup::{HangupSituation, penalty, punishes};
 use silvermere_text::package::{self, NOT_INSTALLED};
 use silvermere_text::{Msg, cp437, finish};
 use silvermere_types::enums::{Ability, InGame, RoomType, SessionState};
-use silvermere_types::flags::{PlayerFlags, PlayerStatus, RoomFlags, SessionFlags};
+use silvermere_types::flags::{PlayerFlags, PlayerStatus, SessionFlags};
 use silvermere_types::ids::{ItemNo, RoomId, SessionId};
 use silvermere_types::records::{Character, RoomItem};
 
@@ -260,7 +260,7 @@ pub fn hangup(world: &mut World, id: SessionId) {
     crate::movement::move_user::clear_search_flags(world, id, key);
     let (safe, huproom) = match world.room(key) {
         Some(rm) => (
-            (rm.flags.contains(RoomFlags::PROTECTED) && !fighting)
+            (world.is_protected(key) && !fighting)
                 || (rm.room_type == RoomType::Colliseum && arena_safe),
             rm.huproom,
         ),

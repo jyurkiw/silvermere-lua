@@ -13,9 +13,7 @@ use silvermere_rules::Rng;
 use silvermere_rules::combat::{self, AlignGroup, Fighter, MAX_BLOWS, Move, Outcome};
 use silvermere_text::{Msg, ansi};
 use silvermere_types::enums::{Ability, Alignment, MonsterAttackType, MonsterType, RoomType};
-use silvermere_types::flags::{
-    ActiveMonsterFlags, PlayerSettings, PlayerStatus, PlayerStatus2, RoomFlags,
-};
+use silvermere_types::flags::{ActiveMonsterFlags, PlayerSettings, PlayerStatus, PlayerStatus2};
 use silvermere_types::ids::{ActiveMonsterId, RoomKey, SessionId, SpellNo};
 
 use super::autocombat::match_combat_target;
@@ -376,11 +374,8 @@ fn user_attacks_monster(
     }
     // no fighting in a protected room
     let key = room_of(&plr);
-    let rm = world.room(key)?;
-    if !world.config.tournament_play
-        && rm.flags.contains(RoomFlags::PROTECTED)
-        && !debug_on(world, id)
-    {
+    world.room(key)?;
+    if !world.config.tournament_play && world.is_protected(key) && !debug_on(world, id) {
         return None;
     }
     let cycle = world.cycles.slowmoncycle;
@@ -836,10 +831,7 @@ fn monster_attacks_user(
         map: mon.map,
         room: mon.room,
     };
-    if world
-        .room(mkey)
-        .is_some_and(|r| r.flags.contains(RoomFlags::PROTECTED))
-    {
+    if world.is_protected(mkey) {
         return None;
     }
     let kmon = world.monsters.get(&mon.knownnum)?.clone();
@@ -1346,10 +1338,7 @@ pub fn attack_user_user(
     }
     let key = room_of(&plr);
     let rm = world.room(key)?.clone();
-    if !world.config.tournament_play
-        && rm.flags.contains(RoomFlags::PROTECTED)
-        && !debug_on(world, id)
-    {
+    if !world.config.tournament_play && world.is_protected(key) && !debug_on(world, id) {
         kill_autocombat(world, id);
         display_autocombat_broken(world, id);
         return None;
@@ -1876,10 +1865,7 @@ pub fn monster_round_on_monster(
     if tgt.map != atkm.map || tgt.room != atkm.room {
         return None;
     }
-    if world
-        .room(key)
-        .is_some_and(|r| r.flags.contains(RoomFlags::PROTECTED))
-    {
+    if world.is_protected(key) {
         return None;
     }
     if monster_has(world, &atkm, Ability::Flee) || check_monster_confusion(world, attacker) {

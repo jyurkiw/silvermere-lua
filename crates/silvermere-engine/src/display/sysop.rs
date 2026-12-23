@@ -223,7 +223,7 @@ pub fn display_debug_room_stats(world: &mut World, id: SessionId, room: u32, map
         line(world, id, text);
     }
     for (flag, text) in [
-        (rm.flags.contains(RoomFlags::PROTECTED), "Protected"),
+        (world.is_protected(rm.key), "Protected"),
         (rm.flags.contains(RoomFlags::PATROL), "Patrollable"),
         (rm.flags.contains(RoomFlags::GANGHOUSE), "Ganghouse"),
         (st.specalive, "Specific Monster is Alive"),

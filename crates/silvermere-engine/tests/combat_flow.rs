@@ -159,6 +159,35 @@ fn guilt_in_a_protected_room() {
     );
 }
 
+// A script may lift a room's protection, or put it on an ordinary room. Players and
+// monsters go by it alike.
+#[test]
+fn a_rooms_protection_follows_the_script() {
+    const GUILT: &str = "You are overcome with a feeling of guilt and break off your attack.";
+    let arena = RoomKey::new(1, ARENA);
+    for (own, set, safe) in [
+        (true, None, true),
+        (true, Some(false), false),
+        (false, Some(true), true),
+        (false, None, false),
+    ] {
+        let mut w = world();
+        let flags = &mut w.rooms.get_mut(&arena).unwrap().flags;
+        flags.set(RoomFlags::PROTECTED, own);
+        w.room_state.get_mut(&arena).unwrap().protection = set;
+        let k = kang(&mut w, "Kasimir", MessageLevel::High);
+        let rat = spawn(&mut w, RAT, ARENA, 1);
+        let blow = silvermere_engine::combat::attack::attack_monster_user(&mut w, rat, k);
+        assert_eq!(blow.is_none(), safe, "the rat, {own} {set:?}");
+        let out = run(&mut w, k, "a rat");
+        assert_eq!(
+            out.iter().any(|l| l == GUILT),
+            safe,
+            "{own} {set:?}: {out:?}"
+        );
+    }
+}
+
 #[test]
 fn the_required_weapon() {
     let mut w = world();

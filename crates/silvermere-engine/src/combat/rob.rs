@@ -122,10 +122,7 @@ pub fn rob_user(world: &mut World, id: SessionId, target: SessionId, what: Optio
         tell_user(world, id, Msg::RobUnbalanced);
         return;
     }
-    if rm
-        .flags
-        .contains(silvermere_types::flags::RoomFlags::PROTECTED)
-        || (rm.room_type == RoomType::Colliseum && world.display.arena_safe)
+    if world.is_protected(key) || (rm.room_type == RoomType::Colliseum && world.display.arena_safe)
     {
         tell_user(world, id, Msg::RobGuilt);
         return;
