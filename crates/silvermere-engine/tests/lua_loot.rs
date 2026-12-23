@@ -1,11 +1,12 @@
 //! Loot in Lua: the `lua <name>` clause of text scripts, `sm.loot` weighted tables, giving
 //! and dropping items (limited copies honoured), and the `monster_loot` hook at a death.
 
-use crate::combat_flow::{ARENA, RAT, alive, kang, spawn, world};
+use crate::combat_flow::{ARENA, KOBOLD, RAT, alive, kang, spawn, world};
 
 use std::sync::Arc;
 
 use silvermere_engine::World;
+use silvermere_engine::event_loop::{EngineOutput, PersistRequest};
 use silvermere_engine::lua::{self, ScriptSetup};
 use silvermere_engine::scripts::{LineResult, perform_matched_action};
 use silvermere_script::mlua::{IntoLuaMulti, Value};
@@ -184,6 +185,145 @@ fn a_dying_monster_leaves_what_a_script_adds() {
     let seen: String = lua::host().unwrap().global("seen").unwrap();
     assert_eq!(seen, "giant rat by Kasimir");
     assert!(on_floor(&w, room, a));
+    lua::stop();
+}
+
+/// What a monster's `cash` says, and `m:drop{ ... }` beside what the game drops.
+#[test]
+fn a_script_reads_a_dead_monsters_coins_and_drops_more() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('monster_loot', function(m)
+           CASH = { m.cash.silver, m.cash.gold, m.cash.runic }
+           DROPPED = m:drop{ gold = 2 + 2 * m.cash.gold, copper = 7 }
+           BAD = { pcall(m.drop, m, { gems = 1 }), pcall(m.drop, m, { gold = -1 }) }
+         end)
+         sm.on('drop', function(p, m) return m:drop{ gold = 1 } end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let room = RoomKey::new(1, ARENA);
+    let rat = spawn(&mut w, RAT, ARENA, 1);
+    let m = w.active_monsters.peek_mut(rat).unwrap();
+    (m.cash.silver, m.cash.gold) = (4, 3);
+    // a pile that's nearly full stays full
+    w.room_state.get_mut(&room).unwrap().coins.copper = u32::MAX - 1;
+    lua::fire(&mut w, "drop", Tier::Blow, |h, lua| {
+        (h.player(k)?, h.monster(rat)?).into_lua_multi(lua)
+    });
+    assert_eq!(w.room_state[&room].coins.gold, 0, "not in a blow");
+    w.take_outbox();
+    silvermere_engine::lua::combat::damage_monster(&mut w, rat, 30000, None, Some(k), false)
+        .unwrap();
+    assert!(!alive(&w, rat));
+    let get = |name: &str| -> Vec<i64> { lua::host().unwrap().global(name).unwrap() };
+    assert_eq!(get("CASH"), [4, 3, 0]);
+    let bad: Vec<Value> = lua::host().unwrap().global("BAD").unwrap();
+    assert_eq!(bad[0], Value::Boolean(false));
+    assert_eq!(bad[1], Value::Boolean(false));
+    assert!(lua::host().unwrap().global::<bool>("DROPPED").unwrap());
+    let floor = w.room_state[&room].coins;
+    assert_eq!((floor.gold, floor.silver), (3 + 2 + 6, 4));
+    assert_eq!(floor.copper, u32::MAX);
+    // the room is saved with all of it
+    let saved = w.take_outbox().iter().rev().find_map(|o| match o {
+        EngineOutput::Persist(PersistRequest::RoomState(s)) => Some(s.coins),
+        _ => None,
+    });
+    assert_eq!(saved, Some(floor));
+    // it's gone
+    let out = lua::fire(&mut w, "drop", Tier::Action, |h, lua| {
+        (h.player(k)?, h.monster(rat)?).into_lua_multi(lua)
+    });
+    assert_eq!(out, [Value::Boolean(false)]);
+    assert_eq!(w.room_state[&room].coins, floor);
+    lua::stop();
+}
+
+/// `m.undead` is what the kind's record says, and nil for a monster that isn't there.
+#[test]
+fn a_script_can_ask_whether_a_monster_is_undead() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "sm.on('ask', function(a, b)
+           return { a.undead == true, b.undead == false, sm.monster(9999).undead == nil,
+                    pcall(function() b.undead = true end) }
+         end)",
+    );
+    w.monsters.get_mut(&KOBOLD).unwrap().undead = 1;
+    w.monsters.get_mut(&RAT).unwrap().undead = 0;
+    let (rat, kobold) = (
+        spawn(&mut w, RAT, ARENA, 1),
+        spawn(&mut w, KOBOLD, ARENA, 2),
+    );
+    let out = lua::fire(&mut w, "ask", Tier::Blow, |h, l| {
+        (h.monster(kobold)?, h.monster(rat)?).into_lua_multi(l)
+    });
+    let Value::Table(t) = &out[0] else {
+        panic!("{out:?}")
+    };
+    let said: Vec<bool> = (1..=4).map(|i| t.get(i).unwrap()).collect();
+    assert_eq!(said, [true, true, true, false], "and it's read-only");
+    lua::stop();
+}
+
+/// A kill in a fight between two wild monsters with no player in the room: its coins and items
+/// drop, `monster_loot` runs with no killer, and a script can drop more there.
+#[test]
+fn a_death_nobody_sees_drops_what_any_other_does() {
+    use silvermere_engine::combat::autocombat::background_energy;
+    let mut w = world();
+    let (carried, added) = two_items(&w);
+    scripted(
+        &mut w,
+        &format!(
+            "SEEN = {{}}
+             sm.on('war', function(a, b) a:attack(b, {{ wild = true, unseen = true }}) end)
+             sm.on('monster_loot', function(m, killer, pet)
+               SEEN[#SEEN + 1] = m.kind_name .. ' ' .. tostring(killer) .. ' ' .. tostring(pet)
+                 .. ' ' .. m.room .. ' ' .. sm.tier()
+               assert(m:drop({added}) and m:drop{{ gold = 2 }})
+               sm.room.spawn(m.map, m.room, {{ monster = m.number, no_delay = true, crowd = true }})
+             end)"
+        ),
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    w.session_mut(k).unwrap().character.as_mut().unwrap().room =
+        silvermere_types::ids::RoomId(ARENA + 1);
+    let room = RoomKey::new(1, ARENA);
+    let (rat, kobold) = (
+        spawn(&mut w, RAT, ARENA, 1),
+        spawn(&mut w, KOBOLD, ARENA, 2),
+    );
+    for m in [rat, kobold] {
+        w.active_monsters.pin(m);
+    }
+    let m = w.active_monsters.peek_mut(rat).unwrap();
+    m.hp = 1;
+    m.cash.silver = 5;
+    m.items[0] = (ItemNo(carried), -1);
+    let m = w.active_monsters.peek_mut(kobold).unwrap();
+    (m.hp, m.maxhp) = (30_000, 30_000);
+    lua::fire(&mut w, "war", Tier::Action, |h, l| {
+        (h.monster(kobold)?, h.monster(rat)?).into_lua_multi(l)
+    });
+    for _ in 0..200 {
+        background_energy(&mut w);
+        if !lua::host()
+            .unwrap()
+            .global::<Vec<String>>("SEEN")
+            .unwrap()
+            .is_empty()
+        {
+            break;
+        }
+    }
+    let seen: Vec<String> = lua::host().unwrap().global("SEEN").unwrap();
+    assert_eq!(seen, [format!("giant rat nil nil {ARENA} event")]);
+    assert!(on_floor(&w, room, carried) && on_floor(&w, room, added));
+    let floor = w.room_state[&room].coins;
+    assert_eq!((floor.gold, floor.silver), (2, 5));
     lua::stop();
 }
 

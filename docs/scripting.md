@@ -406,7 +406,7 @@ With no such file, `https://github.com/jyurkiw/silvermere-modules` is searched. 
 | `monster_cast_done` | monster, target player or nil, spell number, `r` | — (after a monster's cast, below; Action tier) |
 | `swing` | player, monster, blow number (1, 2, ...) | `false` ends the auto-combat round before this blow, with its energy spent |
 | `round_order` | player in auto-combat, before each combat round | a number: above 0 makes the player's round before the monsters' round and every other player's, highest first (ties in the ring's order), after backstabs. 0, nil or no hook leaves the stock order: a 60% roll puts the players before the monsters, in the order they joined the fight. The highest number any hook answers counts |
-| `monster_loot` | monster, killer or nil, pet or nil | — (drop more with `m:drop(item)` or `sm.loot.drop`). A pet's kill names its owner as the killer, and the pet third |
+| `monster_loot` | monster, killer or nil, pet or nil | — (drop more with `m:drop(item)`, `m:drop{ gold = n }` or `sm.loot.drop`). A pet's kill names its owner as the killer, and the pet third. It runs for every wild monster's death, in a fight nobody sees too, after its own coins and items have dropped, and the handle still reads it |
 | `pet_died` | owned monster, killer (a monster, a player) or nil | — |
 | `pet_attacked` | owned monster, attacking monster | — (Action tier: may set the pet on it) |
 | `owner_attacks` | player who owns monsters, the monster they started attacking | — (Action tier) |
@@ -637,6 +637,7 @@ A clause that returns `false` stops the line, as a failed check does.
     - `p:give(item)`: to the pack, or to the floor when the pack is full. Returns `'pack'`, `'floor'`, or `'none'` for a limited item with no copy free. An Action-tier call.
     - `p:give{ gold = 5, silver = 2 }`: coins, any of `copper`, `silver`, `gold`, `platinum` and `runic`. The purse takes what the player can carry, the dearest coins first, as GET would let them pick up; the rest is left on the floor of their room. Returns `'pack'` when all of it went in the purse, `'floor'` when some is on the floor. Nothing is said to the player: the script tells them. An Action-tier call.
     - `p:take(item, n)`: takes up to `n` copies (1 when left out) of an item the player carries, from the pack, then the key ring, as dropping it would: a worn or wielded item with no copy left comes off. Returns how many it took. An Action-tier call.
+    - `p:take{ gold = 5, silver = 2 }`: charges a price, in any of `copper`, `silver`, `gold`, `platinum` and `runic`, as a shop does. It's the value that's taken: other coins pay for it, the dearest first, and a coin is broken for change. All of it or nothing. Returns `true` and the coins handed over as a shop lists them (`'1 platinum piece, 2 gold crowns'`, or `'nothing'` for a price of 0), or `false` with nothing taken when the purse isn't worth that much. A price worth more than 4,294,967,295 copper (4,294 runic) is an error. Nothing is said to the player: the script tells them. It's saved with the character, as any purchase is. An Action-tier call.
     - `p:add_exp(n)`: experience, as a kill gives it: the `You gain N experience.` line, the gang's share, and the training cap (a player who must train first gets nothing, and the stock line saying so). Returns `true` if it was given. An Action-tier call.
     - `p:monsters_here()`: monster handles for the player's room.
     - `p:group()`: the players in the player's group as PARTY counts it, leader first: the leader, then each player who follows them (an invitation not taken up isn't membership). The player alone when not grouped. Each is a player handle, so a pack keeps those in the room with `m.map` and `m.room`.
@@ -659,14 +660,15 @@ A clause that returns `false` stops the line, as a failed check does.
     - `damage` is what the monster took, held to the hit points it had left; `critical` says whether the blow was a critical hit.
   - `p:counter{ ... }`: the same blow, made after the monster's attack ends.
 - **Monsters:** `sm.monster(id)`.
-  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `ac`, `dr`, `map`, `room`, `down`, `pinned`, `spawn_room` (the room on its map it was generated in, wherever it is now; for a pet made wild again, the room it was let go in), `hpregen` (hit points it heals every 30 seconds), `regenhrs` (the hours its kind waits to come back after a kill, 0 for none: a pack can treat a monster with a long wait as a boss), `charm_level` (the level a player needs to charm its kind; 999 and above is never). A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
+  - **Fields:** `name`, `kind_name`, `number`, `level`, `hp`, `maxhp`, `ac`, `dr`, `map`, `room`, `down`, `pinned`, `spawn_room` (the room on its map it was generated in, wherever it is now; for a pet made wild again, the room it was let go in), `hpregen` (hit points it heals every 30 seconds), `regenhrs` (the hours its kind waits to come back after a kill, 0 for none: a pack can treat a monster with a long wait as a boss), `charm_level` (the level a player needs to charm its kind; 999 and above is never), `undead` (`true` or `false`, as its kind's record says), `cash` (the coins it carries, `{ copper, silver, gold, platinum, runic }` by name, each a number: a copy, which it drops when it dies and `monster_loot` can still read). A dead monster reads `nil`. `name` is the name it's shown by, `kind_name` its kind's.
   - `m:knock_down(rounds)` and `m:stun(rounds)`: a stunned monster loses its rounds.
   - `m:damage{ amount, element, by }`:
     - `element` is one of `cold`, `fire`, `stone`, `poison`, `water` or `lightning`, cut by the monster's resistance.
     - `by` is the player who gets the kill.
     - `armour = true` cuts it first by the monster's damage resistance, as a weapon blow is (a tenth of it, never below 0).
     - Returns the damage dealt and whether it died.
-  - `m:drop(item)`: leaves an item in the monster's room.
+  - `m:drop(item)`: leaves an item in the monster's room. Returns `false` when it couldn't: no such item, no copy free of a limited one, or no place left on the floor. An Action-tier call.
+  - `m:drop{ gold = 5, silver = 2 }`: leaves coins there, with those on the floor already. Any of `copper`, `silver`, `gold`, `platinum` and `runic`. Returns `true`, or `false` when the monster is gone. Nothing is said to anyone. An Action-tier call.
   - `m:level_value()`: its kind's stock experience value, for packs that rank monsters.
   - `m:owner()`, `m:set_owner(p)` and `m:despawn(reason)`: [owned monsters](#owned-monsters).
   - `m:attack(target, opts)`, `m:stop()` and `m:target()`: set a monster on another, [below](#fighting).
@@ -724,7 +726,7 @@ A clause that returns `false` stops the line, as a failed check does.
 | Operation | Lowest tier |
 |---|---|
 | reading fields, `tell`, `say_room`, `carries`, `wearing`, `monsters_here`, `mod`, `knock_down`, `stun`, `counter` | Blow |
-| `give`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
+| `give`, `take`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
 | `owner`, `pets`, `level_value`, `target`, `bonus` | Blow |
 | `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop`, `anger`, `walk`, `heal` (a monster's or a player's), `set_display_name`, `set_bonus` | Action |
 | `sm.room.players`, `sm.room.monsters`, `sm.room.exits`, `sm.room.flags`, `sm.room.tell`, `sm.tier`, `sm.after_blow` | Blow |

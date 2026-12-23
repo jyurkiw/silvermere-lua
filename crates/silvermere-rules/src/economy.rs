@@ -62,6 +62,17 @@ pub fn to_copper(coins: Coins) -> u32 {
     )
 }
 
+/// The value of `coins` in copper with no guard passed off as a value: `None` when it's more
+/// than 32 bits hold. For a price a script asks, which must never come out as a smaller one.
+pub fn checked_to_copper(coins: Coins) -> Option<u32> {
+    let value = u64::from(coins.runic) * u64::from(CPRUNIC)
+        + u64::from(coins.platinum) * u64::from(CPPLAT)
+        + u64::from(coins.gold) * u64::from(CPGOLD)
+        + u64::from(coins.silver) * u64::from(COPPERPERSILV)
+        + u64::from(coins.copper);
+    u32::try_from(value).ok()
+}
+
 /// An amount of one currency in copper: what buying and selling do with an item's price,
 /// passing it as the amount of its own currency and 0 for the others. `Undefined` is worth
 /// nothing.

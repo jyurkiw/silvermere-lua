@@ -108,21 +108,19 @@ function Player.group(p)
   return out
 end
 -- an item number, or coins: p:give{ gold = 5, silver = 2 }
-local COINS = { copper = 1, silver = 2, gold = 3, platinum = 4, runic = 5 }
 function Player.give(p, what)
   if type(what) ~= 'table' then return op('give_item', rawget(p, 'id'), what) end
-  local n = { 0, 0, 0, 0, 0 }
-  for k, v in pairs(what) do
-    local i = COINS[k]
-    if i == nil or math.type(v) ~= 'integer' or v < 0 then
-      error('p:give{ copper/silver/gold/platinum/runic = whole number, 0 or more }', 2)
-    end
-    n[i] = v
-  end
-  return op('give_coins', rawget(p, 'id'), n[1], n[2], n[3], n[4], n[5])
+  return op('give_coins', rawget(p, 'id'),
+    P.coins(what, 'p:give{ copper/silver/gold/platinum/runic = whole number, 0 or more }'))
 end
--- takes up to `count` copies (1 if left out) of an item the player carries: how many it took
+-- takes up to `count` copies (1 if left out) of an item the player carries: how many it took.
+-- Or a price, as a shop takes it: p:take{ gold = 5 } is true and the coins handed over, or
+-- false with nothing taken
 function Player.take(p, item, count)
+  if type(item) == 'table' then
+    return op('take_coins', rawget(p, 'id'),
+      P.coins(item, 'p:take{ copper/silver/gold/platinum/runic = whole number, 0 or more }'))
+  end
   count = count or 1
   if math.type(item) ~= 'integer' or math.type(count) ~= 'integer' or count < 0 then
     error('p:take(item number, count: whole number, 0 or more)', 2)
