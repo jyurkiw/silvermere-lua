@@ -28,10 +28,12 @@ pub(super) struct Fetched {
     pub source: Source,
 }
 
-/// Fetches packs, keeping each downloaded archive so packs from one repository at one ref
-/// share a download.
+/// Fetches packs, keeping each repository's newest ref and each downloaded archive, so packs
+/// from one repository share the asking and the download.
 pub(super) struct Getter<'a> {
     pub fetcher: &'a Fetcher,
+    /// The ref to install for a repository whose source names none, by its address.
+    pub refs: HashMap<String, String>,
     pub archives: HashMap<String, Vec<u8>>,
     pub out: &'a mut dyn Write,
 }
@@ -42,8 +44,17 @@ impl Getter<'_> {
         let (unpacked, git_ref, kind) = match src {
             Source::Repo(repo) => {
                 let forge = self.fetcher.forge(repo)?;
-                let git_ref = self.fetcher.resolve_ref(repo, forge)?;
-                let key = format!("{}/{}@{git_ref}", repo.base, repo.path);
+                let address = format!("{}/{}", repo.base, repo.path);
+                let git_ref = match (&repo.git_ref, self.refs.get(&address)) {
+                    (Some(asked), _) => asked.clone(),
+                    (None, Some(known)) => known.clone(),
+                    (None, None) => {
+                        let newest = self.fetcher.resolve_ref(repo, forge)?;
+                        self.refs.insert(address.clone(), newest.clone());
+                        newest
+                    }
+                };
+                let key = format!("{address}@{git_ref}");
                 if !self.archives.contains_key(&key) {
                     if repo.is_plain_http() {
                         let _ = writeln!(
@@ -154,6 +165,7 @@ pub fn install(
     let src = source::parse(source_text, &scripts.packs)?;
     let mut getter = Getter {
         fetcher,
+        refs: HashMap::new(),
         archives: HashMap::new(),
         out,
     };
@@ -557,6 +569,12 @@ pub(crate) mod tests {
         let asked = h.asked.lock().unwrap().clone();
         assert_eq!(
             asked.iter().filter(|p| p.ends_with(".tar.gz")).count(),
+            1,
+            "{asked:?}"
+        );
+        // and its tags asked for once
+        assert_eq!(
+            asked.iter().filter(|p| p.ends_with("/tags")).count(),
             1,
             "{asked:?}"
         );

@@ -38,6 +38,32 @@ fn help_lists_subcommands() {
     }
 }
 
+/// `--admin-url` is a database's address: any other is refused before a pack is fetched.
+#[test]
+fn an_admin_url_that_is_no_postgres_address_is_refused() {
+    let d = tmp("admin-url");
+    let args = |url| {
+        [
+            "scripts",
+            "install",
+            "--admin-url",
+            url,
+            "http://127.0.0.1:9/a/b",
+        ]
+    };
+    let o = run(&d, &[], &args("http://127.0.0.1:7080"));
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert!(err(&o).contains("PostgreSQL connection"), "{}", err(&o));
+    // a right one gets as far as the host, where nothing answers
+    let o = run(&d, &[], &args("postgresql://a:b@127.0.0.1:9/c"));
+    assert!(
+        err(&o).contains("what kind of host http://127.0.0.1:9"),
+        "{}",
+        err(&o)
+    );
+    assert!(!err(&o).contains("PostgreSQL connection"), "{}", err(&o));
+}
+
 #[test]
 fn print_config_defaults() {
     let d = tmp("defaults");

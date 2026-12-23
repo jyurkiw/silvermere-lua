@@ -85,6 +85,7 @@ pub fn update(
 
     let mut getter = Getter {
         fetcher,
+        refs: HashMap::new(),
         archives: HashMap::new(),
         out,
     };
