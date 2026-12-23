@@ -40,8 +40,8 @@ use silvermere_types::flags::ActiveMonsterFlags;
 use silvermere_types::ids::{ActiveMonsterId, MonsterNo, RoomKey, SessionId};
 
 use super::active::{
-    add_monster_to_room, delete_active_record, remove_active_monster, save_active_monster,
-    save_known_monster, save_room, take_monster_from_room,
+    add_monster_to_room, delete_active_record, save_active_monster, save_known_monster, save_room,
+    take_monster_from_room,
 };
 use crate::event_loop::{EngineOutput, PersistRequest};
 use crate::items::limited::{self, Holder};
@@ -168,6 +168,9 @@ pub fn room_of(world: &World, n: ActiveMonsterId) -> Option<RoomKey> {
 /// Takes a wild monster off its generating room's, its area's and its kind's counts, as a
 /// kill would, without restarting any regeneration clock.
 fn uncount(world: &mut World, n: ActiveMonsterId) {
+    if is_owned(world, n) {
+        return;
+    }
     let Some(kind) = world.active_monsters.peek(n).map(|m| m.knownnum) else {
         return;
     };
@@ -292,13 +295,12 @@ pub fn despawn(world: &mut World, n: ActiveMonsterId) -> bool {
         return false;
     };
     crate::combat::kill_autocombat_against_monster(world, n);
-    if world.owners.remove(&n).is_some() {
-        take_monster_from_room(world, room, n);
-        save_room(world, room);
-        delete_active_record(world, n);
-    } else {
-        remove_active_monster(world, n, false);
-    }
+    // a wild one comes off the counts first; a room's own monster may then be made again
+    uncount(world, n);
+    world.owners.remove(&n);
+    take_monster_from_room(world, room, n);
+    save_room(world, room);
+    delete_active_record(world, n);
     true
 }
 
