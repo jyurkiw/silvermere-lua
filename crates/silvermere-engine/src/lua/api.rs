@@ -870,6 +870,7 @@ impl Host for EngineHost<'_> {
                     quiet: arg(lua, &args, 3, op)?,
                     followers: arg(lua, &args, 4, op)?,
                     any_area: arg::<Option<bool>>(lua, &args, 5, op)?.unwrap_or(false),
+                    any_map: arg::<Option<bool>>(lua, &args, 6, op)?.unwrap_or(false),
                 };
                 // the directions, space-separated, tried in order
                 let mut dirs = vec![];

@@ -158,6 +158,24 @@ fn room_of(world: &World, n: ActiveMonsterId) -> Option<RoomKey> {
 /// Takes a wild monster off its generating room's, its area's and its kind's counts, as a
 /// kill would, without restarting any regeneration clock.
 fn uncount(world: &mut World, n: ActiveMonsterId) {
+    let Some(kind) = world.active_monsters.peek(n).map(|m| m.knownnum) else {
+        return;
+    };
+    leave_home(world, n);
+    if let Some(k) = world.monsters.get_mut(&kind)
+        && k.curalive > 0
+    {
+        k.curalive -= 1;
+        save_known_monster(world, kind);
+    }
+}
+
+/// Takes a wild monster off its generating room's and its area's counts, as a kill would,
+/// without restarting any regeneration clock. An owned one is off them already.
+pub(crate) fn leave_home(world: &mut World, n: ActiveMonsterId) {
+    if is_owned(world, n) {
+        return;
+    }
     let Some(mon) = world.active_monsters.peek(n).cloned() else {
         return;
     };
@@ -190,12 +208,6 @@ fn uncount(world: &mut World, n: ActiveMonsterId) {
             }
         }
         save_room(world, genkey);
-    }
-    if let Some(k) = world.monsters.get_mut(&mon.knownnum)
-        && k.curalive > 0
-    {
-        k.curalive -= 1;
-        save_known_monster(world, mon.knownnum);
     }
 }
 
