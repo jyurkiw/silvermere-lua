@@ -4846,3 +4846,39 @@ proptest! {
         prop_assert!(!out.is_empty() && out.len() <= 14);
     }
 }
+
+// A script's renewal: the kinds the game never renews are, and the stats move by the
+// difference between the casts, wherever the slot that makes the entry is.
+#[test]
+fn a_script_renews_a_stat_spell_by_the_difference() {
+    let caster = caster_at(10);
+    for stat_first in [true, false] {
+        let mut slots = [(Ability::Intellect, 0), (Ability::Dodge, 0)];
+        if !stat_first {
+            slots.reverse();
+        }
+        let mut s = spell(5, &[slots[0], slots[1], (Ability::AlterHp, 7)]);
+        s.duration = 6;
+        let mut c = player(10, 10);
+        c.intel = 50;
+        let mut go = |power: i32, renewing: Option<i32>| {
+            let mut state = CastState::new();
+            state.renewing = renewing;
+            let mut t = Target::User(user(&mut c));
+            let out = apply_spell(
+                &effects_of(&s),
+                &single(&s, &caster, power),
+                &mut t,
+                &mut state,
+                &mut Fixed::of(&[0]),
+            );
+            (out[0].clone(), c.intel, c.maxhp, c.spellvals[0])
+        };
+        let added = Outcome::Lasting(SlotOutcome::Added(0));
+        let renewed = Outcome::Lasting(SlotOutcome::Renewed(0));
+        assert_eq!(go(4, None), (added, 54, 17, 4));
+        assert_eq!(go(4, Some(4)), (renewed.clone(), 54, 17, 4), "the same");
+        assert_eq!(go(9, Some(4)), (renewed.clone(), 59, 17, 9), "stronger");
+        assert_eq!(go(3, Some(9)), (renewed, 53, 17, 3), "weaker");
+    }
+}

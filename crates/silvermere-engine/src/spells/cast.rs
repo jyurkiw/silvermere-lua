@@ -106,6 +106,9 @@ pub struct CastOpts {
     pub autocombat: bool,
     /// `cast_user_target`'s `flag`: the target and the room are told when combat starts.
     pub announce: bool,
+    /// A `cast` hook asked for a spell already on the target to be renewed, whatever its
+    /// kind (see [`CastState::renewing`]).
+    pub renew: bool,
 }
 
 /// How a cast ended (the engines' return values, with the reason kept).
@@ -213,6 +216,7 @@ pub fn autocombat_cast(
         mode: CastMode::Cast,
         autocombat: true,
         announce: true,
+        renew: false,
     };
     let target = match target {
         None => CastTarget::None,
@@ -243,6 +247,7 @@ pub fn restart_cast(
         mode: CastMode::Cast,
         autocombat: false,
         announce: true,
+        renew: false,
     };
     let target = match target {
         None => CastTarget::None,
@@ -1213,6 +1218,7 @@ pub fn cast_no_target(
             return res;
         }
         targets.refresh_players(world, id, &spl);
+        state.renewing = renewing(world, id, spell, opts);
         // pass 2
         no_target_slots(
             world, id, &spl, &effects, amount, peramt, nplayers, &targets, &caster, &mut told,
@@ -1251,6 +1257,17 @@ pub fn cast_no_target(
         engage_none(&mut res);
     }
     res
+}
+
+/// The strength of `spell` on `tid`, when a `cast` hook asked for it to be renewed and they
+/// have it.
+fn renewing(world: &World, tid: SessionId, spell: SpellNo, opts: CastOpts) -> Option<i32> {
+    if !opts.renew {
+        return None;
+    }
+    let p = plr(world, tid)?;
+    let i = p.spells.iter().position(|&s| s == spell)?;
+    Some(i32::from(p.spellvals[i]))
 }
 
 /// The Remove spell / Terminate Spell first pass of `cast_no_target`. `true` when the self
@@ -2358,6 +2375,7 @@ pub fn cast_user_target(
                 if removed {
                     break;
                 }
+                state.renewing = renewing(world, tid, spell, opts);
                 let mut value = amount;
                 for slot in effects.iter() {
                     if killed {

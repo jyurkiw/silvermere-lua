@@ -749,13 +749,15 @@ struct CastPlan {
     energy: i32,
     energy_if_failed: i32,
     then_melee: bool,
+    renew: bool,
     cancel: bool,
 }
 
 /// `cast(player, target, spell, c)`: before a player's cast is rolled, scripts may change
 /// it through `c`: `chance_add` (on the success chance), `energy` and `energy_if_failed`
 /// (what it costs from the round's energy), `then_melee` (in auto-combat, the round goes on
-/// with weapon blows at a monster after the cast). `c.auto`, `c.at` ("monster", "player",
+/// with weapon blows at a monster after the cast), `renew` (a spell already on the player
+/// it's cast on is renewed, whatever its kind). `c.auto`, `c.at` ("monster", "player",
 /// "room", "item"), `c.blow_energy` and `c.fast_bonus` (what one weapon blow would cost and
 /// the critical chance its speed adds) are for reading. A hook returning `false` cancels the
 /// cast: nothing is spent and, in auto-combat at a monster, the round is a melee round.
@@ -782,6 +784,7 @@ pub fn hooked_cast(
         energy: base,
         energy_if_failed: base,
         then_melee: false,
+        renew: false,
         cancel: false,
     };
     let (at, handle): (&str, Option<Side>) = match target {
@@ -797,6 +800,7 @@ pub fn hooked_cast(
         c.set("energy", plan.energy)?;
         c.set("energy_if_failed", plan.energy_if_failed)?;
         c.set("then_melee", plan.then_melee)?;
+        c.set("renew", plan.renew)?;
         c.set("auto", opts.autocombat)?;
         c.set("at", at)?;
         c.set("blow_energy", blow_energy)?;
@@ -822,6 +826,9 @@ pub fn hooked_cast(
         }
         if c.get::<Option<bool>>("then_melee").ok().flatten() == Some(true) {
             plan.then_melee = true;
+        }
+        if c.get::<Option<bool>>("renew").ok().flatten() == Some(true) {
+            plan.renew = true;
         }
     }
     plan.cancel = answers.iter().any(|v| matches!(v, Value::Boolean(false)));
@@ -866,7 +873,8 @@ pub fn hooked_cast(
         _ => None,
     };
     world.cast_roll = None;
-    let mut r = cast(world, id, spell, target, opts);
+    let renew = plan.renew;
+    let mut r = cast(world, id, spell, target, CastOpts { renew, ..opts });
     let rolled = world.cast_roll.take().unwrap_or(0);
     if let Some(p) = crate::combat::player_mut(world, id) {
         p.spellcast = plr.spellcast;

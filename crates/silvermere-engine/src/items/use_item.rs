@@ -110,6 +110,7 @@ fn item_cast(
         mode: CastMode::Item,
         autocombat: via == Via::AutoUse,
         announce: true,
+        renew: false,
     };
     let r = cast(world, Caster::Player(id), spell, target, opts);
     apply_engage(world, id, &r);

@@ -419,6 +419,7 @@ pub fn cast_command(
         autocombat: false,
         // (sic) the original always announces a typed cast
         announce: true,
+        renew: false,
     };
     if line.argc() == argbase + words {
         // no target
