@@ -550,7 +550,7 @@ fn tier_needed(op: &str) -> Tier {
         | "add_exp" | "add_evil" => Tier::Action,
         "monster_heal" | "monster_walk" | "player_walk" | "player_heal" | "add_mana" | "spend_mana"
         | "monster_add_spell" | "monster_cast" => Tier::Action,
-        "damage" | "extra_blow" => Tier::Action,
+        "damage" | "extra_blow" | "player_attack" => Tier::Action,
         "set_mod" => Tier::Action,
         // owned monsters come and go
         "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "anger" | "set_display_name"
@@ -1113,6 +1113,21 @@ impl Host for EngineHost<'_> {
                 )
                 .map_err(silvermere_script::mlua::Error::runtime)?;
                 (dealt, killed).into_lua_multi(lua)
+            }
+            "player_attack" => {
+                let id = session_arg(lua, &args, op)?;
+                let target: i64 = arg(lua, &args, 1, op)?;
+                if w.asking_attack {
+                    return Err(silvermere_script::mlua::Error::runtime(
+                        "p:attack: not in a before_attack hook: return the monster that takes the attack",
+                    ));
+                }
+                i32::try_from(target)
+                    .is_ok_and(|n| {
+                        let m = silvermere_types::ids::ActiveMonsterId(n);
+                        crate::commands::combat::script_attack(w, id, m)
+                    })
+                    .into_lua_multi(lua)
             }
             "extra_blow" | "queue_counter" => {
                 let id = session_arg(lua, &args, op)?;

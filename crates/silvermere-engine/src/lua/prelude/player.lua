@@ -93,6 +93,11 @@ function Player.extra_blow(p, spec)
   local outcome, damage, killed, critical = op('extra_blow', rawget(p, 'id'), blow_opts(spec))
   return { outcome = outcome, damage = damage, killed = killed, critical = critical }
 end
+-- the player attacks a monster in their room, as a typed ATTACK; whether they now fight one
+function Player.attack(p, m)
+  if type(m) ~= 'table' or getmetatable(m) ~= P.monster_mt then error('p:attack(monster)', 2) end
+  return op('player_attack', rawget(p, 'id'), rawget(m, 'id'))
+end
 function Player.counter(p, spec) op('queue_counter', rawget(p, 'id'), blow_opts(spec)) end
 
 function Player.monsters_here(p)

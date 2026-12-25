@@ -364,6 +364,8 @@ pub struct World {
     /// Blows a `cast` hook asked for after an auto-combat cast are being made: they start
     /// from the energy the cast left, not only from a full pool.
     pub script_round: bool,
+    /// The `before_attack` hooks are being asked: a script can't start another attack there.
+    pub asking_attack: bool,
     /// The occupied-room table, always [`NOCCROOMS`] entries.
     pub occupied: Vec<OccRoom>,
     /// Whether the room cache has an empty slot after the start-up's walk over every
@@ -525,6 +527,7 @@ impl World {
             script_depth: 0,
             script_kills: Vec::new(),
             script_round: false,
+            asking_attack: false,
             config,
             compat: Compat::default(),
             rooms: BTreeMap::new(),

@@ -691,6 +691,7 @@ A clause that returns `false` stops the line, as a failed check does.
     - `any_map = true` lets it through a map change, as a player goes through it. From then on it counts for no room: the one that generated it may make another, and its `spawn_room` is 0. Its group doesn't follow it across, so walk each member. On the other map it's most likely in another area, so give `any_area` too.
     - An Action-tier call, and an error in a Blow hook: hand it to [`sm.after_blow`](#how-scripts-run). Monster moves don't run room hooks yet (no monster move does).
     - The commons pack's `commons.walk` adds `'random'` (every exit, in a random order), `on_done` and the hand-over from a Blow hook.
+  - `p:attack(m)`: the player attacks a monster in their room, as a typed ATTACK would: `*Combat Engaged*`, and blows from the next round. The game's own checks and lines apply (a protected room, being afraid, the weapon some monsters need, a guard stepping in, the evil points for a good monster), and so do `before_attack` hooks. A fight with something else is broken off first, and stays off if the new attack is refused; with that monster already, nothing changes. Returns whether they now fight a monster. False for a pet or a monster in another room. An Action-tier call, and an error in a `before_attack` hook. From a hook in the middle of the player's own round (`swing`, or `sm.after_blow` in a blow hook) the round ends and the next one is at the new monster.
   - `m:anger(p)`: a wild monster in the player's room turns on them, as one they attacked would: it follows them, unfriendly, and attacks them in the monsters' rounds. False for an owned monster or one in another room. An Action-tier call.
   - `m:set_display_name(name)`: the name a monster is shown by, in the room line, arrivals and departures and combat lines, and matched by `attack`, `cast` and the other targeting commands: `m:set_display_name('Fang')`. `nil` gives back its kind's name. Control characters are dropped, and the name is cut to 29 characters. Returns false for an empty name. The kind's record is unchanged, and any monster can be named, owned or not. An owned monster's name isn't saved: a pack that brings a pet back names it again.
   - `m:set_bonus{ ... }` and `m:bonus()`: a monster's [stat bonus](#stat-bonuses).
@@ -730,7 +731,7 @@ A clause that returns `false` stops the line, as a failed check does.
 | Operation | Lowest tier |
 |---|---|
 | reading fields, `tell`, `say_room`, `carries`, `wearing`, `monsters_here`, `mod`, `knock_down`, `stun`, `counter` | Blow |
-| `give`, `take`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
+| `give`, `take`, `drop`, `damage`, `extra_blow`, `p:attack`, `set_mod`, writing `sm.saved` | Action |
 | `owner`, `pets`, `level_value`, `target`, `bonus` | Blow |
 | `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop`, `anger`, `walk`, `heal` (a monster's or a player's), `set_display_name`, `set_bonus` | Action |
 | `sm.room.players`, `sm.room.monsters`, `sm.room.exits`, `sm.room.flags`, `sm.room.tell`, `sm.tier`, `sm.after_blow` | Blow |

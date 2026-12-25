@@ -615,7 +615,7 @@ fn user_attacks_monster(
                 tell_user(world, id, Msg::CombatMustRestMon);
                 return None;
             }
-            engage_autocombat(world, id, AutoTarget::Monster(monnum), mv);
+            fight_on(world, id, monnum, mv);
             return None;
         }
         if let Some(p) = player_mut(world, id) {
@@ -778,9 +778,20 @@ fn user_attacks_monster(
             mv
         };
         world.atkmove = next;
-        engage_autocombat(world, id, AutoTarget::Monster(monnum), next);
+        fight_on(world, id, monnum, next);
     }
     last
+}
+
+/// The player's next round is at the same monster, unless a script started them on another
+/// during this one (`p:attack`): only that puts them back in the ring before their round is
+/// over.
+fn fight_on(world: &mut World, id: SessionId, monnum: ActiveMonsterId, mv: Move) {
+    let elsewhere = world.autocombat.queued(id)
+        && world.autocombat.entry(id).target != Some(AutoTarget::Monster(monnum));
+    if !elsewhere {
+        engage_autocombat(world, id, AutoTarget::Monster(monnum), mv);
+    }
 }
 
 /// A charmed monster hit by its master breaks free: no friend, not charmed, and every

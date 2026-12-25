@@ -809,9 +809,11 @@ pub fn before_attack(
     mon: silvermere_types::ids::ActiveMonsterId,
     how: &'static str,
 ) -> AttackAnswer {
+    let was = std::mem::replace(&mut world.asking_attack, true);
     let answers = fire(world, "before_attack", Tier::Action, |h, lua| {
         (h.player(id)?, h.monster(mon)?, how).into_lua_multi(lua)
     });
+    world.asking_attack = was;
     let (mut refused, mut to) = (false, None);
     for v in answers {
         match v {
@@ -819,6 +821,12 @@ pub fn before_attack(
             Value::String(s) => {
                 refused = true;
                 let text = s.to_string_lossy();
+                // after `*Combat Off*` and its prompt, a line of its own, as `p:tell` has it
+                if let Some(s) = world.session_mut(id)
+                    && s.output.ends_with_prompt()
+                {
+                    s.output.push(silvermere_text::Msg::Clrline);
+                }
                 crate::tell::tell_user(world, id, silvermere_text::Msg::ScriptText { text });
             }
             Value::Table(t) if to.is_none() => match guard_named(world, mon, &t) {
