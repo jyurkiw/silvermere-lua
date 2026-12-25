@@ -521,3 +521,63 @@ fn keeps_combat_leaves_auto_combat_on_through_a_typed_cast() {
         lua::stop();
     }
 }
+
+/// A spell that raises a stat, on somebody who still has it: the game's cast fails and takes
+/// the mana. With `c.renew` its time starts over, and the stat is what one cast gives, then
+/// nothing when it ends.
+#[test]
+fn a_hook_renews_a_stat_spell_that_is_still_on() {
+    for (hook, fresh) in [("", false), ("c.renew = true", true)] {
+        let mut w = world();
+        scripted(
+            &mut w,
+            &format!(
+                "sm.define.spell{{
+                   id = 'brawn', like = sm.stock.spell('starlight'), name = 'brawn', short = 'brawn',
+                   duration = 5, mana = 2, minval = 4, maxval = 4,
+                   abilities = {{ {{ name = 'Strength' }}, {{ name = 'Dodge' }} }},
+                 }}
+                 sm.on('cast', function(p, t, spell, c) {hook} end)"
+            ),
+        );
+        lua::stop();
+        lua::define_into_world(&mut w).expect("the definitions apply");
+        lua::start(&mut w).expect("scripts start");
+        let brawn = *w
+            .spells
+            .keys()
+            .find(|n| w.spells[n].shortnm == "brawn")
+            .expect("the spell is in the world");
+        let id = druid(&mut w, "Thornwyn", 1);
+        plr(&mut w, id).spellbook[3] = brawn;
+        plr(&mut w, id).spellcast = 200;
+        plr(&mut w, id).mana = 20;
+        let was = plr(&mut w, id).str;
+        let rounds = |w: &mut World| {
+            let p = plr(w, id);
+            let i = p.spells.iter().position(|&s| s == brawn);
+            i.map(|i| p.spellrnds[i])
+        };
+        run(&mut w, id, "cast brawn");
+        assert_eq!((plr(&mut w, id).str, rounds(&mut w)), (was + 4, Some(5)));
+        for _ in 0..3 {
+            silvermere_engine::spells::active::tick_player_spells(&mut w, id);
+        }
+        energy_round(&mut w, id);
+        plr(&mut w, id).delay = 0;
+        let mana = plr(&mut w, id).mana;
+        lines(&mut w, id);
+        let said = run(&mut w, id, "cast brawn").join(" ");
+        assert_eq!(plr(&mut w, id).mana, mana - 2, "{said}");
+        assert_eq!(plr(&mut w, id).str, was + 4, "it never adds up");
+        assert_eq!(said.contains("fail"), !fresh, "{said}");
+        if fresh {
+            assert_eq!(rounds(&mut w), Some(5));
+        }
+        for _ in 0..5 {
+            silvermere_engine::spells::active::tick_player_spells(&mut w, id);
+        }
+        assert_eq!((plr(&mut w, id).str, rounds(&mut w)), (was, None));
+        lua::stop();
+    }
+}

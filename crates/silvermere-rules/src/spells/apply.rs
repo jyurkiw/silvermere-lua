@@ -135,6 +135,11 @@ pub struct CastState {
     /// with its prompt before the maximum and current hit points rise, so that prompt shows
     /// the old figures.
     pub alter_hp: Option<i32>,
+    /// The strength the target's own copy of this spell was cast with, when a script asked
+    /// for the cast to renew it. The kinds the game never renews (the stat alters, "Alter
+    /// HP", "Give Spell") are then renewed too, and a stat moves by the difference between
+    /// the two casts. `None`, as in the original: they fail.
+    pub renewing: Option<i32>,
 }
 
 impl CastState {
@@ -847,7 +852,7 @@ fn apply_to_user(
             }
         }
 
-        SpellEffect::StatAlter(stat) => stat_alter(cast, user, amount, state, rng, |c, v| {
+        SpellEffect::StatAlter(stat) => stat_alter(slot, cast, user, amount, state, rng, |c, v| {
             let field = match stat {
                 Stat::Intellect => &mut c.intel,
                 Stat::Wisdom => &mut c.wil,
@@ -860,10 +865,12 @@ fn apply_to_user(
         }),
 
         SpellEffect::AlterHp => {
-            let mut raised = false;
-            let out = stat_alter(cast, user, amount, state, rng, |_, _| raised = true);
-            if raised {
-                state.alter_hp = Some(amount);
+            let mut raised = None;
+            let out = stat_alter(slot, cast, user, amount, state, rng, |_, v| {
+                raised = Some(v);
+            });
+            if raised.is_some() {
+                state.alter_hp = raised;
             }
             out
         }
@@ -879,7 +886,8 @@ fn apply_to_user(
                     return Outcome::Silly;
                 }
                 let told = state.told;
-                let out = add_lasting_to_user(cast, user, amount, false, state, rng);
+                let renew = state.renewing.is_some();
+                let out = add_lasting_to_user(cast, user, amount, renew, state, rng);
                 if matches!(
                     out,
                     Outcome::NoEffect | Outcome::Lasting(SlotOutcome::Added(_))
@@ -991,7 +999,11 @@ fn stolen(out: Outcome, amount: i32) -> Outcome {
 /// The lasting stat alters: lasting only (instant and areas are silly, nothing by a room);
 /// the slot entry is made without renewal, and the stat rises when it was made or an
 /// earlier slot already made it.
+///
+/// With [`CastState::renewing`] the entry is renewed, and the stat moves by what the new
+/// cast gives less what the old one's ending would have taken, so nothing adds up.
 fn stat_alter(
+    slot: &EffectSlot,
     cast: &Cast<'_>,
     user: &mut UserTarget<'_, '_>,
     amount: i32,
@@ -1011,6 +1023,11 @@ fn stat_alter(
         return silly;
     }
     let told = state.told;
+    if let Some(old) = state.renewing {
+        let out = add_lasting_to_user(cast, user, amount, true, state, rng);
+        raise(user.character, amount - slot.amount(old));
+        return out;
+    }
     let out = add_lasting_to_user(cast, user, amount, false, state, rng);
     match out {
         Outcome::NoEffect | Outcome::Lasting(SlotOutcome::Added(_)) => {

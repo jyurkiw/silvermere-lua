@@ -497,6 +497,7 @@ These two hooks change the round the game makes. They don't replace it.
   - `c.chance_add`: points added to the success chance (start 0).
   - `c.energy` and `c.energy_if_failed`: what the cast costs from the round's energy when it succeeds, and when it fails or is resisted (start: the spell's energy). With less in the pool than `c.energy`, the cast waits for the next round.
   - `c.then_melee`: in auto-combat at a monster, the round goes on with weapon blows on the energy left. Those blows don't cost the after-casting extra, and the player's auto-combat stays on the spell.
+  - `c.renew`: with `true`, a lasting spell the player it's cast on already has is renewed, whatever its kind. The game renews most spells itself; the ones that raise a stat or maximum hit points, or give a spell, fail instead while they're still on, and still cost the mana. A renewed stat moves by the difference between the two casts, so it never adds up.
   - For reading: `c.auto` (an auto-combat cast), `c.at` (`"monster"`, `"player"`, `"room"`, `"item"`), `c.blow_energy` and `c.fast_bonus` (what the player's next weapon blow would cost, and the critical chance its speed adds).
   - Returning `false` cancels the cast with nothing spent. In auto-combat at a monster, the round is a melee round instead; by hand, the cast is refused without a word, so the script says why.
   - Each hook gets its own `c`, and their changes add up in the order the hooks registered.
