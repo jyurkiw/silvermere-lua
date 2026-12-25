@@ -703,6 +703,12 @@ A clause that returns `false` stops the line, as a failed check does.
   - `sm.room.move(map, room, p)` moves the player there as a teleport does: the one they drag is let go, their followers stop following, and they see the room. Returns false when the room or player isn't there, or the move was stopped (a sysop's jail). An Action-tier call, and an error in a `before_enter` or `before_exit` hook: refuse the move there, or move the player from `after_enter`.
   - `sm.room.exits(map, room)`: the room's exits as they are now, by direction name (`north` ... `southwest`, `up`, `down`; `sm.room.directions` lists them in that order). Each is `{ map, room, kind, open, locked }`: where it leads, the exit type's name in lower case with `_` for spaces (`normal`, `door`, `map_change`, `hidden`, ...), whether it's open (false for a shut or locked door, gate or keyed exit) and whether it's locked. A direction with no exit is left out. Exits needn't go both ways.
   - `sm.room.flags(map, room)`: the room's flags by name, each `true` or `false`: `protected` (no fighting there, as it is now), `patrol`, `owned`, `specalive`, `cleanup`, `entryspell`, `ganghouse`. An empty table for a room that doesn't exist.
+  - `sm.room.items(map, room)`: what lies in view, a list with an entry for each slot: `{ item, count, uses }`, the item's number, how many copies (1 or more) and the uses left (nil when it has none to count).
+  - `sm.room.hidden_items(map, room)`: the same for what's hidden, with `found`: whether a search has turned that one up. Looking this way finds nothing for anybody.
+  - `sm.room.coins(map, room)` and `sm.room.hidden_coins(map, room)`: the coins there, `{ copper, silver, gold, platinum, runic }`, 0 for none.
+  - `sm.room.drop(map, room, item, { hidden = true, count = n, uses = n })`: leaves an item there, in view unless `hidden`; `count` (1 to 100) is 1 and `uses` the item's own when left out. Returns how many were left: fewer when the slots are full (17 in view, 15 hidden) or a limited item has no copy free, 0 for no such item or room. A copy hidden on one a search has already found is found too, as HIDE has it. An Action-tier call.
+  - `sm.room.take(map, room, item, { hidden = true, count = n })`: takes the item off the floor, or out of what's hidden with `hidden`, found or not, and whether or not players can pick it up. Returns how many were taken. An Action-tier call.
+  - Neither says anything: tell the room with `sm.room.tell`. Both work with nobody there.
   - `sm.room.set_protected(map, room, on)`: `true` protects the room, so nobody can fight there; `false` lifts a protected room's protection; `nil` gives it back its own. It holds until it's set again or the server restarts, and is never saved. It counts wherever the game asks: attacks by players and monsters, spells, robbing, walking in during a fight, and hanging up. Fights already going when a room is protected end at the next blow. Returns false for a room that doesn't exist. An Action-tier call.
   - The way back from one room to another, over `sm.room.exits`, is the commons pack's `commons.walk.way_back(from, to)`.
   - `sm.room.tell(map, room, text, colour, { except = p })`: one line to everyone in a room, as `p:say_room` sends it, for a room the script's player isn't in. `colour` is `p:tell`'s; `except` leaves out a player, or a list of up to two.
@@ -733,8 +739,8 @@ A clause that returns `false` stops the line, as a failed check does.
 | `give`, `take`, `drop`, `damage`, `extra_blow`, `set_mod`, writing `sm.saved` | Action |
 | `owner`, `pets`, `level_value`, `target`, `bonus` | Blow |
 | `set_owner`, `despawn`, `sm.spawn`, `pin`, `unpin`, `attack`, `stop`, `anger`, `walk`, `heal` (a monster's or a player's), `set_display_name`, `set_bonus` | Action |
-| `sm.room.players`, `sm.room.monsters`, `sm.room.exits`, `sm.room.flags`, `sm.room.tell`, `sm.tier`, `sm.after_blow` | Blow |
-| `sm.room.spawn`, `sm.room.cast`, `sm.room.move` | Action |
+| `sm.room.players`, `sm.room.monsters`, `sm.room.exits`, `sm.room.flags`, `sm.room.items`, `sm.room.hidden_items`, `sm.room.coins`, `sm.room.hidden_coins`, `sm.room.tell`, `sm.tier`, `sm.after_blow` | Blow |
+| `sm.room.spawn`, `sm.room.cast`, `sm.room.move`, `sm.room.drop`, `sm.room.take` | Action |
 
 ### Owned monsters
 

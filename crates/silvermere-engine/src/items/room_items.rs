@@ -214,6 +214,33 @@ pub fn remove_item_from_room(
         }
     }
     let (i, hidden) = taken?;
+    take_from_slot(world, room, i, hidden)
+}
+
+/// Takes one copy of `item` from `room`'s floor, or its hidden slots with `hidden`: by
+/// number, whether or not a search has found it and whether or not it may be picked up.
+pub fn take_item_by_number(
+    world: &mut World,
+    room: RoomKey,
+    item: ItemNo,
+    hidden: bool,
+) -> Option<Taken> {
+    if item == ItemNo(0) {
+        return None;
+    }
+    let state = world.room_state.get(&room)?;
+    let slots: &[RoomItem] = if hidden {
+        &state.hiditems[..NHIDITEMS]
+    } else {
+        &state.items[..NROOMITEMS]
+    };
+    let i = slots.iter().position(|s| s.item == item)?;
+    take_from_slot(world, room, i, hidden)
+}
+
+/// One copy out of slot `i`: the last one empties it, and a hidden slot emptied is no longer
+/// found. A limited item's copy is free again.
+fn take_from_slot(world: &mut World, room: RoomKey, i: usize, hidden: bool) -> Option<Taken> {
     let state = world.room_state.get_mut(&room)?;
     let slot = if hidden {
         &mut state.hiditems[i]
