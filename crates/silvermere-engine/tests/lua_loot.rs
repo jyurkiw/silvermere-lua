@@ -84,6 +84,41 @@ fn a_clause_without_scripts_is_a_no_op() {
 }
 
 #[test]
+fn a_text_race_hook_lets_a_player_past_another_races_line() {
+    let mut w = world();
+    scripted(
+        &mut w,
+        "asked = {}
+         sm.on('text_race', function(p, race)
+           asked[#asked + 1] = p.name .. ':' .. p.race .. ':' .. race
+           if race == 2 then return true end
+           if race == 3 then return 'yes' end
+         end)",
+    );
+    let k = kang(&mut w, "Kasimir", MessageLevel::High);
+    let own = w.session(k).unwrap().player().unwrap().race.0;
+    assert!(own > 4, "none of the races asked for below");
+    assert_eq!(perform_matched_action(&mut w, k, "race 2"), LineResult::Ok);
+    // only `true` lets them past
+    assert_eq!(
+        perform_matched_action(&mut w, k, "race 3"),
+        LineResult::Stop
+    );
+    assert_eq!(
+        perform_matched_action(&mut w, k, "race 4"),
+        LineResult::Stop
+    );
+    // their own race passes without asking
+    assert_eq!(
+        perform_matched_action(&mut w, k, &format!("race {own}")),
+        LineResult::Ok
+    );
+    let asked: Vec<String> = lua::host().unwrap().global("asked").unwrap();
+    assert_eq!(asked, [2, 3, 4].map(|race| format!("Kasimir:{own}:{race}")));
+    lua::stop();
+}
+
+#[test]
 fn a_loot_table_gives_its_item_to_the_player() {
     let mut w = world();
     let (a, _) = two_items(&w);

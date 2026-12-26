@@ -372,7 +372,7 @@ fn run_clause(
             }
         }
         Clause::Race { race } => {
-            if plr.race.0 != race as u16 {
+            if plr.race.0 != race as u16 && !crate::lua::text_race(world, id, race as u16) {
                 STOP
             } else {
                 OK
