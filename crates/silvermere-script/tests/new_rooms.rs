@@ -58,6 +58,7 @@ fn built(lock: IdLock, script: &str) -> (Vec<Room>, IdLock) {
     let mut rooms = world_rooms();
     d.apply(WorldRecords {
         classes: &mut Vec::new(),
+        races: &mut Vec::new(),
         items: &mut Vec::new(),
         shops: &mut Vec::new(),
         spells: &mut Vec::new(),
@@ -326,6 +327,7 @@ fn a_pack_can_change_a_room_a_pack_it_depends_on_defined() {
     let mut rooms = world_rooms();
     d.apply(WorldRecords {
         classes: &mut Vec::new(),
+        races: &mut Vec::new(),
         items: &mut Vec::new(),
         shops: &mut Vec::new(),
         spells: &mut Vec::new(),

@@ -97,6 +97,7 @@ fn define(script: &str) -> Result<Definitions, String> {
 fn apply(d: &Definitions, rooms: &mut Vec<Room>) -> Result<(), Vec<String>> {
     d.apply(WorldRecords {
         classes: &mut Vec::new(),
+        races: &mut Vec::new(),
         items: &mut Vec::new(),
         shops: &mut Vec::new(),
         spells: &mut Vec::new(),

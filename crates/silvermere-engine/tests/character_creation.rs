@@ -340,6 +340,44 @@ fn race_and_class_lists() {
     );
 }
 
+/// A race a script defines is on the list with its number, and a character who chooses it gets
+/// its least stats and character points.
+#[test]
+fn a_scripted_race_can_be_chosen() {
+    use silvermere_engine::lua::{self, ScriptSetup};
+    let (mut engine, rx) = new_engine(4);
+    engine.world.script_setup = Some(std::sync::Arc::new(ScriptSetup {
+        sources: vec![(
+            "snowfolk.lua".into(),
+            r#"sm.define.race{ id = "snowfolk", name = "Snowfolk", exp = 20, cp = 90,
+                 strength = "41-100", intellect = "32-90", willpower = "50-120",
+                 agility = "31-90", health = "52-120", charm = "42-100" }"#
+                .into(),
+        )],
+        memory: 16 * 1024 * 1024,
+        budgets: Default::default(),
+        lock: silvermere_script::IdLock::default(),
+    }));
+    lua::define_into_world(&mut engine.world).expect("the race is defined");
+    let (id, list) = start(&mut engine, &rx, "KASIMIR");
+    assert!(
+        plain(&list).contains("[14] Snowfolk\r\n"),
+        "{}",
+        plain(&list)
+    );
+    line(&mut engine, &rx, id, "14");
+    line(&mut engine, &rx, id, "2");
+    let out = plain(&line(&mut engine, &rx, id, "y"));
+    assert!(out.contains("You have 90 CP to distribute."), "{out}");
+    let c = engine.world.session(id).unwrap().player().unwrap();
+    assert_eq!(c.race, RaceNo(14));
+    assert_eq!(
+        (c.str, c.intel, c.wil, c.agi, c.hea, c.cha),
+        (41, 32, 50, 31, 52, 42)
+    );
+    lua::stop();
+}
+
 // an MBBSEmu run of the original (2026-12-22): at both lists `? topic` and `help topic` show the
 // topic's help, an unknown topic the refusal, and the prompt is not reprinted
 #[test]
