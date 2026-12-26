@@ -100,8 +100,10 @@ fn room_op(
     let none = || -> silvermere_script::mlua::Result<MultiValue> {
         match op {
             "room_players" | "room_wild_monsters" => Vec::<i64>::new().into_lua_multi(lua),
+            "room_drop" | "room_take" => 0.into_lua_multi(lua),
             "room_cast" | "room_move" | "room_protect" => false.into_lua_multi(lua),
-            "room_exits" | "room_flags" => lua.create_table()?.into_lua_multi(lua),
+            "room_exits" | "room_flags" | "room_items" => lua.create_table()?.into_lua_multi(lua),
+            "room_coins" => coin_table(lua, Default::default())?.into_lua_multi(lua),
             _ => ().into_lua_multi(lua),
         }
     };
@@ -230,6 +232,70 @@ fn room_op(
             }
             t.into_lua_multi(lua)
         }
+        "room_items" => {
+            let hidden: bool = arg(lua, args, 2, op)?;
+            let Some(st) = w.room_state.get(&key) else {
+                return none();
+            };
+            let slots: &[_] = if hidden { &st.hiditems } else { &st.items };
+            let out = lua.create_table()?;
+            for (i, s) in slots.iter().enumerate().filter(|(_, s)| s.item.0 != 0) {
+                let t = lua.create_table()?;
+                t.set("item", i64::from(s.item.0))?;
+                t.set("count", i64::from(s.count.max(0)) + 1)?;
+                if s.uses >= 0 {
+                    t.set("uses", i64::from(s.uses))?;
+                }
+                if hidden {
+                    t.set("found", st.foundmask & (1u32 << i) != 0)?;
+                }
+                out.push(t)?;
+            }
+            out.into_lua_multi(lua)
+        }
+        "room_coins" => {
+            let hidden: bool = arg(lua, args, 2, op)?;
+            let Some(st) = w.room_state.get(&key) else {
+                return none();
+            };
+            let coins = if hidden { st.hidcoins } else { st.coins };
+            coin_table(lua, coins)?.into_lua_multi(lua)
+        }
+        "room_drop" => {
+            use crate::items::room_items::add_item_to_room;
+            let item: i64 = arg(lua, args, 2, op)?;
+            let hidden: bool = arg(lua, args, 3, op)?;
+            let count: i64 = arg(lua, args, 4, op)?;
+            let uses: Option<i64> = arg(lua, args, 5, op)?;
+            let Ok(item) = i32::try_from(item).map(silvermere_types::ids::ItemNo) else {
+                return none();
+            };
+            let Some(own) = w.items.get(&item).map(|i| i.charges) else {
+                return none();
+            };
+            // an item with no uses to count has none, whatever was asked
+            let uses = match uses {
+                Some(n) if own >= 0 => i16::try_from(n).unwrap_or(i16::MAX),
+                _ => own,
+            };
+            let left = (0..count)
+                .take_while(|_| add_item_to_room(w, key, item, hidden, uses).is_some())
+                .count();
+            (left as i64).into_lua_multi(lua)
+        }
+        "room_take" => {
+            use crate::items::room_items::take_item_by_number;
+            let item: i64 = arg(lua, args, 2, op)?;
+            let hidden: bool = arg(lua, args, 3, op)?;
+            let count: i64 = arg(lua, args, 4, op)?;
+            let Ok(item) = i32::try_from(item).map(silvermere_types::ids::ItemNo) else {
+                return none();
+            };
+            let taken = (0..count)
+                .take_while(|_| take_item_by_number(w, key, item, hidden).is_some())
+                .count();
+            (taken as i64).into_lua_multi(lua)
+        }
         "room_protect" => {
             let on: Option<bool> = arg(lua, args, 2, op)?;
             let there = w.rooms.contains_key(&key);
@@ -288,6 +354,24 @@ fn room_op(
         }
         _ => none(),
     }
+}
+
+/// A purse as scripts name its coins.
+fn coin_table(
+    lua: &Lua,
+    c: silvermere_types::records::Coins,
+) -> silvermere_script::mlua::Result<silvermere_script::mlua::Table> {
+    let t = lua.create_table()?;
+    for (name, n) in [
+        ("copper", c.copper),
+        ("silver", c.silver),
+        ("gold", c.gold),
+        ("platinum", c.platinum),
+        ("runic", c.runic),
+    ] {
+        t.set(name, i64::from(n))?;
+    }
+    Ok(t)
 }
 
 /// The exits of the room `key` as they are now, for `sm.room.exits`: a table by direction
@@ -540,6 +624,7 @@ fn tier_needed(op: &str) -> Tier {
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
         | "monster_owner" | "player_pets" | "monster_target" | "monster_bonus"
         | "room_players" | "room_wild_monsters" | "room_exits" | "room_flags" | "room_tell"
+        | "room_items" | "room_coins"
         // short effects a blow may leave
         | "knock_down" | "stun" | "queue_counter" | "script_tier" | "after_blow"
         | "can_use_item" | "look_at_item" | "script_warn" | "debug_write" | "now" | "monster_list" | "store_get" | "store_rows" => Tier::Blow,
@@ -554,7 +639,8 @@ fn tier_needed(op: &str) -> Tier {
         "set_mod" => Tier::Action,
         // owned monsters come and go
         "set_owner" | "despawn" | "spawn" | "pin" | "monster_attack" | "anger" | "set_display_name"
-        | "set_bonus" | "room_spawn" | "room_cast" | "room_move" | "room_protect" => {
+        | "set_bonus" | "room_spawn" | "room_cast" | "room_move" | "room_protect"
+        | "room_drop" | "room_take" => {
             Tier::Action
         }
         // a saved value is a database write: not on every blow
@@ -1298,7 +1384,8 @@ impl Host for EngineHost<'_> {
                 ids.into_lua_multi(lua)
             }
             "room_players" | "room_wild_monsters" | "room_spawn" | "room_cast" | "room_move"
-            | "room_exits" | "room_flags" | "room_protect" | "room_tell" => {
+            | "room_exits" | "room_flags" | "room_protect" | "room_tell" | "room_items"
+            | "room_coins" | "room_drop" | "room_take" => {
                 let key = room_arg(lua, &args, op)?;
                 room_op(w, lua, op, key, &args)
             }

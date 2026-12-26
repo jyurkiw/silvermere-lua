@@ -925,3 +925,202 @@ mod hooks {
         lua::stop();
     }
 }
+
+// --- what lies in a room: seen, left and taken by a script --------------------------------
+
+mod floor {
+    use std::sync::Arc;
+
+    use silvermere_engine::World;
+    use silvermere_engine::lua::{self, ScriptSetup};
+    use silvermere_script::mlua::{IntoLuaMulti, Value};
+    use silvermere_script::{IdLock, Tier};
+    use silvermere_types::ids::{ItemNo, RoomKey};
+    use silvermere_types::sizes::{NHIDITEMS, NROOMITEMS};
+
+    use crate::casting::{ROOM, druid, plr, run, world};
+
+    const KEY: RoomKey = RoomKey::new(1, ROOM);
+    const LONG: ItemNo = ItemNo(1);
+    const SHORT: ItemNo = ItemNo(2);
+
+    const SCRIPT: &str = "
+        local function told(list)
+          local out = {}
+          for _, i in ipairs(list) do
+            out[#out + 1] = i.item .. 'x' .. i.count .. (i.uses and ' uses ' .. i.uses or '')
+              .. (i.found == nil and '' or i.found and ' found' or ' unfound')
+          end
+          return table.concat(out, ', ')
+        end
+        sm.on('see', function(room) return told(sm.room.items(1, room)) end)
+        sm.on('see_hidden', function(room) return told(sm.room.hidden_items(1, room)) end)
+        sm.on('coins', function(room)
+          local a, b = sm.room.coins(1, room), sm.room.hidden_coins(1, room)
+          return a.gold .. ' ' .. a.copper .. ' / ' .. b.gold .. ' ' .. b.runic
+        end)
+        sm.on('drop', function(room, item, count, hidden, uses)
+          return sm.room.drop(1, room, item, { count = count, hidden = hidden, uses = uses })
+        end)
+        sm.on('take', function(room, item, count, hidden)
+          return sm.room.take(1, room, item, { count = count, hidden = hidden })
+        end)
+        sm.on('one', function(room, item) return sm.room.drop(1, room, item) end)";
+
+    fn scripted() -> World {
+        let mut w = world();
+        for n in [LONG, SHORT] {
+            let i = w.items.get_mut(&n).unwrap();
+            (i.charges, i.gettable) = (-1, 1);
+        }
+        w.script_setup = Some(Arc::new(ScriptSetup {
+            sources: vec![("floor.lua".into(), SCRIPT.into())],
+            memory: 16 * 1024 * 1024,
+            budgets: Default::default(),
+            lock: IdLock::default(),
+        }));
+        lua::start(&mut w).expect("scripts start");
+        w
+    }
+
+    /// What `event` says about a room, from a blow hook: looking is allowed there.
+    fn see(w: &mut World, event: &str, room: u32) -> String {
+        let v = lua::fire(w, event, Tier::Blow, |_, lua| room.into_lua_multi(lua));
+        match &v[..] {
+            [Value::String(s)] => s.to_str().unwrap().to_string(),
+            v => panic!("{event}: {v:?}"),
+        }
+    }
+
+    fn put(w: &mut World, item: ItemNo, count: i64, hidden: bool, uses: Option<i64>) -> i64 {
+        let v = lua::fire(w, "drop", Tier::Action, |_, lua| {
+            (ROOM, item.0, count, hidden, uses).into_lua_multi(lua)
+        });
+        v[0].as_integer().unwrap()
+    }
+
+    fn take(w: &mut World, item: ItemNo, count: i64, hidden: bool) -> i64 {
+        let v = lua::fire(w, "take", Tier::Action, |_, lua| {
+            (ROOM, item.0, count, hidden).into_lua_multi(lua)
+        });
+        v[0].as_integer().unwrap()
+    }
+
+    #[test]
+    fn an_item_left_there_is_seen_and_picked_up() {
+        let mut w = scripted();
+        let id = druid(&mut w, "Ayla", 5);
+        plr(&mut w, id).str = 50;
+        assert_eq!(see(&mut w, "see", ROOM), "");
+        assert_eq!(put(&mut w, LONG, 2, false, None), 2);
+        assert_eq!(put(&mut w, SHORT, 1, false, None), 1);
+        assert_eq!(see(&mut w, "see", ROOM), "1x2, 2x1", "copies share a slot");
+        assert_eq!(see(&mut w, "see_hidden", ROOM), "");
+        let said = run(&mut w, id, "get long dagger").join(" ");
+        assert_eq!(see(&mut w, "see", ROOM), "1x1, 2x1", "{said}");
+        run(&mut w, id, "drop long dagger");
+        assert_eq!(
+            see(&mut w, "see", ROOM),
+            "1x2, 2x1",
+            "a player's counts too"
+        );
+        // taking one leaves the other, and no more are taken than are there
+        assert_eq!(take(&mut w, LONG, 1, false), 1);
+        assert_eq!(see(&mut w, "see", ROOM), "1x1, 2x1");
+        assert_eq!(take(&mut w, LONG, 5, false), 1);
+        assert_eq!(see(&mut w, "see", ROOM), "2x1");
+        assert_eq!(take(&mut w, LONG, 1, false), 0);
+        lua::stop();
+    }
+
+    #[test]
+    fn a_hidden_item_is_found_by_a_search_and_not_by_looking() {
+        let mut w = scripted();
+        let id = druid(&mut w, "Ayla", 5);
+        assert_eq!(put(&mut w, LONG, 1, true, None), 1);
+        assert_eq!(see(&mut w, "see", ROOM), "");
+        for _ in 0..2 {
+            assert_eq!(see(&mut w, "see_hidden", ROOM), "1x1 unfound");
+        }
+        assert_eq!(w.room_state[&KEY].searchers, 0);
+        plr(&mut w, id).perception = 200;
+        let said = run(&mut w, id, "search").join(" ");
+        assert!(said.contains("long dagger"), "{said}");
+        assert_eq!(see(&mut w, "see_hidden", ROOM), "1x1 found");
+        // taken, and what's hidden there next isn't found already
+        assert_eq!(take(&mut w, LONG, 1, true), 1);
+        assert_eq!(put(&mut w, SHORT, 1, true, None), 1);
+        assert_eq!(see(&mut w, "see_hidden", ROOM), "2x1 unfound");
+        // one nobody has found, that nobody could pick up, comes away too
+        w.items.get_mut(&SHORT).unwrap().gettable = 0;
+        assert_eq!(take(&mut w, SHORT, 1, false), 0, "it isn't on the floor");
+        assert_eq!(take(&mut w, SHORT, 1, true), 1);
+        assert_eq!(see(&mut w, "see_hidden", ROOM), "");
+        lua::stop();
+    }
+
+    #[test]
+    fn uses_are_kept_and_a_full_floor_says_how_many_were_left() {
+        let mut w = scripted();
+        w.items.get_mut(&LONG).unwrap().charges = 9;
+        assert_eq!(put(&mut w, LONG, 1, false, Some(4)), 1);
+        assert_eq!(put(&mut w, LONG, 1, false, None), 1);
+        // an item with none to count has none, whatever is asked
+        assert_eq!(put(&mut w, SHORT, 1, false, Some(4)), 1);
+        assert_eq!(see(&mut w, "see", ROOM), "1x1 uses 4, 1x1 uses 9, 2x1");
+        // each with uses has a slot of its own
+        let free = NROOMITEMS as i64 - 3;
+        assert_eq!(put(&mut w, LONG, 100, false, None), free);
+        assert_eq!(put(&mut w, LONG, 1, false, None), 0);
+        assert_eq!(put(&mut w, LONG, 100, true, None), NHIDITEMS as i64);
+        assert_eq!(take(&mut w, LONG, 100, false), free + 2);
+        assert_eq!(see(&mut w, "see", ROOM), "2x1");
+        lua::stop();
+    }
+
+    #[test]
+    fn a_limited_item_needs_a_free_copy_and_gives_it_back() {
+        let mut w = scripted();
+        let i = w.items.get_mut(&LONG).unwrap();
+        (i.limit, i.active) = (1, 0);
+        assert_eq!(put(&mut w, LONG, 2, false, None), 1);
+        assert_eq!(put(&mut w, LONG, 1, true, None), 0);
+        assert_eq!(take(&mut w, LONG, 1, false), 1);
+        assert_eq!(w.items[&LONG].active, 0);
+        assert_eq!(put(&mut w, LONG, 1, true, None), 1);
+        lua::stop();
+    }
+
+    #[test]
+    fn coins_and_places_that_dont_exist() {
+        let mut w = scripted();
+        let st = w.room_state.get_mut(&KEY).unwrap();
+        (st.coins.gold, st.coins.copper) = (5, 7);
+        (st.hidcoins.gold, st.hidcoins.runic) = (3, 1);
+        assert_eq!(see(&mut w, "coins", ROOM), "5 7 / 3 1");
+        assert_eq!(see(&mut w, "coins", 999_999), "0 0 / 0 0");
+        assert_eq!(see(&mut w, "see", 999_999), "");
+        assert_eq!(see(&mut w, "see_hidden", 999_999), "");
+        assert_eq!(put(&mut w, ItemNo(9999), 1, false, None), 0);
+        assert_eq!(put(&mut w, ItemNo(0), 1, false, None), 0);
+        assert_eq!(take(&mut w, ItemNo(0), 1, false), 0);
+        for (room, n) in [(ROOM, 1), (999_999, 0)] {
+            let v = lua::fire(&mut w, "one", Tier::Action, |_, lua| {
+                (room, LONG.0).into_lua_multi(lua)
+            });
+            assert_eq!(v[0].as_integer(), Some(n));
+        }
+        // leaving things is more than a blow hook may do, and a count has to be sensible
+        assert!(
+            lua::fire(&mut w, "one", Tier::Blow, |_, lua| (ROOM, 1)
+                .into_lua_multi(lua))
+            .is_empty()
+        );
+        assert!(
+            lua::fire(&mut w, "drop", Tier::Action, |_, lua| (ROOM, 1, 0)
+                .into_lua_multi(lua))
+            .is_empty()
+        );
+        lua::stop();
+    }
+}

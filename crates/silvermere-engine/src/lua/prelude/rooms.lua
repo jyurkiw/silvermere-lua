@@ -60,6 +60,48 @@ function sm.room.flags(map, room)
   room_key(map, room, 'sm.room.flags(map, room)')
   return op('room_flags', map, room)
 end
+-- what lies in the room, a list of { item, count, uses }: in view, and hidden (with `found`,
+-- whether a search has turned that one up). Looking finds nothing for anybody.
+function sm.room.items(map, room)
+  room_key(map, room, 'sm.room.items(map, room)')
+  return op('room_items', map, room, false)
+end
+function sm.room.hidden_items(map, room)
+  room_key(map, room, 'sm.room.hidden_items(map, room)')
+  return op('room_items', map, room, true)
+end
+-- the coins there: { copper, silver, gold, platinum, runic }, 0 for none
+function sm.room.coins(map, room)
+  room_key(map, room, 'sm.room.coins(map, room)')
+  return op('room_coins', map, room, false)
+end
+function sm.room.hidden_coins(map, room)
+  room_key(map, room, 'sm.room.hidden_coins(map, room)')
+  return op('room_coins', map, room, true)
+end
+-- puts an item in the room, or takes one away, with nothing said: how many were left, or
+-- taken
+local function moves(usage, map, room, item, opts)
+  room_key(map, room, usage)
+  opts = opts == nil and {} or opts
+  if math.type(item) ~= 'integer' or type(opts) ~= 'table' then error(usage, 3) end
+  local count = opts.count == nil and 1 or opts.count
+  if math.type(count) ~= 'integer' or count < 1 or count > 100 then
+    error(usage .. ': count is a whole number from 1 to 100', 3)
+  end
+  if opts.uses ~= nil and (math.type(opts.uses) ~= 'integer' or opts.uses < 1) then
+    error(usage .. ': uses is a whole number above 0', 3)
+  end
+  return opts.hidden and true or false, count, opts.uses
+end
+function sm.room.drop(map, room, item, opts)
+  local hidden, count, uses = moves('sm.room.drop(map, room, item number, { hidden = true, count = n, uses = n })', map, room, item, opts)
+  return op('room_drop', map, room, item, hidden, count, uses)
+end
+function sm.room.take(map, room, item, opts)
+  local hidden, count = moves('sm.room.take(map, room, item number, { hidden = true, count = n })', map, room, item, opts)
+  return op('room_take', map, room, item, hidden, count)
+end
 -- no fighting in the room (true), or fighting in a protected one (false), until it's set
 -- again or the server restarts; nil: as the room's own flag says
 function sm.room.set_protected(map, room, on)
