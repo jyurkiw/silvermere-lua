@@ -272,6 +272,7 @@ fn read_stock_names_at(url: &str) -> Option<StockNames> {
         let db = Db::connect(url).await.ok()?;
         let snapshot = silvermere_engine::WorldSnapshot {
             classes: db.classes().all().await.ok()?,
+            races: db.races().all().await.ok()?,
             items: db.items().all().await.ok()?,
             shops: db.shops().all().await.ok()?,
             spells: db.spells().all().await.ok()?,
@@ -672,6 +673,40 @@ requires = \"{requires}\"
         std::fs::write(
             d.0.join("a.lua"),
             "sm.define.spell{ id = 'enchant', like = 129, name = 'enchant', short = 'ench' }",
+        )
+        .unwrap();
+        let (code, out) = run_check(&d.0, stock);
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    }
+
+    // a pack that changes a stock race, or counts as one, looks it up by name
+    #[test]
+    fn the_stock_names_read_from_the_database_include_races() {
+        use silvermere_engine::world::blank::clear_race;
+        use silvermere_types::ids::RaceNo;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (test_db, url) = rt.block_on(async {
+            let t = silvermere_db::TestDb::sqlite_temp().await.unwrap();
+            t.items().insert(&blank_item(68)).await.unwrap();
+            let dwarf = silvermere_types::records::Race {
+                name: "Dwarf".into(),
+                ..clear_race(RaceNo(2))
+            };
+            t.races().insert(&dwarf).await.unwrap();
+            let url = t.url().to_string();
+            (t, url)
+        });
+        let stock = read_stock_names_at(&url).expect("a world");
+        assert_eq!(stock.lookup(Kind::Race, "dwarf"), Ok(2));
+        rt.block_on(test_db.close());
+
+        let d = TempDir::new("stock-race");
+        std::fs::write(
+            d.0.join("a.lua"),
+            "sm.define.race{ change = sm.stock.race('dwarf'), hpbonus = 2 }",
         )
         .unwrap();
         let (code, out) = run_check(&d.0, stock);
