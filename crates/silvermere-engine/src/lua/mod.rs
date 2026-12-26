@@ -150,6 +150,9 @@ fn stock_names(world: &World) -> StockNames {
     for c in world.classes.values() {
         s.add(Kind::Class, i64::from(c.number.0), &c.name);
     }
+    for r in world.races.values() {
+        s.add(Kind::Race, i64::from(r.number.0), &r.name);
+    }
     for i in world.items.values() {
         s.add(Kind::Item, i64::from(i.number.0), &i.name);
     }
@@ -199,6 +202,7 @@ pub fn define_into_world(world: &mut World) -> Result<(), String> {
         ..(*setup).clone()
     }));
     let mut classes: Vec<_> = world.classes.values().cloned().collect();
+    let mut races: Vec<_> = world.races.values().cloned().collect();
     let mut items: Vec<_> = world.items.values().cloned().collect();
     let mut shops: Vec<_> = world.shops.values().cloned().collect();
     let mut spells: Vec<_> = world.spells.values().cloned().collect();
@@ -208,6 +212,7 @@ pub fn define_into_world(world: &mut World) -> Result<(), String> {
     let mut monsters: Vec<_> = world.monsters.values().cloned().collect();
     defs.apply(silvermere_script::WorldRecords {
         classes: &mut classes,
+        races: &mut races,
         items: &mut items,
         shops: &mut shops,
         spells: &mut spells,
@@ -227,6 +232,7 @@ pub fn define_into_world(world: &mut World) -> Result<(), String> {
     world.friendly_kinds = defs.friendly_kinds();
     crate::monsters::quickref::rebuild(world);
     world.classes = classes.into_iter().map(|r| (r.number, r)).collect();
+    world.races = races.into_iter().map(|r| (r.number, r)).collect();
     world.items = items.into_iter().map(|r| (r.number, r)).collect();
     world.shops = shops.into_iter().map(|r| (r.number, r)).collect();
     world.kept_shelves = defs.kept_shelves();

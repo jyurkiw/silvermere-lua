@@ -14,7 +14,7 @@ use silvermere_types::ids::{
     ClassNo, ItemNo, MessageNo, MonsterNo, RaceNo, ShopNo, SpellNo, TextBlockNo,
 };
 use silvermere_types::records::{
-    Class, Coins, Item, KnownMonster, Message, Shop, ShopSlot, Spell, TextBlock,
+    Class, Coins, Item, KnownMonster, Message, Race, Shop, ShopSlot, Spell, TextBlock,
 };
 
 use crate::support::{rng, vm};
@@ -148,8 +148,36 @@ fn blur() -> Spell {
     }
 }
 
+fn dwarf() -> Race {
+    let mut abilities = [(Ability::None, 0); silvermere_types::NRECABILS];
+    abilities[0] = (Ability::Encumbrance, 20);
+    Race {
+        number: RaceNo(2),
+        name: "Dwarf".into(),
+        minint: 30,
+        minwil: 50,
+        minstr: 50,
+        minhea: 50,
+        minagi: 30,
+        mincha: 30,
+        hpbonus: 1,
+        maxenergy: 0,
+        restored: 0,
+        abilities,
+        basecp: 100,
+        exp: 30,
+        maxint: 90,
+        maxwil: 120,
+        maxstr: 110,
+        maxhea: 120,
+        maxagi: 90,
+        maxcha: 85,
+    }
+}
+
 struct World {
     classes: Vec<Class>,
+    races: Vec<Race>,
     items: Vec<Item>,
     shops: Vec<Shop>,
     spells: Vec<Spell>,
@@ -161,6 +189,7 @@ struct World {
 fn world() -> World {
     World {
         classes: vec![warrior()],
+        races: vec![dwarf()],
         items: vec![
             item(68, "dagger"),
             item(87, "mace"),
@@ -188,6 +217,9 @@ fn stock_of(w: &World) -> StockNames {
     let mut s = StockNames::default();
     for c in &w.classes {
         s.add(Kind::Class, i64::from(c.number.0), &c.name);
+    }
+    for r in &w.races {
+        s.add(Kind::Race, i64::from(r.number.0), &r.name);
     }
     for i in &w.items {
         s.add(Kind::Item, i64::from(i.number.0), &i.name);
@@ -218,6 +250,7 @@ fn define(w: &World, lock: IdLock, script: &str) -> Result<(Definitions, IdLock)
 fn apply(w: &mut World, d: &Definitions) -> Result<(), Vec<String>> {
     d.apply(WorldRecords {
         classes: &mut w.classes,
+        races: &mut w.races,
         items: &mut w.items,
         shops: &mut w.shops,
         spells: &mut w.spells,
@@ -286,6 +319,74 @@ fn a_stock_class_can_be_changed() {
     apply(&mut w, &d).unwrap();
     assert_eq!(w.classes[0].exp, 30);
     assert_eq!(w.classes[0].name, "Warrior");
+}
+
+const GNOME: &str = r#"
+sm.define.race{
+  id = "gnome", name = "Gnome", exp = 15,
+  strength = "30-80", intellect = "50-120", willpower = "40-100",
+  agility = "45 - 115", health = "35-95", charm = "40-105",
+  abilities = { { name = "ColdDefence", value = 10 } },
+}
+"#;
+
+#[test]
+fn a_new_race_takes_the_first_number_after_the_stock_ones() {
+    let mut w = world();
+    let (d, lock) = define(&w, IdLock::default(), GNOME).unwrap();
+    assert_eq!(lock.get(Kind::Race, "gnome"), Some(14));
+    apply(&mut w, &d).unwrap();
+    let r = w.races.iter().find(|r| r.number == RaceNo(14)).unwrap();
+    assert_eq!((r.name.as_str(), r.exp), ("Gnome", 15));
+    assert_eq!((r.minstr, r.maxstr), (30, 80));
+    assert_eq!((r.minint, r.maxint), (50, 120));
+    assert_eq!((r.minwil, r.maxwil), (40, 100));
+    assert_eq!((r.minagi, r.maxagi), (45, 115));
+    assert_eq!((r.minhea, r.maxhea), (35, 95));
+    assert_eq!((r.mincha, r.maxcha), (40, 105));
+    assert_eq!((r.basecp, r.hpbonus), (100, 0));
+    assert_eq!(r.abilities[0], (Ability::ColdDefence, 10));
+    assert_eq!(r.abilities[1].0, Ability::None);
+}
+
+#[test]
+fn a_race_that_makes_no_sense_is_refused() {
+    let w = world();
+    for (script, wants) in [
+        (
+            r#"sm.define.race{ id = "x", name = "X", exp = 10, strength = "40-100" }"#,
+            "a new race needs",
+        ),
+        (
+            r#"sm.define.race{ change = 2, charm = "100-40" }"#,
+            "is not a range",
+        ),
+        (r#"sm.define.race{ change = 2, exp = -5 }"#, "exp is 0-500"),
+        (
+            r#"sm.define.race{ change = 9, exp = 5 }"#,
+            "the world has no race 9",
+        ),
+    ] {
+        let e = define(&w, IdLock::default(), script).unwrap_err();
+        assert!(e.contains(wants), "{script}: {e}");
+    }
+}
+
+#[test]
+fn a_stock_race_changes_only_where_it_is_told_to() {
+    let mut w = world();
+    let (d, _) = define(
+        &w,
+        IdLock::default(),
+        r#"sm.define.race{ change = sm.stock.race("dwarf"), charm = "30-90", hpbonus = 2,
+             abilities = { { name = "Encumbrance", value = 25 } } }"#,
+    )
+    .unwrap();
+    apply(&mut w, &d).unwrap();
+    let mut want = dwarf();
+    (want.maxcha, want.hpbonus) = (90, 2);
+    want.abilities[0].1 = 25;
+    assert_eq!(w.races, [want]);
 }
 
 #[test]

@@ -54,6 +54,9 @@ pub fn stock_names(s: &WorldSnapshot) -> StockNames {
     for c in &s.classes {
         names.add(Kind::Class, i64::from(c.number.0), &c.name);
     }
+    for r in &s.races {
+        names.add(Kind::Race, i64::from(r.number.0), &r.name);
+    }
     for i in &s.items {
         names.add(Kind::Item, i64::from(i.number.0), &i.name);
     }
@@ -259,6 +262,7 @@ pub fn apply(sw: &ScriptWorld, snapshot: &mut WorldSnapshot) -> anyhow::Result<(
     sw.defs
         .apply(WorldRecords {
             classes: &mut snapshot.classes,
+            races: &mut snapshot.races,
             items: &mut snapshot.items,
             shops: &mut snapshot.shops,
             spells: &mut snapshot.spells,

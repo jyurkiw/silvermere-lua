@@ -75,6 +75,11 @@ sm.define.class{ id = 'war_mage', number = 16, name = 'War Mage', hp = '5-9', ex
   abilities = { { name = 'Bash', value = 0 } },
   titles = { { from = 1, title = 'Apprentice Recruit' }, { from = 5, title = 'Recruit' } } }
 
+sm.define.race{ id = 'gnome', name = 'Gnome', exp = 15,
+  strength = '30-80', intellect = '50-120', willpower = '40-100',
+  agility = '45-115', health = '35-95', charm = '40-105',
+  abilities = { { name = 'ColdDefence', value = 10 } } }
+
 sm.define.item{ id = 'throwing_axe', like = 75, name = 'throwing axe',
   weapon_type = 'OneHandSharp', mindmg = 2, maxdmg = 10, speed = 1050,
   abilities = { { name = 'BackstabMin', value = -15 } }, tags = { 'thrown' } }
@@ -101,6 +106,7 @@ sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, exp = 30, ma
   - `change = n` changes a record already in the world: only the fields given.
   - `like = n` starts a new record as a copy of record `n`.
 - **The kinds:**
+  - **Races:** a new race needs `name`, `exp` (the percentage added to the class's experience table, 0 to 500) and the range of each stat, least to most: `strength`, `intellect`, `willpower`, `agility`, `health` and `charm`. It may have `hpbonus` (hit points for each level on top of the class's, -5 to 10; 0 when left out), `cp` (the character points a new character has to spend; 100 when left out, as every stock race has) and `abilities`. New characters can choose it from the race list. `change` takes the same fields for a stock race; abilities it gives are added to the race's own, or change the value of one it has. The game's text blocks that ask for a race by number don't know a new one.
   - **Items:** the fields are `name`, `desc` (up to 6 lines), `cost`, `currency` (`Copper`, `Silver`, `Gold`, `Platinum` or `Runic`: what `cost` is in), `weapon_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `strreq`, `weight`, `limit`, `ac`, `dr`, `classes` and `abilities`.
   - **Spells:** a new spell needs `like`. The fields are `name` (up to 29 characters), `short` (the command word, up to 5), `desc` (up to 2 lines of 50), `level`, `mana`, `energy`, `diff`, `duration` (rounds), `minval`, `maxval`, `levelcap`, `magery`, `magelvl`, `msgnum` (the cast texts' message) and `abilities`.
     - **`element`**: `Cold`, `Hot`, `Stone`, `Lightning`, `Normal`, `Water` or `Poison`; what resists the spell. Cure Poison ends a lasting spell whose element is Poison.
@@ -301,10 +307,10 @@ sm.define.room{ change = { map = 1, room = 2150 }, trainer = sm.id.trainer('arms
 
 Characters store their class and items by number, so a scripted record's number must never change.
 
-- `sm.id.item('throwing_axe')` returns the name's number. The first time a name is used, it gets a new one: classes from 16, items from 9000, shops from 900, spells from 2000, monsters from 9000, text blocks and messages from 20000.
+- `sm.id.item('throwing_axe')` returns the name's number. The first time a name is used, it gets a new one: classes from 16, races from 14, items from 9000, shops from 900, spells from 2000, monsters from 9000, text blocks and messages from 20000.
 - The numbers are kept in `scripts/ids.lock`. Commit that file with the scripts. A removed name keeps its number there, so it is never given to another record.
 - Maps and rooms are named too, with `sm.id.map` and `sm.id.room` ([New rooms and maps](#new-rooms-and-maps)).
-- `sm.stock.item('long sword')` looks up a stock record by name, for any kind (`class`, `item`, `shop`, `spell`, `monster`, `text`, `message`). Two stock records with the same name are an error that lists their numbers; use the number then.
+- `sm.stock.item('long sword')` looks up a stock record by name, for any kind (`class`, `race`, `item`, `shop`, `spell`, `monster`, `text`, `message`). Two stock records with the same name are an error that lists their numbers; use the number then.
 
 ### Packs
 
@@ -354,7 +360,7 @@ silvermere scripts remove armsman
 - **Plain `http://`** works, with a warning: anyone between you and the host can change what you get.
 - **`scripts list`** shows each pack's version, ref, commit and source, and flags a pack edited since it was installed, one copied in by hand (not in `packs.lock`), and one whose folder is gone.
 - **`scripts update`** fetches each pack again from the source in `packs.lock`: its newest release tag, the default branch's head when it has no tags, or the ref after `@`. It shows the version and commit change and each file added (`+`), changed (`~`) or removed (`-`), warns when the pack was edited since it was installed (those edits are replaced), and asks before applying (`--yes` doesn't ask). A new pack the update needs is installed with it. The check runs as for `install`; if it fails, the old folders come back and neither lock file changes. Only packs in `packs.lock` can be updated: install a hand-copied pack with `scripts install` first.
-- **`scripts remove`** deletes a pack's folder and its `packs.lock` entry. It refuses while another installed pack depends on it, and while characters in the database have its classes, carry, wear or wield its items, or have an account at its banks; it names them. `--force` removes it anyway, and those characters keep numbers that point at nothing. It also refuses when the scripts left would fail the start check, such as a loose script naming one of its records. Its numbers stay in `ids.lock`, so installing it again gives characters back what they had.
+- **`scripts remove`** deletes a pack's folder and its `packs.lock` entry. It refuses while another installed pack depends on it, and while characters in the database have its classes or races, carry, wear or wield its items, or have an account at its banks; it names them. `--force` removes it anyway, and those characters keep numbers that point at nothing. It also refuses when the scripts left would fail the start check, such as a loose script naming one of its records. Its numbers stay in `ids.lock`, so installing it again gives characters back what they had.
 - A pack can still be copied into `scripts/packs/` by hand, and `scripts remove` removes one of those too.
 
 #### Finding packs

@@ -64,6 +64,7 @@ fn built(script: &str) -> Vec<Room> {
         .collect();
     d.apply(WorldRecords {
         classes: &mut Vec::new(),
+        races: &mut Vec::new(),
         items: &mut Vec::new(),
         shops: &mut Vec::new(),
         spells: &mut Vec::new(),

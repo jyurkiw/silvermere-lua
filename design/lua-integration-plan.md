@@ -62,6 +62,7 @@ At start, every script's top level runs in a **definitions phase** and may call
 
 | Call | Makes or changes |
 |---|---|
+| `sm.define.race{...}` | a race record (new, or a change to a stock one) |
 | `sm.define.class{...}` | a class record (new, or a change to a stock one), its titles text block |
 | `sm.define.help{...}` | a HELP topic (new or replacing a stock one) |
 | `sm.define.item{like=..., ...}` | an item copied from a stock one with overrides, or a change to a stock item |

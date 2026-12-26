@@ -18,12 +18,12 @@ use silvermere_types::enums::{
 };
 use silvermere_types::flags::{ExitFlags, RoomFlags};
 use silvermere_types::ids::{
-    ClassNo, ItemNo, MessageNo, MonsterNo, RoomId, RoomKey, ShopNo, SpellNo, TextBlockNo,
+    ClassNo, ItemNo, MessageNo, MonsterNo, RaceNo, RoomId, RoomKey, ShopNo, SpellNo, TextBlockNo,
 };
 use silvermere_types::records::{
     AbilityExit, AlignmentExit, CastExit, Class, ClassOrRaceExit, Coins, DoorExit, Exit,
     ExitParams, HiddenExit, Item, ItemExit, KeyExit, KnownMonster, LevelExit, Lock, Message,
-    MonsterAttack, MonsterItem, MonsterSpell, RemoteExit, Room, Shop, ShopSlot, Spell,
+    MonsterAttack, MonsterItem, MonsterSpell, Race, RemoteExit, Room, Shop, ShopSlot, Spell,
     SpellTrapExit, TextBlock, TextExit, TimedExit, TrapExit, TrapState,
 };
 
@@ -159,6 +159,32 @@ pub struct ClassDef {
     /// The titles block's number and its text.
     pub titles: Option<(i64, String)>,
 }
+
+/// `sm.define.race`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RaceDef {
+    pub target: Target,
+    pub name: Option<String>,
+    /// Each stat's least and most, in the order of [`RACE_STATS`].
+    pub stats: [Option<(i16, i16)>; 6],
+    /// Hit points for each level, on top of the class's.
+    pub hpbonus: Option<i16>,
+    /// The character points a new character has to spend.
+    pub cp: Option<i16>,
+    /// The percentage added to the class's experience table.
+    pub exp: Option<i16>,
+    pub abilities: Vec<(Ability, i16)>,
+}
+
+/// The stats a race sets the least and most of, as a script names them.
+pub const RACE_STATS: [&str; 6] = [
+    "strength",
+    "intellect",
+    "willpower",
+    "agility",
+    "health",
+    "charm",
+];
 
 /// `sm.define.item`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -608,6 +634,7 @@ const GAME_ROOM_FLAGS: RoomFlags = RoomFlags::OWNED.union(RoomFlags::SPECALIVE);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Definitions {
     pub classes: Vec<ClassDef>,
+    pub races: Vec<RaceDef>,
     pub items: Vec<ItemDef>,
     pub shops: Vec<ShopDef>,
     pub spells: Vec<SpellDef>,
@@ -753,6 +780,14 @@ pub fn install(lua: &Lua, lock: IdLock, stock: StockNames) -> mlua::Result<Colle
         lua.create_function(move |lua, t: Table| {
             c.note_caller(lua);
             c.class(&t)
+        })?,
+    )?;
+    let c = col.clone();
+    define.raw_set(
+        "race",
+        lua.create_function(move |lua, t: Table| {
+            c.note_caller(lua);
+            c.race(&t)
         })?,
     )?;
     let c = col.clone();
@@ -1307,6 +1342,66 @@ impl Collector {
         };
         self.note_target(Kind::Class, &def.target);
         self.0.borrow_mut().defs.classes.push(def);
+        Ok(())
+    }
+
+    fn race(&self, t: &Table) -> mlua::Result<()> {
+        let w = "race";
+        let target = self.target(t, Kind::Race, w)?;
+        let new = matches!(target, Target::New(_));
+        let name: Option<String> = opt(t, w, "name")?;
+        if name.as_ref().is_some_and(|n| n.is_empty() || n.len() > 29) {
+            return Err(err(w, "a race name is 1-29 characters"));
+        }
+        let mut stats = [None; 6];
+        for (slot, stat) in stats.iter_mut().zip(RACE_STATS) {
+            let Some(s) = opt::<String>(t, w, stat)? else {
+                continue;
+            };
+            let range = s
+                .split_once('-')
+                .and_then(|(a, b)| {
+                    Some((a.trim().parse::<i16>().ok()?, b.trim().parse::<i16>().ok()?))
+                })
+                .filter(|&(lo, hi)| lo >= 1 && hi >= lo && hi <= 255)
+                .ok_or_else(|| {
+                    err(
+                        w,
+                        format!("{stat} `{s}` is not a range like \"40-100\", within 1-255"),
+                    )
+                })?;
+            *slot = Some(range);
+        }
+        let within = |key: &str, lo: i16, hi: i16| -> mlua::Result<Option<i16>> {
+            let v: Option<i16> = opt(t, w, key)?;
+            match v {
+                Some(v) if !(lo..=hi).contains(&v) => Err(err(w, format!("{key} is {lo}-{hi}"))),
+                v => Ok(v),
+            }
+        };
+        let exp = within("exp", 0, 500)?;
+        let hpbonus = within("hpbonus", -5, 10)?;
+        let cp = within("cp", 0, 1000)?;
+        if new && (name.is_none() || exp.is_none() || stats.contains(&None)) {
+            return Err(err(
+                w,
+                format!(
+                    "a new race needs a name, exp and each stat's range: {}",
+                    RACE_STATS.join(", ")
+                ),
+            ));
+        }
+        let def = RaceDef {
+            target,
+            name,
+            stats,
+            hpbonus,
+            cp,
+            exp,
+            abilities: abilities(t, w, silvermere_types::NRECABILS)?,
+        };
+        self.note_target(Kind::Race, &def.target);
+        self.0.borrow_mut().defs.races.push(def);
         Ok(())
     }
 
@@ -2778,6 +2873,7 @@ pub fn text_parts(text: &str) -> Vec<String> {
 /// The world's records a definition can be applied to.
 pub struct WorldRecords<'a> {
     pub classes: &'a mut Vec<Class>,
+    pub races: &'a mut Vec<Race>,
     pub items: &'a mut Vec<Item>,
     pub shops: &'a mut Vec<Shop>,
     pub spells: &'a mut Vec<Spell>,
@@ -2886,6 +2982,64 @@ impl Definitions {
                 problems.push(format!("class {n}: {e}"));
             }
             replace_or_push(w.classes, rec, |x| x.number);
+        }
+        for r in &self.races {
+            let n = r.target.number();
+            let mut rec = match &r.target {
+                Target::Change(_) => match w.races.iter().find(|x| i64::from(x.number.0) == n) {
+                    Some(x) => x.clone(),
+                    None => {
+                        problems.push(format!("race {n}: not in the world"));
+                        continue;
+                    }
+                },
+                Target::New(_) => Race {
+                    number: RaceNo(n as u16),
+                    name: String::new(),
+                    minint: 0,
+                    minwil: 0,
+                    minstr: 0,
+                    minhea: 0,
+                    minagi: 0,
+                    mincha: 0,
+                    hpbonus: 0,
+                    maxenergy: 0,
+                    restored: 0,
+                    abilities: [(Ability::None, 0); silvermere_types::NRECABILS],
+                    // what every stock race has
+                    basecp: 100,
+                    exp: 0,
+                    maxint: 0,
+                    maxwil: 0,
+                    maxstr: 0,
+                    maxhea: 0,
+                    maxagi: 0,
+                    maxcha: 0,
+                },
+            };
+            if let Some(name) = &r.name {
+                rec.name = name.clone();
+            }
+            let slots = [
+                (&mut rec.minstr, &mut rec.maxstr),
+                (&mut rec.minint, &mut rec.maxint),
+                (&mut rec.minwil, &mut rec.maxwil),
+                (&mut rec.minagi, &mut rec.maxagi),
+                (&mut rec.minhea, &mut rec.maxhea),
+                (&mut rec.mincha, &mut rec.maxcha),
+            ];
+            for ((min, max), range) in slots.into_iter().zip(r.stats) {
+                if let Some((lo, hi)) = range {
+                    (*min, *max) = (lo, hi);
+                }
+            }
+            rec.hpbonus = r.hpbonus.unwrap_or(rec.hpbonus);
+            rec.basecp = r.cp.unwrap_or(rec.basecp);
+            rec.exp = r.exp.unwrap_or(rec.exp);
+            if let Err(e) = set_abilities(&mut rec.abilities, &r.abilities) {
+                problems.push(format!("race {n}: {e}"));
+            }
+            replace_or_push(w.races, rec, |x| x.number);
         }
         // items copied from items defined earlier in the list see those
         for i in &self.items {

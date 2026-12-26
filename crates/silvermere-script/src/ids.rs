@@ -28,6 +28,7 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Class,
+    Race,
     Item,
     Shop,
     Text,
@@ -56,8 +57,9 @@ pub fn room_key(n: i64) -> (u32, u32) {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 10] = [
         Kind::Class,
+        Kind::Race,
         Kind::Item,
         Kind::Shop,
         Kind::Text,
@@ -72,6 +74,7 @@ impl Kind {
     pub const fn word(self) -> &'static str {
         match self {
             Kind::Class => "class",
+            Kind::Race => "race",
             Kind::Item => "item",
             Kind::Shop => "shop",
             Kind::Text => "text",
@@ -88,6 +91,8 @@ impl Kind {
     pub const fn range(self) -> (i64, i64) {
         match self {
             Kind::Class => (16, 99),
+            // the stock races are 1-13
+            Kind::Race => (14, 99),
             Kind::Item => (9000, 29_999),
             Kind::Shop => (900, 9_999),
             Kind::Text => (20_000, 29_999),

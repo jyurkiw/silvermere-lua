@@ -43,6 +43,9 @@ pub fn users(in_use: &InUse, numbers: &[(Kind, String, i64)]) -> Vec<String> {
         if let Some(n) = named(Kind::Class, i64::from(c.class.0)) {
             what.push(format!("class {n}"));
         }
+        if let Some(n) = named(Kind::Race, i64::from(c.race.0)) {
+            what.push(format!("race {n}"));
+        }
         let carried = c
             .items
             .iter()
@@ -183,7 +186,7 @@ mod tests {
     use super::*;
     use crate::packs::install::tests::Scripts;
     use crate::packs::lock::Locked;
-    use silvermere_types::ids::{AccountId, CharacterId, ClassNo, ItemNo, ShopNo};
+    use silvermere_types::ids::{AccountId, CharacterId, ClassNo, ItemNo, RaceNo, ShopNo};
 
     fn character(first: &str, class: u16, items: &[i32], weapon: i32) -> CharacterRow {
         let mut c = silvermere_engine::player_session::clear_player();
@@ -250,13 +253,17 @@ mod tests {
     fn users_are_named_with_what_they_have() {
         let numbers = vec![
             (Kind::Class, "armsman:armsman".to_string(), 21),
+            (Kind::Race, "armsman:gnome".to_string(), 14),
             (Kind::Item, "armsman:axe".to_string(), 9000),
             (Kind::Shop, "armsman:vault".to_string(), 900),
         ];
+        let mut gnome = character("Nim", 3, &[], 0);
+        gnome.character.race = RaceNo(14);
         let db = InUse {
             characters: vec![
                 character("Gorin", 21, &[], 0),
                 character("Bob", 3, &[9000, 9000, 5], 0),
+                gnome,
                 character("Kai", 3, &[], 9000),
                 character("Ann", 3, &[9001], 0),
             ],
@@ -272,6 +279,7 @@ mod tests {
             [
                 "Gorin Test: class armsman:armsman",
                 "Bob Test: item armsman:axe",
+                "Nim Test: race armsman:gnome",
                 "Kai Test: item armsman:axe",
                 "bob: an account at bank armsman:vault",
             ]
