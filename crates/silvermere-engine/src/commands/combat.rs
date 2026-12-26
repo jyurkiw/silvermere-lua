@@ -10,14 +10,16 @@ use silvermere_rules::spells::MatchKinds;
 use silvermere_text::Msg;
 use silvermere_types::enums::Ability;
 use silvermere_types::flags::{PlayerStatus, PlayerStatus2};
-use silvermere_types::ids::{ActiveMonsterId, SessionId};
+use silvermere_types::ids::{ActiveMonsterId, RoomKey, SessionId};
+use silvermere_types::records::Character;
 
 use super::cast::{Found as Searched, find_action_target as search};
 use super::dispatch::Handled;
 use super::{Cmd, CommandLine};
 use crate::combat::{
-    self, Mode, debug_on, display_autocombat_broken, is_combatting_user, is_inside_autocombat,
-    kill_autocombat, player, player_mut, restart_autocombat, room_of, user_has,
+    self, Mode, autocombat::is_combatting_monster, debug_on, display_autocombat_broken,
+    is_combatting_user, is_inside_autocombat, kill_autocombat, player, player_mut,
+    restart_autocombat, room_of, user_has,
 };
 use crate::items::inventory::show_options;
 use crate::tell::tell_user;
@@ -85,6 +87,105 @@ pub fn find_hostile_target(
     )
 }
 
+/// The player as an attack with `mv` starts: the command's move is the attack in progress
+/// from here on, and the dynamic stats are brought up to date (abilities, items, spells).
+fn able_to_attack(world: &mut World, id: SessionId, mv: Move) -> Option<Character> {
+    world.atkmove = mv;
+    let mut c = world.session_mut(id).and_then(|s| s.character.take())?;
+    crate::player::secondary::apply_dynamic(world, &mut c);
+    if let Some(s) = world.session_mut(id) {
+        s.character = Some(c);
+    }
+    player(world, id).cloned()
+}
+
+/// Whether the player is too frightened to start a fight, and told so.
+fn afraid(world: &mut World, id: SessionId, plr: &Character) -> bool {
+    if !plr.status2.contains(PlayerStatus2::AFRAID) {
+        return false;
+    }
+    if let Some(p) = player_mut(world, id) {
+        p.status
+            .remove(PlayerStatus::JUSTARRIVED | PlayerStatus::RESTING);
+        p.status2.remove(PlayerStatus2::MEDITATING);
+    }
+    tell_user(world, id, Msg::CombatTooAfraid);
+    true
+}
+
+/// An attacker is up, and out of hiding unless it's a backstab.
+fn prepare(world: &mut World, id: SessionId, mv: Move) {
+    if let Some(p) = player_mut(world, id) {
+        p.status
+            .remove(PlayerStatus::JUSTARRIVED | PlayerStatus::RESTING);
+        p.status2.remove(PlayerStatus2::MEDITATING);
+        if mv != Move::Backstab {
+            p.hidden = 0;
+            p.status.remove(PlayerStatus::SNEAKING);
+        }
+    }
+}
+
+/// The attack command's part once the monster is found: up and out of hiding, the
+/// protected-room refusal, any fight broken off, and the attack. False when the room refused
+/// it, with any fight going on.
+fn start_on_monster(
+    world: &mut World,
+    id: SessionId,
+    key: RoomKey,
+    monnum: ActiveMonsterId,
+    mv: Move,
+    mtype: Move,
+) -> bool {
+    let Some(rm) = world.room(key).cloned() else {
+        return false;
+    };
+    prepare(world, id, mv);
+    if guilty(world, id, &rm) {
+        return false;
+    }
+    if is_inside_autocombat(world, id) {
+        display_autocombat_broken(world, id);
+    }
+    kill_autocombat(world, id);
+    combat::attack_user_monster(world, id, monnum, mv, mtype, Mode::Command);
+    true
+}
+
+/// `p:attack(m)`: the player attacks a monster in their room as a typed ATTACK would, with
+/// its checks and its lines. A player already fighting it goes on as they are. Returns
+/// whether the player now fights a monster: that one, or a guard that stepped in.
+pub fn script_attack(world: &mut World, id: SessionId, monnum: ActiveMonsterId) -> bool {
+    if !world.is_in_game(id) {
+        return false;
+    }
+    let Some(key) = player(world, id).filter(|p| p.hp > 0).map(room_of) else {
+        return false;
+    };
+    let here = (world.active_monsters.peek(monnum))
+        .is_some_and(|m| m.map == key.map && m.room == key.room);
+    if !here {
+        return false;
+    }
+    if is_combatting_monster(world, id, monnum) {
+        return true;
+    }
+    if crate::monsters::owned::is_owned(world, monnum) {
+        crate::monsters::owned::refuse(world, id, monnum, "attack");
+        return false;
+    }
+    let Some(plr) = able_to_attack(world, id, Move::Attack) else {
+        return false;
+    };
+    if afraid(world, id, &plr) {
+        return false;
+    }
+    crate::movement::move_user::get_encumbrance_percent(world, id);
+    // any fight before it is off by now: one going on is the new one
+    start_on_monster(world, id, key, monnum, Move::Attack, Move::Attack)
+        && is_inside_autocombat(world, id)
+}
+
 /// The shared attack command, with attack move `mv` and attack type `mtype`.
 pub fn cmd_any_attack(
     world: &mut World,
@@ -93,43 +194,16 @@ pub fn cmd_any_attack(
     mv: Move,
     mtype: Move,
 ) -> Handled {
-    // the command's move is the attack in progress from here on
-    world.atkmove = mv;
-    // the dynamic stats are brought up to date first (abilities, items, spells)
-    let Some(mut c) = world.session_mut(id).and_then(|s| s.character.take()) else {
-        return Handled::NotCommand;
-    };
-    crate::player::secondary::apply_dynamic(world, &mut c);
-    if let Some(s) = world.session_mut(id) {
-        s.character = Some(c);
-    }
-    let Some(plr) = player(world, id).cloned() else {
+    let Some(plr) = able_to_attack(world, id, mv) else {
         return Handled::NotCommand;
     };
     // a frightened player cannot start a fight
-    if plr.status2.contains(PlayerStatus2::AFRAID) {
-        if let Some(p) = player_mut(world, id) {
-            p.status
-                .remove(PlayerStatus::JUSTARRIVED | PlayerStatus::RESTING);
-            p.status2.remove(PlayerStatus2::MEDITATING);
-        }
-        tell_user(world, id, Msg::CombatTooAfraid);
+    if afraid(world, id, &plr) {
         return Handled::Done;
     }
-    let prepare = |world: &mut World| {
-        if let Some(p) = player_mut(world, id) {
-            p.status
-                .remove(PlayerStatus::JUSTARRIVED | PlayerStatus::RESTING);
-            p.status2.remove(PlayerStatus2::MEDITATING);
-            if mv != Move::Backstab {
-                p.hidden = 0;
-                p.status.remove(PlayerStatus::SNEAKING);
-            }
-        }
-    };
     if line.argc() < 2 {
         // carry on against the old target
-        prepare(world);
+        prepare(world, id, mv);
         if is_inside_autocombat(world, id) {
             display_autocombat_broken(world, id);
         }
@@ -157,7 +231,7 @@ pub fn cmd_any_attack(
             let Some(rm) = world.room(key).cloned() else {
                 return Handled::Done;
             };
-            prepare(world);
+            prepare(world, id, mv);
             if target == id && !debug_on(world, id) {
                 tell_user(world, id, Msg::CombatAttackSelf);
                 return Handled::Done;
@@ -184,18 +258,7 @@ pub fn cmd_any_attack(
             Handled::Done
         }
         Found::Monster(monnum) => {
-            let Some(rm) = world.room(key).cloned() else {
-                return Handled::Done;
-            };
-            prepare(world);
-            if guilty(world, id, &rm) {
-                return Handled::Done;
-            }
-            if is_inside_autocombat(world, id) {
-                display_autocombat_broken(world, id);
-            }
-            kill_autocombat(world, id);
-            combat::attack_user_monster(world, id, monnum, mv, mtype, Mode::Command);
+            start_on_monster(world, id, key, monnum, mv, mtype);
             Handled::Done
         }
     }
