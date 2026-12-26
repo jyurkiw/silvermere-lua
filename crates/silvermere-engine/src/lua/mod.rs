@@ -725,6 +725,20 @@ pub fn monster_may_attack(
     .any(|v| matches!(v, Value::Boolean(false)))
 }
 
+/// Does the player on `id` pass a text script's `race` line for race `wanted`, which isn't
+/// theirs? True when any `text_race(player, race)` hook answers `true`; without one the line
+/// stops, as the stock game has it. Not asked when the race is their own.
+pub fn text_race(world: &mut World, id: crate::SessionId, wanted: u16) -> bool {
+    if !has_hooks("text_race") {
+        return false;
+    }
+    fire(world, "text_race", Tier::Action, |h, lua| {
+        (h.player(id)?, i64::from(wanted)).into_lua_multi(lua)
+    })
+    .into_iter()
+    .any(|v| matches!(v, Value::Boolean(true)))
+}
+
 /// May the player on `id` learn Kai power `spell`? Asked as TRAIN gives a Kai class the
 /// powers of its level. A `learns_power(player, spell)` hook that returns `false` says no;
 /// anything else lets the stock rule give it.
