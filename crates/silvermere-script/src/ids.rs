@@ -21,7 +21,7 @@
 //! name, if the lock has one and no loose script uses it: a loose script moved into a pack
 //! keeps its numbers ([`IdLock::take_over`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// The kinds of record scripts name, each with the numbers its new records take.
@@ -120,11 +120,25 @@ impl fmt::Display for Kind {
 }
 
 /// The lock: every name ever given a number.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct IdLock {
     names: BTreeMap<(Kind, String), i64>,
+    /// Every number in `names`, by kind.
+    used: BTreeSet<(Kind, i64)>,
+    /// Per kind, a number that every one below it in the kind's range is used, so finding a
+    /// free one doesn't start from the bottom each time. A used number is never freed.
+    free_from: BTreeMap<Kind, i64>,
     changed: bool,
 }
+
+/// The names and whether they changed: the rest is worked out from them.
+impl PartialEq for IdLock {
+    fn eq(&self, other: &Self) -> bool {
+        self.names == other.names && self.changed == other.changed
+    }
+}
+
+impl Eq for IdLock {}
 
 /// A problem with the lock file or a name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -210,12 +224,13 @@ impl IdLock {
                     .parse()
                     .map_err(|_| bad("the number is not a number"))?
             };
-            if let Some((other, _)) = lock
-                .names
-                .iter()
-                .find(|((k, _), n)| *k == kind && **n == number)
-            {
-                return Err(bad(&format!("{number} is already `{}`", other.1)));
+            if !lock.used.insert((kind, number)) {
+                let other = lock
+                    .names
+                    .iter()
+                    .find(|((k, _), n)| *k == kind && **n == number)
+                    .map_or("", |((_, name), _)| name.as_str());
+                return Err(bad(&format!("{number} is already `{other}`")));
             }
             if lock
                 .names
@@ -259,8 +274,6 @@ impl IdLock {
             });
         }
 
-        let used =
-            |lock: &IdLock, n: i64| lock.names.iter().any(|((k, _), v)| *k == kind && *v == n);
         if let Some(n) = self.get(kind, name) {
             if let Some(w) = wanted
                 && w != n
@@ -276,7 +289,7 @@ impl IdLock {
         let (lo, hi) = kind.range();
         let n = match wanted {
             Some(w) => {
-                if used(self, w) || taken(kind, w) {
+                if self.used.contains(&(kind, w)) || taken(kind, w) {
                     return Err(IdError::Name {
                         kind,
                         name: name.into(),
@@ -285,11 +298,18 @@ impl IdLock {
                 }
                 w
             }
-            None => (lo..=hi)
-                .find(|&n| !used(self, n) && !taken(kind, n))
-                .ok_or(IdError::Full { kind, lo, hi })?,
+            None => {
+                let from = self.free_from.entry(kind).or_insert(lo);
+                while self.used.contains(&(kind, *from)) {
+                    *from += 1;
+                }
+                (*from..=hi)
+                    .find(|&n| !self.used.contains(&(kind, n)) && !taken(kind, n))
+                    .ok_or(IdError::Full { kind, lo, hi })?
+            }
         };
         self.names.insert((kind, name.to_string()), n);
+        self.used.insert((kind, n));
         self.changed = true;
         Ok(n)
     }
@@ -327,6 +347,7 @@ impl IdLock {
         }
         self.names
             .insert((Kind::Room, name.to_string()), room_number(map, r));
+        self.used.insert((Kind::Room, room_number(map, r)));
         self.changed = true;
         Ok(r)
     }
@@ -334,15 +355,13 @@ impl IdLock {
     /// The room number the next new room on map `map` gets: `first_free`, or above every
     /// room the lock has given there.
     pub fn next_room(&self, map: u32, first_free: u32) -> u32 {
+        let on_map =
+            (Kind::Room, room_number(map, 0))..=(Kind::Room, room_number(map, 0) + ROOM_BASE - 1);
         let given = self
-            .names
-            .iter()
-            .filter(|((k, _), _)| *k == Kind::Room)
-            .map(|(_, &n)| room_key(n))
-            .filter(|(m, _)| *m == map)
-            .map(|(_, r)| r + 1)
-            .max()
-            .unwrap_or(1);
+            .used
+            .range(on_map)
+            .next_back()
+            .map_or(1, |&(_, n)| room_key(n).1 + 1);
         given.max(first_free).max(1)
     }
 
@@ -350,13 +369,7 @@ impl IdLock {
     /// neither the world (`taken`) nor the lock uses.
     pub fn next_map(&self, taken: &dyn Fn(i64) -> bool) -> Option<i64> {
         let (lo, hi) = Kind::Map.range();
-        (lo..=hi).find(|&n| {
-            !taken(n)
-                && !self
-                    .names
-                    .iter()
-                    .any(|((k, _), v)| *k == Kind::Map && *v == n)
-        })
+        (lo..=hi).find(|&n| !taken(n) && !self.used.contains(&(Kind::Map, n)))
     }
 
     /// Moves the bare name's number to the pack's name `pack:local`, when the lock has the
