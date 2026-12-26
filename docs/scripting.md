@@ -55,7 +55,7 @@ also stops the server's start, naming the file.
   | Tier | Budget | Used by |
   |---|---|---|
   | Blow | 10,000 | `fighter`, `blow`, `hit_roll`, `crit_roll`, `damage_roll`, `dodge_roll`, `monster_choice` |
-  | Action | 100,000 | commands, `can_use`, `can_buy`, `learns_power`, `keeps_combat`, `round_order`, `monster_may_attack`, `before_attack`, `counter`, `cast`, `swing` |
+  | Action | 100,000 | commands, `can_use`, `can_buy`, `learns_power`, `keeps_combat`, `round_order`, `monster_may_attack`, `text_race`, `before_attack`, `counter`, `cast`, `swing` |
   | Event | 1,000,000 | `round_tick`, `medium_tick`, `login`, `logout`, `equip_changed`, `monster_loot`, `pet_left_behind`, `pet_died`, `owner_died`, `level_changed`, `rested`, `lua` clauses |
   | Long | 10,000,000 | `long_tick` |
   | Load | 10,000,000 | loading a file |
@@ -106,7 +106,7 @@ sm.define.monster{ id = 'orc_thief', name = 'orc thief', level = 4, exp = 30, ma
   - `change = n` changes a record already in the world: only the fields given.
   - `like = n` starts a new record as a copy of record `n`.
 - **The kinds:**
-  - **Races:** a new race needs `name`, `exp` (the percentage added to the class's experience table, 0 to 500) and the range of each stat, least to most: `strength`, `intellect`, `willpower`, `agility`, `health` and `charm`. It may have `hpbonus` (hit points for each level on top of the class's, -5 to 10; 0 when left out), `cp` (the character points a new character has to spend; 100 when left out, as every stock race has) and `abilities`. New characters can choose it from the race list. `change` takes the same fields for a stock race; abilities it gives are added to the race's own, or change the value of one it has. The game's text blocks that ask for a race by number don't know a new one.
+  - **Races:** a new race needs `name`, `exp` (the percentage added to the class's experience table, 0 to 500) and the range of each stat, least to most: `strength`, `intellect`, `willpower`, `agility`, `health` and `charm`. It may have `hpbonus` (hit points for each level on top of the class's, -5 to 10; 0 when left out), `cp` (the character points a new character has to spend; 100 when left out, as every stock race has) and `abilities`. New characters can choose it from the race list. `change` takes the same fields for a stock race; abilities it gives are added to the race's own, or change the value of one it has. The game's text blocks that ask for a race by number don't know a new one; a [`text_race`](#hooks) hook can let it past them.
   - **Items:** the fields are `name`, `desc` (up to 6 lines), `cost`, `currency` (`Copper`, `Silver`, `Gold`, `Platinum` or `Runic`: what `cost` is in), `weapon_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `strreq`, `weight`, `limit`, `ac`, `dr`, `classes` and `abilities`.
   - **Spells:** a new spell needs `like`. The fields are `name` (up to 29 characters), `short` (the command word, up to 5), `desc` (up to 2 lines of 50), `level`, `mana`, `energy`, `diff`, `duration` (rounds), `minval`, `maxval`, `levelcap`, `magery`, `magelvl`, `msgnum` (the cast texts' message) and `abilities`.
     - **`element`**: `Cold`, `Hot`, `Stone`, `Lightning`, `Normal`, `Water` or `Poison`; what resists the spell. Cure Poison ends a lasting spell whose element is Poison.
@@ -419,6 +419,7 @@ With no such file, `https://github.com/jyurkiw/silvermere-modules` is searched. 
 | `owner_attacked` | player who owns monsters, the monster attacking them (each round) | — (Action tier) |
 | `owner_died` | player who owns monsters, a list of their monsters | — (before they wake elsewhere) |
 | `monster_may_attack` | monster, player, `"free"` or `"watching"` | `false` holds the monster back; anything else leaves it to the game's rules ([fighting](#fighting)) |
+| `text_race` | player, race number | asked when a text block's `race` line is for another race than the player's. `true` lets them past it; anything else stops the line, as the stock game does. Only that line: the player's race stays what it is |
 | `pet_refuses` | player, owned monster, `"attack"`, `"cast"`, `"rob"`, `"use"` or `"give"` | a string: the line the player is told instead of the engine's ([players and pets](#players-and-pets)) |
 | `pet_left_behind` | owned monster, owner or nil | `true` keeps it where it is; otherwise it's despawned ([owned monsters](#owned-monsters)) |
 | `rested` | resting player, on each rest heal tick (every 21 seconds while resting, hurt or not) | — |
