@@ -1,0 +1,133 @@
+# Demo packs: records as JSON
+
+Eight small packs, one or more for every kind of thing a pack can make. What's data is in JSON
+files the server reads directly, and what isn't stays in Lua. They fit together: a hollow oak
+under the Town Gates, with bees in it.
+
+| Pack | Shows | JSON | Lua |
+|---|---|---|---|
+| `demo_monster` | items, monsters, a talking NPC | `items/`, `monsters/` | the NPC's buying of a honeycomb |
+| `demo_spell` | a spell with an effect of its own | `spells/` | what it does as it's cast and as a blow lands |
+| `demo_people` | a race, a class, help, a trainer | `races/`, `classes/`, `help/`, `trainers/` | whom the trainer turns away |
+| `demo_zone` | a zone drawn as text, and a shop | `areas/`, `shops/` | the room that won't let honeycomb in |
+| `demo_event` | an event in stages | `events/` | what happens in each stage |
+| `demo_quest` | a quest and who gives it | `quests/`, `monsters/`, `areas/` | giving it and paying for it |
+| `demo_lua` | records written in Lua | `monsters/`, `scripts/` (stubs) | all of it |
+
+`demo_event` needs the packs `events` and `debugger`, and `demo_quest` needs `quest_tracker`
+(with PostgreSQL), all from jyurkiw/silvermere-modules. To try the packs, copy those you want
+into the `packs` folder of your scripts folder and run `silvermere scripts check`. The game
+reads scripts as it starts, so restart it after a change.
+
+## The rules
+
+- **One record, one file.** `monsters/hive_guard.json` has `"id": "hive_guard"`.
+- **Another record** is its number for one of the game's own (`68`), its name for one of the
+  pack's (`"honeycomb"`), and `"demo_monster:honeycomb"` for another pack's.
+- **What's left out** is the usual value, or the copied record's where there's a `like`.
+- **`notes`** is for you. JSON has no comments, and the game doesn't read it.
+- **Every line a player sees** can be given: see [Lines](#lines).
+- **Long texts** may be a list of lines.
+
+## Lua, where it isn't just data
+
+A field that decides or does something says where its Lua is:
+
+```json
+"on": { "struck": { "lua": "honey.stuck", "notes": "One blow in four brings a bee.",
+                    "texts": { "stung": "A bee arrives for the honey and stings %s for %d!" } } }
+```
+
+- **`lua`** is a file and a name in what it returns: `stuck` of `honey.lua`. For a folder,
+  `fights.queen.enter` is `enter` of `fights/queen.lua`.
+- **`notes`** says what it's for, so the JSON can be read without opening the Lua. It's the same
+  `notes` a record has: for people, and never read by the game.
+- **`texts`** are the lines it says, by names of your own, so they're edited here and not in the
+  Lua. The function gets them first, then what it's always called with:
+  `function M.stuck(texts, p, m)`, and `texts.stung:format(name, damage)`. A list of lines comes
+  as a list. Without `texts` nothing is added.
+
+The server won't start if the file or the name isn't there. These are the blocks so far:
+
+| In | Blocks |
+|---|---|
+| a spell's `on` | `cast_done`, `struck`: called for this spell only |
+| a room's `on`, in an area's legend | `before_enter`, `after_enter`, `before_exit`, `after_exit`, `tick`, `before_spawn` |
+| an event's stage | `enter`, `tick`, `leave` |
+| an event | `finish`, `resume` |
+| a trainer | `refuse` |
+| a monster's answer to ASK | `run`: after its text |
+
+Any field that takes another record may be a `lua` too, for one that's worked out
+(`hitspell` in `old_keeper.json`).
+
+**A whole record in Lua** has a file that only says so. A command or a system, which isn't a
+record at all, has one in `scripts/`:
+
+```json
+{ "id": "queen_bee", "name": "the queen bee", "lua": "fights.queen", "notes": "She's a fight, not a list of numbers." }
+```
+
+The server checks that the Lua does define the record.
+
+## Lines
+
+`hive_sergeant.json` uses nearly every field a monster has, `hive_guard.json` has an attack
+written out in full beside a short one, and `bee_stinger.json` is a weapon with its own words.
+
+A `%s` or `%d` is filled in by the game with the next thing it has, always in the same order. A
+line may stop early, but it can't skip one or change the order. A line that asks for more than
+there is stops the server from starting, with what there is.
+
+| Line | In order |
+|---|---|
+| attack `hit` | you: monster, damage. room: monster, player, damage |
+| attack `armour` | you: monster, swing. room: monster, swing, player, his/her |
+| attack `dodge` | you: monster, swing, weapon. room: monster, swing, player, weapon, he/she |
+| attack `miss` | you: monster, swing, weapon. room: monster, swing, player, weapon |
+| monster `arrive` | with `names`: monster, where from. Without: where from, monster |
+| spell `cast` | you: spell, target, amount. target: caster, spell, amount. room: caster, spell, target, amount |
+| spell `look` | He, She or It |
+| item `used_up` | you: item. room: player, item |
+| link `leaves`, `arrives` | player |
+
+- **`swing`** is the miss words of the weapon the monster holds (`jabs at`), and nothing when it
+  holds none. That's why the room lines of a monster with no weapon have `%s%s`: the first is
+  always empty, the second is the player.
+- **`verb`** and `miss_verb` write an attack's lines for you, where `texts` leaves them out:
+  `stings` gives `%s stings you for %d damage!`. A monster with a `weapon` needs all but `hit`
+  written out.
+- **A weapon's words** may be several with `|` between them, and one is picked at random.
+
+What LOOK shows is `desc` for a monster, an item, a spell and a room. An item may have `more`
+after it, laid out as written, and a spell's `look` is shown on somebody it's on.
+
+## Areas
+
+```text
+R-S
+|
+c-c-c
+|X  |
+c-c T
+  |
+  Q
+```
+
+Rooms are at every other letter of every other row. Between them, `-`, `|`, `/`, `\` and `X`
+are the ways, both ways. The legend says what each letter is. A letter with an `id` is one room;
+one without is as many as you draw. `links` are ways that can't be drawn, like up and down, and may
+have lines of their own. `join` ties the area to a room of the game's own.
+
+## Editing by hand
+
+Open this folder in VS Code: `.vscode/settings.json` gives each kind its schema, so it completes
+field names, shows what each means and underlines mistakes. The server says where a mistake is
+too:
+
+```text
+packs/demo_monster/items/x.json: line 1, column 19: unknown field `nmae`: did you mean `name`?
+```
+
+`cargo run -p silvermere-content --example records -- fmt <pack>` lays a pack's files out the way
+an editor would write them, so git shows only what changed.

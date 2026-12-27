@@ -1,0 +1,628 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Either",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Item"
+    },
+    {
+      "$ref": "#/$defs/Stub"
+    }
+  ],
+  "$defs": {
+    "AbilityValue": {
+      "description": "What an item or monster does beyond its numbers, by the game's name for it: `{ \"name\": \"MinLevel\", \"value\": 10 }`.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The ability, as the game names it: `MinLevel`, `Quality`, `Dodge`, ...",
+          "type": "string",
+          "enum": [
+            "DamageNoArmour",
+            "Defence",
+            "ColdDefence",
+            "Damage",
+            "HotDefence",
+            "Enslave",
+            "DamageResist",
+            "StealHp",
+            "ShadowStealth",
+            "Shield",
+            "Energy",
+            "Summon",
+            "UserLight",
+            "RoomLight",
+            "Hunger",
+            "Thirst",
+            "DamageArmour",
+            "Heal",
+            "Poison",
+            "CurePoison",
+            "PoisonImmune",
+            "AvBless",
+            "KillDead",
+            "DefVsEvil",
+            "DefVsGood",
+            "DetectMagic",
+            "Stealth",
+            "Magical",
+            "Punch",
+            "Kick",
+            "Bash",
+            "Smash",
+            "Killblow",
+            "Dodge",
+            "Jumpkick",
+            "MagicResist",
+            "Picklocks",
+            "Tracking",
+            "Thievery",
+            "FindTraps",
+            "DisarmTraps",
+            "LinkSpell",
+            "OneTimeCast",
+            "Intellect",
+            "Wisdom",
+            "Strength",
+            "Health",
+            "Agility",
+            "Charm",
+            "Quest",
+            "AntiMagic",
+            "EvilInCombat",
+            "BlindingLight",
+            "GenLight",
+            "GenLightTime",
+            "Recharge",
+            "SeeHidden",
+            "Critical",
+            "ClassItem",
+            "Flee",
+            "AffectExit",
+            "EvilChance",
+            "Experience",
+            "AddCp",
+            "ResistStone",
+            "ResistLightning",
+            "Quickness",
+            "Slowness",
+            "Mana",
+            "Spellcasting",
+            "Confusion",
+            "DamageShield",
+            "DispelMagic",
+            "HoldPerson",
+            "Paralyze",
+            "Mute",
+            "Perception",
+            "Animal",
+            "Magebind",
+            "AffectsAnimal",
+            "Freedom",
+            "Cursed",
+            "MajorCurse",
+            "RemoveCurse",
+            "Shatter",
+            "Quality",
+            "EnergyUse",
+            "AlterHp",
+            "PunchAv",
+            "KickAv",
+            "JumpkickAv",
+            "PunchDmg",
+            "KickDmg",
+            "JumpkickDmg",
+            "Slay",
+            "Encumbrance",
+            "Good",
+            "Evil",
+            "DrPercent",
+            "LoyalItem",
+            "ConfuseMsg",
+            "RaceStealth",
+            "ClassStealth",
+            "DefenceMod",
+            "AvCurse",
+            "AvThird",
+            "BlindUser",
+            "AffectsLiving",
+            "NonLiving",
+            "NotGood",
+            "NotEvil",
+            "Neutral",
+            "NotNeutral",
+            "AutoUse",
+            "DescMsg",
+            "BackstabAv",
+            "BackstabMin",
+            "BackstabMax",
+            "DelCleanup",
+            "StartMsg",
+            "RechargeCleanup",
+            "RemoveSpell",
+            "HealRate",
+            "Negate",
+            "Quest1",
+            "Quest2",
+            "Quest3",
+            "Quest4",
+            "Quest5",
+            "Quest6",
+            "Quest7",
+            "Quest8",
+            "Quest9",
+            "Quest10",
+            "MinLevel",
+            "MaxLevel",
+            "ShockMsg",
+            "VisiblePlaced",
+            "SpellImmune",
+            "TeleportRoom",
+            "TeleportMap",
+            "HitMagical",
+            "ClearItem",
+            "NonMagical",
+            "ManaRate",
+            "Guarded",
+            "ResistWater",
+            "TextBlock",
+            "DelInvCleanup",
+            "HealMana",
+            "EndCast",
+            "Rune",
+            "TermSpell",
+            "KeepVisible",
+            "DeathText",
+            "QuestItem",
+            "Scatter",
+            "ReqToHit",
+            "KaiBind",
+            "GiveSpell",
+            "OpenDoor",
+            "Lore",
+            "Component",
+            "EndCastChance",
+            "SpellDamage",
+            "SpellDuration",
+            "Unequip",
+            "Equip",
+            "CannotWear",
+            "Sleep",
+            "Invisible",
+            "SeeInvisible",
+            "Scry",
+            "StealMana",
+            "StealHpToMana",
+            "StealManaToHp",
+            "SpellColours",
+            "Shadowform",
+            "FindTrapsVal",
+            "PicklocksVal",
+            "GangDeed",
+            "GangTax",
+            "GangItem",
+            "GangShopItem",
+            "NoAttackItem",
+            "PerfectStealth",
+            "Meditate"
+          ]
+        },
+        "value": {
+          "description": "How much of it. For `LinkSpell` a spell, and for `Guarded` a monster.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Currency": {
+      "description": "The coin a price is in.",
+      "type": "string",
+      "enum": [
+        "Copper",
+        "Silver",
+        "Gold",
+        "Platinum",
+        "Runic"
+      ]
+    },
+    "Item": {
+      "description": "An item: `items/<id>.json`.",
+      "type": "object",
+      "properties": {
+        "$schema": {
+          "description": "Where an editor finds this file's schema. The game doesn't read it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "abilities": {
+          "description": "What it does beyond its numbers.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AbilityValue"
+          }
+        },
+        "ac": {
+          "description": "Armour class, ten times what the game shows.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "accuracy": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "classes": {
+          "description": "The classes that may use it, up to 10.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ref"
+          }
+        },
+        "cost": {
+          "description": "Its price, in `currency`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Currency"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "desc": {
+          "description": "What LOOK shows: a string, which is filled into lines, or a list of lines (up to 6).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dr": {
+          "description": "Damage resistance, ten times what the game shows.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "id": {
+          "description": "Its name in the pack, and the file's: `badger_claw` is `badger_claw.json`. Characters'\nitems are kept by it, so don't change it once the pack is in use.",
+          "type": "string"
+        },
+        "like": {
+          "description": "The item it starts as a copy of. Every field left out keeps that item's value.",
+          "$ref": "#/$defs/Ref"
+        },
+        "limit": {
+          "description": "How many there may be in the world; 0 is no limit.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "lore": {
+          "description": "What a lore spell tells about it, up to 3 lines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxdmg": {
+          "description": "The most one hit does.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "mindmg": {
+          "description": "The least one hit does.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "more": {
+          "description": "More that LOOK shows, after `desc`, as it's laid out here: what's written on it, say.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "What it's called in the game.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Notes for whoever edits this file. The game doesn't read them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "speed": {
+          "description": "The energy one swing costs: lower is faster.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "strreq": {
+          "description": "The strength it takes.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "tags": {
+          "description": "Words scripts can find it by.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "texts": {
+          "description": "The words for its blows, and its last use.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemTexts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weapon_type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WeaponType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "like"
+      ]
+    },
+    "ItemTexts": {
+      "description": "Lines about an item, in place of the copied item's.",
+      "type": "object",
+      "properties": {
+        "hit": {
+          "description": "A weapon's words for a blow that hits.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Verbs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "miss": {
+          "description": "A weapon's words for a blow that misses: `lunge at`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Verbs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "used_up": {
+          "description": "What's seen as its last use is spent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UsedUp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Logic": {
+      "description": "Something written in Lua because it isn't just data: a function that decides or does\nsomething, or a value that's worked out.",
+      "type": "object",
+      "properties": {
+        "lua": {
+          "description": "The Lua file and the name in what it returns: `bees.sting` is `sting` of `bees.lua`, and\n`fights.queen.enter` is `enter` of `fights/queen.lua`. `commons:bees.sting` is another pack's.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Why it's in Lua, or what it does, for whoever reads the JSON. The game doesn't.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "texts": {
+          "description": "The lines it says, by names of your own. The function is called with these first, as a\ntable, and then with what it's always called with. A `%s` or `%d` is for the Lua to fill.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lua"
+      ]
+    },
+    "Ref": {
+      "description": "Another record. A stock one is its number (`68`). A pack's is its name: `\"honeycomb\"` for\nthis pack's own, `\"commons:honeycomb\"` for another pack's. `{ \"lua\": \"venom.STING\" }` is one\nthat Lua works out.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Logic"
+        }
+      ]
+    },
+    "Stub": {
+      "description": "A record written in Lua, because it's more than data. It can stand in any of the folders: the\npack still says it has the record, where it is, and why it isn't in JSON.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "lua": {
+          "description": "The Lua file that makes it: `fights.queen` is `fights/queen.lua`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What to call it in lists.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Why it's in Lua, for whoever finds this file.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lua",
+        "notes"
+      ]
+    },
+    "Text": {
+      "description": "A text: one string, or a list of lines to keep as they are.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "UsedUp": {
+      "description": "What's seen as an item is used up.",
+      "type": "object",
+      "properties": {
+        "room": {
+          "description": "`%s`: the player, then the item.",
+          "type": "string"
+        },
+        "you": {
+          "description": "`%s`: the item.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "you",
+        "room"
+      ]
+    },
+    "Verbs": {
+      "description": "Words for a blow: \"You `jab` the bee\", \"Aldric `jabs` you\", \"Aldric `jabs` the bee\". Several,\nwith `|` between them, are picked from at random, the same one for everybody: give all three\nas many.",
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "you": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "you",
+        "target",
+        "room"
+      ]
+    },
+    "WeaponType": {
+      "description": "How a weapon is held, and what it does.",
+      "type": "string",
+      "enum": [
+        "OneHandBlunt",
+        "TwoHandBlunt",
+        "OneHandSharp",
+        "TwoHandSharp"
+      ]
+    }
+  }
+}

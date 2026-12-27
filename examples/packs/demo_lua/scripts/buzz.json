@@ -1,0 +1,6 @@
+{
+  "id": "buzz",
+  "name": "The BUZZ command",
+  "lua": "buzz",
+  "notes": "A command. There's no record in it at all."
+}

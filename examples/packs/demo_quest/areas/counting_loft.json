@@ -1,0 +1,17 @@
+{
+  "id": "counting_loft",
+  "notes": "One room, up a ladder from the Town Gates (1/1).",
+  "name": "The Counting Loft",
+  "rows": ["L"],
+  "legend": {
+    "L": {
+      "id": "loft",
+      "name": "The Counting Loft",
+      "desc": "Slates lean on every wall, all of them covered in fours and strokes. The window looks out over an oak.",
+      "npc": "bee_counter"
+    }
+  },
+  "join": [
+    { "map": 1, "room": 1, "dir": "up", "to": "loft" }
+  ]
+}

@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Either",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Quest"
+    },
+    {
+      "$ref": "#/$defs/Stub"
+    }
+  ],
+  "$defs": {
+    "Logic": {
+      "description": "Something written in Lua because it isn't just data: a function that decides or does\nsomething, or a value that's worked out.",
+      "type": "object",
+      "properties": {
+        "lua": {
+          "description": "The Lua file and the name in what it returns: `bees.sting` is `sting` of `bees.lua`, and\n`fights.queen.enter` is `enter` of `fights/queen.lua`. `commons:bees.sting` is another pack's.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Why it's in Lua, or what it does, for whoever reads the JSON. The game doesn't.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "texts": {
+          "description": "The lines it says, by names of your own. The function is called with these first, as a\ntable, and then with what it's always called with. A `%s` or `%d` is for the Lua to fill.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lua"
+      ]
+    },
+    "Objective": {
+      "description": "Something a quest asks for.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ObjectiveKind"
+        },
+        "monster": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "monsters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ref"
+          }
+        },
+        "text": {
+          "description": "The line the player sees.",
+          "type": "string"
+        },
+        "where": {
+          "description": "Where it counts: anywhere when left out.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Where"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "text"
+      ]
+    },
+    "ObjectiveKind": {
+      "description": "What an objective counts.",
+      "oneOf": [
+        {
+          "description": "Kills of any of `monsters`.",
+          "type": "string",
+          "const": "kill"
+        },
+        {
+          "description": "The death of one `monster`.",
+          "type": "string",
+          "const": "kill_named"
+        }
+      ]
+    },
+    "Quest": {
+      "description": "A quest: `quests/<id>.json`. Needs the `quest_tracker` pack. Giving it out and paying for it is\nlogic: an answer's `clause`.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "description": "Its name, up to 8 letters, and the file's. Players' progress is kept by it.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "description": "Notes for whoever edits this file. The game doesn't read them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "objectives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Objective"
+          }
+        },
+        "series": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "short_name": {
+          "description": "A name of up to 27 letters, when `name` is longer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "description",
+        "objectives"
+      ]
+    },
+    "Ref": {
+      "description": "Another record. A stock one is its number (`68`). A pack's is its name: `\"honeycomb\"` for\nthis pack's own, `\"commons:honeycomb\"` for another pack's. `{ \"lua\": \"venom.STING\" }` is one\nthat Lua works out.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Logic"
+        }
+      ]
+    },
+    "Stub": {
+      "description": "A record written in Lua, because it's more than data. It can stand in any of the folders: the\npack still says it has the record, where it is, and why it isn't in JSON.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "lua": {
+          "description": "The Lua file that makes it: `fights.queen` is `fights/queen.lua`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What to call it in lists.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Why it's in Lua, for whoever finds this file.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lua",
+        "notes"
+      ]
+    },
+    "Text": {
+      "description": "A text: one string, or a list of lines to keep as they are.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "Where": {
+      "description": "Rooms of an area.",
+      "type": "object",
+      "properties": {
+        "map": {
+          "description": "The area's map.",
+          "type": "string"
+        },
+        "rooms": {
+          "description": "The whole map when left out.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "map"
+      ]
+    }
+  }
+}

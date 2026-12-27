@@ -1,0 +1,88 @@
+{
+  "id": "hive_sergeant",
+  "notes": [
+    "A monster with nearly every field in use. Look here for how one is written.",
+    "She holds a weapon, so the game puts its miss words (`jabs at`) and its name in her attack's lines."
+  ],
+  "name": "hive sergeant",
+  "desc": "She's a size up from the others, and has three stripes, but then they all have. She's counting them in, and she doesn't like the number.",
+  "gender": "she",
+  "alignment": "neutral",
+  "montype": "Lair",
+  "level": 6,
+  "exp": 45,
+  "maxhp": 90,
+  "hpregen": 6,
+  "energy": 1000,
+  "ac": 16,
+  "dr": 2,
+  "magicres": 15,
+  "bsdefense": 30,
+  "followpct": 60,
+  "charmlvl": 20,
+  "charmres": 60,
+  "maxalive": 1,
+  "regenhrs": 1,
+  "genindex": 2,
+  "grouprole": "leader",
+  "group": 7,
+  "maxfollow": 2,
+  "friendly_spells": true,
+  "weapon": "bee_stinger",
+  "wornitem": "sergeants_sash",
+  "attacks": [
+    {
+      "name": "drill",
+      "texts": {
+        "hit": {
+          "you": "%s jabs you for %d damage, by the numbers!",
+          "room": "%s jabs %s for %s damage, by the numbers!"
+        },
+        "armour": {
+          "you": "%s %s you, but your armour turns it.",
+          "room": "%s %s %s, but %s armour turns it."
+        },
+        "dodge": {
+          "you": "%s %s you with her %s, but you were told to move, and did!",
+          "room": "%s %s %s with her %s, but %s dodges!"
+        },
+        "miss": {
+          "you": "%s %s you with her %s, and misses.",
+          "room": "%s %s %s with her %s, and misses."
+        }
+      },
+      "pct": 100,
+      "accuracy": 55,
+      "min": 3,
+      "max": 9,
+      "energy": 450,
+      "hitspell": 365
+    }
+  ],
+  "spells": [
+    { "spell": "drone", "pct": 20, "level": 6 }
+  ],
+  "createspell": "parade_shine",
+  "deathspell": "last_word",
+  "items": [
+    { "item": "honeycomb", "pct": 50 },
+    { "item": "smoke_pot", "pct": 25, "uses": 2 }
+  ],
+  "cash": { "copper": 30, "silver": 6, "gold": 1 },
+  "abilities": [
+    { "name": "Dodge", "value": 5 }
+  ],
+  "arrive": "%s marches in from %s.",
+  "death": "The hive sergeant salutes, and stays like that.",
+  "names": {
+    "before": ["old", "loud"],
+    "after": ["of the third comb"],
+    "replace": ["Sergeant Bumble"],
+    "keep": true
+  },
+  "greeting": "\"Name,\" says the hive sergeant. You tell her. She writes down a different one.",
+  "answers": [
+    { "keyword": "QUEEN", "text": "\"She's in. She's always in. You're not.\"" }
+  ],
+  "tags": ["bee", "officer"]
+}

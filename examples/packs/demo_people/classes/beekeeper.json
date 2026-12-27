@@ -1,0 +1,18 @@
+{
+  "id": "beekeeper",
+  "name": "Beekeeper",
+  "hp": "4-8",
+  "exp": 120,
+  "magic": "Druid-1",
+  "fighting": 2,
+  "weapons": "OneHandBlunt",
+  "armour": "Padded",
+  "abilities": [
+    { "name": "Dodge", "value": 5 }
+  ],
+  "titles": [
+    { "from": 1, "title": "Apprentice" },
+    { "from": 5, "title": "Smoker" },
+    { "from": 10, "title": "Beekeeper" }
+  ]
+}

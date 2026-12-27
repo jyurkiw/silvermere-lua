@@ -1,0 +1,73 @@
+{
+  "id": "hive_guard",
+  "notes": [
+    "The common bee of the hollow oak. Everything about it is data: no Lua at all.",
+    "`sting` has every line written out. `shove` lets `verb` write them."
+  ],
+  "name": "hive guard",
+  "desc": "A bee the size of a terrier, with a bald patch on its back where it's been squeezing through a door that's too small for it.",
+  "gender": "she",
+  "alignment": "neutral",
+  "montype": "Lair",
+  "level": 3,
+  "exp": 20,
+  "maxhp": 24,
+  "hpregen": 4,
+  "energy": 1000,
+  "ac": 8,
+  "dr": 1,
+  "magicres": 5,
+  "bsdefense": 10,
+  "followpct": 40,
+  "charmlvl": 8,
+  "charmres": 20,
+  "grouprole": "follower",
+  "group": 7,
+  "attacks": [
+    {
+      "name": "sting",
+      "texts": {
+        "hit": {
+          "you": "%s stings you for %d damage, and wipes her feet!",
+          "room": "%s stings %s for %s damage, and wipes her feet!"
+        },
+        "armour": {
+          "you": "%s stings your armour, and looks at it.",
+          "room": "%s%s stings %s, but can't find a way in past %s armour."
+        },
+        "dodge": {
+          "you": "%s dives at you, but you step aside!",
+          "room": "%s dives at %s%s, who steps aside!"
+        },
+        "miss": {
+          "you": "%s dives at you, and goes on past.",
+          "room": "%s dives at %s%s, and goes on past."
+        }
+      },
+      "pct": 80,
+      "accuracy": 40,
+      "min": 2,
+      "max": 6,
+      "energy": 500
+    },
+    {
+      "name": "shove",
+      "verb": "shoulders",
+      "miss_verb": "squeezes past",
+      "pct": 20,
+      "accuracy": 35,
+      "min": 1,
+      "max": 4,
+      "energy": 350
+    }
+  ],
+  "items": [
+    { "item": "bee_stinger", "pct": 15 },
+    { "item": "honeycomb", "pct": 30 }
+  ],
+  "cash": { "copper": 12 },
+  "arrive": "%s drones in from %s.",
+  "death": "The hive guard folds up neatly and stops.",
+  "names": { "before": ["angry", "fat", "dusty"], "keep": true },
+  "tags": ["bee"]
+}

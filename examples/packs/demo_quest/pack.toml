@@ -1,0 +1,5 @@
+name = "demo_quest"
+version = "0.1.0"
+description = "A quest as JSON; giving it and paying for it is a clause"
+requires = ">=1"
+depends = [{ name = "quest_tracker", source = "jyurkiw/silvermere-modules:systems/quest_tracker" }, "demo_zone", "demo_monster"]

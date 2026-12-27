@@ -1,0 +1,9 @@
+{
+  "id": "honey_stall",
+  "like": 3,
+  "name": "The Honey Stall",
+  "items": [
+    { "item": "demo_monster:honeycomb", "stock": 5, "restock": 30, "by": 1 },
+    { "item": "demo_monster:bee_stinger" }
+  ]
+}

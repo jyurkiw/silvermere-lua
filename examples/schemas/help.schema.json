@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Either",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Help"
+    },
+    {
+      "$ref": "#/$defs/Stub"
+    }
+  ],
+  "$defs": {
+    "Help": {
+      "description": "A help topic: `help/<id>.json`.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The file's name.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Notes for whoever edits this file. The game doesn't read them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "words": {
+          "description": "The words HELP finds it by.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "words",
+        "text"
+      ]
+    },
+    "Stub": {
+      "description": "A record written in Lua, because it's more than data. It can stand in any of the folders: the\npack still says it has the record, where it is, and why it isn't in JSON.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "lua": {
+          "description": "The Lua file that makes it: `fights.queen` is `fights/queen.lua`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What to call it in lists.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Why it's in Lua, for whoever finds this file.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lua",
+        "notes"
+      ]
+    },
+    "Text": {
+      "description": "A text: one string, or a list of lines to keep as they are.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  }
+}

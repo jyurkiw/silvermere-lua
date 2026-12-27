@@ -11,6 +11,7 @@ mod memory;
 mod new_rooms;
 mod packs;
 mod random;
+mod records;
 mod rooms;
 mod sandbox;
 mod support;

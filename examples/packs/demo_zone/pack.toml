@@ -1,0 +1,5 @@
+name = "demo_zone"
+version = "0.1.0"
+description = "A zone drawn as text, with a shop, lairs and rooms that do things"
+requires = ">=1"
+depends = ["demo_monster", "demo_people"]

@@ -1,0 +1,15 @@
+{
+  "id": "hiveborn",
+  "name": "Hiveborn",
+  "exp": 20,
+  "strength": "30-90",
+  "agility": "50-120",
+  "health": "30-90",
+  "intellect": "40-100",
+  "willpower": "50-110",
+  "charm": "30-90",
+  "hpbonus": -1,
+  "abilities": [
+    { "name": "Encumbrance", "value": 5 }
+  ]
+}

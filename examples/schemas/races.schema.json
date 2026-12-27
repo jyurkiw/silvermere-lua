@@ -1,0 +1,401 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Either",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Race"
+    },
+    {
+      "$ref": "#/$defs/Stub"
+    }
+  ],
+  "$defs": {
+    "AbilityValue": {
+      "description": "What an item or monster does beyond its numbers, by the game's name for it: `{ \"name\": \"MinLevel\", \"value\": 10 }`.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The ability, as the game names it: `MinLevel`, `Quality`, `Dodge`, ...",
+          "type": "string",
+          "enum": [
+            "DamageNoArmour",
+            "Defence",
+            "ColdDefence",
+            "Damage",
+            "HotDefence",
+            "Enslave",
+            "DamageResist",
+            "StealHp",
+            "ShadowStealth",
+            "Shield",
+            "Energy",
+            "Summon",
+            "UserLight",
+            "RoomLight",
+            "Hunger",
+            "Thirst",
+            "DamageArmour",
+            "Heal",
+            "Poison",
+            "CurePoison",
+            "PoisonImmune",
+            "AvBless",
+            "KillDead",
+            "DefVsEvil",
+            "DefVsGood",
+            "DetectMagic",
+            "Stealth",
+            "Magical",
+            "Punch",
+            "Kick",
+            "Bash",
+            "Smash",
+            "Killblow",
+            "Dodge",
+            "Jumpkick",
+            "MagicResist",
+            "Picklocks",
+            "Tracking",
+            "Thievery",
+            "FindTraps",
+            "DisarmTraps",
+            "LinkSpell",
+            "OneTimeCast",
+            "Intellect",
+            "Wisdom",
+            "Strength",
+            "Health",
+            "Agility",
+            "Charm",
+            "Quest",
+            "AntiMagic",
+            "EvilInCombat",
+            "BlindingLight",
+            "GenLight",
+            "GenLightTime",
+            "Recharge",
+            "SeeHidden",
+            "Critical",
+            "ClassItem",
+            "Flee",
+            "AffectExit",
+            "EvilChance",
+            "Experience",
+            "AddCp",
+            "ResistStone",
+            "ResistLightning",
+            "Quickness",
+            "Slowness",
+            "Mana",
+            "Spellcasting",
+            "Confusion",
+            "DamageShield",
+            "DispelMagic",
+            "HoldPerson",
+            "Paralyze",
+            "Mute",
+            "Perception",
+            "Animal",
+            "Magebind",
+            "AffectsAnimal",
+            "Freedom",
+            "Cursed",
+            "MajorCurse",
+            "RemoveCurse",
+            "Shatter",
+            "Quality",
+            "EnergyUse",
+            "AlterHp",
+            "PunchAv",
+            "KickAv",
+            "JumpkickAv",
+            "PunchDmg",
+            "KickDmg",
+            "JumpkickDmg",
+            "Slay",
+            "Encumbrance",
+            "Good",
+            "Evil",
+            "DrPercent",
+            "LoyalItem",
+            "ConfuseMsg",
+            "RaceStealth",
+            "ClassStealth",
+            "DefenceMod",
+            "AvCurse",
+            "AvThird",
+            "BlindUser",
+            "AffectsLiving",
+            "NonLiving",
+            "NotGood",
+            "NotEvil",
+            "Neutral",
+            "NotNeutral",
+            "AutoUse",
+            "DescMsg",
+            "BackstabAv",
+            "BackstabMin",
+            "BackstabMax",
+            "DelCleanup",
+            "StartMsg",
+            "RechargeCleanup",
+            "RemoveSpell",
+            "HealRate",
+            "Negate",
+            "Quest1",
+            "Quest2",
+            "Quest3",
+            "Quest4",
+            "Quest5",
+            "Quest6",
+            "Quest7",
+            "Quest8",
+            "Quest9",
+            "Quest10",
+            "MinLevel",
+            "MaxLevel",
+            "ShockMsg",
+            "VisiblePlaced",
+            "SpellImmune",
+            "TeleportRoom",
+            "TeleportMap",
+            "HitMagical",
+            "ClearItem",
+            "NonMagical",
+            "ManaRate",
+            "Guarded",
+            "ResistWater",
+            "TextBlock",
+            "DelInvCleanup",
+            "HealMana",
+            "EndCast",
+            "Rune",
+            "TermSpell",
+            "KeepVisible",
+            "DeathText",
+            "QuestItem",
+            "Scatter",
+            "ReqToHit",
+            "KaiBind",
+            "GiveSpell",
+            "OpenDoor",
+            "Lore",
+            "Component",
+            "EndCastChance",
+            "SpellDamage",
+            "SpellDuration",
+            "Unequip",
+            "Equip",
+            "CannotWear",
+            "Sleep",
+            "Invisible",
+            "SeeInvisible",
+            "Scry",
+            "StealMana",
+            "StealHpToMana",
+            "StealManaToHp",
+            "SpellColours",
+            "Shadowform",
+            "FindTrapsVal",
+            "PicklocksVal",
+            "GangDeed",
+            "GangTax",
+            "GangItem",
+            "GangShopItem",
+            "NoAttackItem",
+            "PerfectStealth",
+            "Meditate"
+          ]
+        },
+        "value": {
+          "description": "How much of it. For `LinkSpell` a spell, and for `Guarded` a monster.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Logic": {
+      "description": "Something written in Lua because it isn't just data: a function that decides or does\nsomething, or a value that's worked out.",
+      "type": "object",
+      "properties": {
+        "lua": {
+          "description": "The Lua file and the name in what it returns: `bees.sting` is `sting` of `bees.lua`, and\n`fights.queen.enter` is `enter` of `fights/queen.lua`. `commons:bees.sting` is another pack's.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Why it's in Lua, or what it does, for whoever reads the JSON. The game doesn't.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "texts": {
+          "description": "The lines it says, by names of your own. The function is called with these first, as a\ntable, and then with what it's always called with. A `%s` or `%d` is for the Lua to fill.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lua"
+      ]
+    },
+    "Race": {
+      "description": "A race: `races/<id>.json`. Each stat is its least and most, `\"40-100\"`.",
+      "type": "object",
+      "properties": {
+        "abilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AbilityValue"
+          }
+        },
+        "agility": {
+          "type": "string"
+        },
+        "charm": {
+          "type": "string"
+        },
+        "cp": {
+          "description": "The character points a new character has to spend.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "exp": {
+          "description": "Added to the experience each level takes, in percent.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "health": {
+          "type": "string"
+        },
+        "hpbonus": {
+          "description": "Hit points for each level, on top of the class's.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "intellect": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "description": "Notes for whoever edits this file. The game doesn't read them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strength": {
+          "type": "string"
+        },
+        "willpower": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "exp",
+        "strength",
+        "agility",
+        "health",
+        "intellect",
+        "willpower",
+        "charm"
+      ]
+    },
+    "Ref": {
+      "description": "Another record. A stock one is its number (`68`). A pack's is its name: `\"honeycomb\"` for\nthis pack's own, `\"commons:honeycomb\"` for another pack's. `{ \"lua\": \"venom.STING\" }` is one\nthat Lua works out.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Logic"
+        }
+      ]
+    },
+    "Stub": {
+      "description": "A record written in Lua, because it's more than data. It can stand in any of the folders: the\npack still says it has the record, where it is, and why it isn't in JSON.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "lua": {
+          "description": "The Lua file that makes it: `fights.queen` is `fights/queen.lua`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What to call it in lists.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Why it's in Lua, for whoever finds this file.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lua",
+        "notes"
+      ]
+    },
+    "Text": {
+      "description": "A text: one string, or a list of lines to keep as they are.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  }
+}

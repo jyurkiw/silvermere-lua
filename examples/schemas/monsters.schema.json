@@ -1,0 +1,1078 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Either",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Monster"
+    },
+    {
+      "$ref": "#/$defs/Stub"
+    }
+  ],
+  "$defs": {
+    "AbilityValue": {
+      "description": "What an item or monster does beyond its numbers, by the game's name for it: `{ \"name\": \"MinLevel\", \"value\": 10 }`.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The ability, as the game names it: `MinLevel`, `Quality`, `Dodge`, ...",
+          "type": "string",
+          "enum": [
+            "DamageNoArmour",
+            "Defence",
+            "ColdDefence",
+            "Damage",
+            "HotDefence",
+            "Enslave",
+            "DamageResist",
+            "StealHp",
+            "ShadowStealth",
+            "Shield",
+            "Energy",
+            "Summon",
+            "UserLight",
+            "RoomLight",
+            "Hunger",
+            "Thirst",
+            "DamageArmour",
+            "Heal",
+            "Poison",
+            "CurePoison",
+            "PoisonImmune",
+            "AvBless",
+            "KillDead",
+            "DefVsEvil",
+            "DefVsGood",
+            "DetectMagic",
+            "Stealth",
+            "Magical",
+            "Punch",
+            "Kick",
+            "Bash",
+            "Smash",
+            "Killblow",
+            "Dodge",
+            "Jumpkick",
+            "MagicResist",
+            "Picklocks",
+            "Tracking",
+            "Thievery",
+            "FindTraps",
+            "DisarmTraps",
+            "LinkSpell",
+            "OneTimeCast",
+            "Intellect",
+            "Wisdom",
+            "Strength",
+            "Health",
+            "Agility",
+            "Charm",
+            "Quest",
+            "AntiMagic",
+            "EvilInCombat",
+            "BlindingLight",
+            "GenLight",
+            "GenLightTime",
+            "Recharge",
+            "SeeHidden",
+            "Critical",
+            "ClassItem",
+            "Flee",
+            "AffectExit",
+            "EvilChance",
+            "Experience",
+            "AddCp",
+            "ResistStone",
+            "ResistLightning",
+            "Quickness",
+            "Slowness",
+            "Mana",
+            "Spellcasting",
+            "Confusion",
+            "DamageShield",
+            "DispelMagic",
+            "HoldPerson",
+            "Paralyze",
+            "Mute",
+            "Perception",
+            "Animal",
+            "Magebind",
+            "AffectsAnimal",
+            "Freedom",
+            "Cursed",
+            "MajorCurse",
+            "RemoveCurse",
+            "Shatter",
+            "Quality",
+            "EnergyUse",
+            "AlterHp",
+            "PunchAv",
+            "KickAv",
+            "JumpkickAv",
+            "PunchDmg",
+            "KickDmg",
+            "JumpkickDmg",
+            "Slay",
+            "Encumbrance",
+            "Good",
+            "Evil",
+            "DrPercent",
+            "LoyalItem",
+            "ConfuseMsg",
+            "RaceStealth",
+            "ClassStealth",
+            "DefenceMod",
+            "AvCurse",
+            "AvThird",
+            "BlindUser",
+            "AffectsLiving",
+            "NonLiving",
+            "NotGood",
+            "NotEvil",
+            "Neutral",
+            "NotNeutral",
+            "AutoUse",
+            "DescMsg",
+            "BackstabAv",
+            "BackstabMin",
+            "BackstabMax",
+            "DelCleanup",
+            "StartMsg",
+            "RechargeCleanup",
+            "RemoveSpell",
+            "HealRate",
+            "Negate",
+            "Quest1",
+            "Quest2",
+            "Quest3",
+            "Quest4",
+            "Quest5",
+            "Quest6",
+            "Quest7",
+            "Quest8",
+            "Quest9",
+            "Quest10",
+            "MinLevel",
+            "MaxLevel",
+            "ShockMsg",
+            "VisiblePlaced",
+            "SpellImmune",
+            "TeleportRoom",
+            "TeleportMap",
+            "HitMagical",
+            "ClearItem",
+            "NonMagical",
+            "ManaRate",
+            "Guarded",
+            "ResistWater",
+            "TextBlock",
+            "DelInvCleanup",
+            "HealMana",
+            "EndCast",
+            "Rune",
+            "TermSpell",
+            "KeepVisible",
+            "DeathText",
+            "QuestItem",
+            "Scatter",
+            "ReqToHit",
+            "KaiBind",
+            "GiveSpell",
+            "OpenDoor",
+            "Lore",
+            "Component",
+            "EndCastChance",
+            "SpellDamage",
+            "SpellDuration",
+            "Unequip",
+            "Equip",
+            "CannotWear",
+            "Sleep",
+            "Invisible",
+            "SeeInvisible",
+            "Scry",
+            "StealMana",
+            "StealHpToMana",
+            "StealManaToHp",
+            "SpellColours",
+            "Shadowform",
+            "FindTrapsVal",
+            "PicklocksVal",
+            "GangDeed",
+            "GangTax",
+            "GangItem",
+            "GangShopItem",
+            "NoAttackItem",
+            "PerfectStealth",
+            "Meditate"
+          ]
+        },
+        "value": {
+          "description": "How much of it. For `LinkSpell` a spell, and for `Guarded` a monster.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Alignment": {
+      "description": "Where it stands.",
+      "type": "string",
+      "enum": [
+        "good",
+        "evil",
+        "chaotic evil",
+        "neutral",
+        "lawful good",
+        "neutral evil",
+        "lawful evil"
+      ]
+    },
+    "Answer": {
+      "description": "What it says when ASKed about something.",
+      "type": "object",
+      "properties": {
+        "keyword": {
+          "description": "The word asked about.",
+          "type": "string"
+        },
+        "run": {
+          "description": "What it does after the text. Called with the player.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "keyword",
+        "text"
+      ]
+    },
+    "Attack": {
+      "description": "One way a monster attacks. The `pct` of all of them add up to 100.",
+      "type": "object",
+      "properties": {
+        "accuracy": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "energy": {
+          "description": "The energy one blow costs.",
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "hitspell": {
+          "description": "A spell each hit casts.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max": {
+          "description": "The most one hit does.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "min": {
+          "description": "The least one hit does.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "miss_verb": {
+          "description": "With `verb`, what it does when it doesn't hit: `dives at`. `verb` when left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What it hits with, in one word: it names the attack's messages.",
+          "type": "string"
+        },
+        "pct": {
+          "description": "How often it's this attack, in percent.",
+          "type": "integer",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 1
+        },
+        "texts": {
+          "description": "Its lines, word for word.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttackTexts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verb": {
+          "description": "The short way to write its lines, for those not in `texts`: `stings` gives \"%s stings you\nfor %d damage!\" and the rest.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "pct",
+        "energy"
+      ]
+    },
+    "AttackTexts": {
+      "description": "An attack's lines. The game fills each `%s` and `%d` with the next thing it has, in the order\ngiven here, and a line may stop early but not skip one.\n\nA `swing` is the miss words of the weapon the monster holds, and nothing for one with no\nweapon: that's why such a monster's room lines have `%s%s`, the first for nothing.",
+      "type": "object",
+      "properties": {
+        "armour": {
+          "description": "Armour stops all of it. `you`: monster, swing. `room`: monster, swing, player, `his` or `her`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dodge": {
+          "description": "The player dodges. `you`: monster, swing, weapon. `room`: monster, swing, player, weapon,\n`he` or `she`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hit": {
+          "description": "It hits. `you`: monster, damage. `room`: monster, player, damage.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "miss": {
+          "description": "It misses. `you`: monster, swing, weapon. `room`: monster, swing, player, weapon.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Carried": {
+      "description": "An item a monster may have on it.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/Ref"
+        },
+        "pct": {
+          "description": "The chance it has it, in percent.",
+          "type": "integer",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 1
+        },
+        "uses": {
+          "description": "The charges left in it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "pct"
+      ]
+    },
+    "Cast": {
+      "description": "A spell a monster casts.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "description": "The level it's cast at: the monster's when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "pct": {
+          "description": "The chance it casts it, in percent.",
+          "type": "integer",
+          "format": "int64",
+          "maximum": 100,
+          "minimum": 1
+        },
+        "spell": {
+          "$ref": "#/$defs/Ref"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spell",
+        "pct"
+      ]
+    },
+    "Coins": {
+      "description": "The most of each coin a monster may have.",
+      "type": "object",
+      "properties": {
+        "copper": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "gold": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "platinum": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "runic": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "silver": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Gender": {
+      "description": "`it`, `he` or `she`.",
+      "type": "string",
+      "enum": [
+        "it",
+        "he",
+        "she"
+      ]
+    },
+    "GroupRole": {
+      "description": "Its part in a group.",
+      "type": "string",
+      "enum": [
+        "solo",
+        "leader",
+        "follower",
+        "stationary"
+      ]
+    },
+    "Logic": {
+      "description": "Something written in Lua because it isn't just data: a function that decides or does\nsomething, or a value that's worked out.",
+      "type": "object",
+      "properties": {
+        "lua": {
+          "description": "The Lua file and the name in what it returns: `bees.sting` is `sting` of `bees.lua`, and\n`fights.queen.enter` is `enter` of `fights/queen.lua`. `commons:bees.sting` is another pack's.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Why it's in Lua, or what it does, for whoever reads the JSON. The game doesn't.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "texts": {
+          "description": "The lines it says, by names of your own. The function is called with these first, as a\ntable, and then with what it's always called with. A `%s` or `%d` is for the Lua to fill.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lua"
+      ]
+    },
+    "Monster": {
+      "description": "A monster: `monsters/<id>.json`.",
+      "type": "object",
+      "properties": {
+        "$schema": {
+          "description": "Where an editor finds this file's schema. The game doesn't read it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "abilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AbilityValue"
+          }
+        },
+        "ac": {
+          "description": "Armour class.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "alignment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Alignment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answers": {
+          "description": "What it says to ASK, the first keyword that fits.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Answer"
+          }
+        },
+        "arrive": {
+          "description": "The line as it walks in, with two %s: with `names`, its name and then where from\n(\"%s arrives from %s.\"); without, where from comes first (\"From %s, %s arrives.\").",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attacks": {
+          "description": "Up to 5 ways it attacks.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Attack"
+          }
+        },
+        "bsdefense": {
+          "description": "Defence against a backstab.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "cash": {
+          "description": "The most of each coin it may have.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Coins"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "charmlvl": {
+          "description": "The level it takes to charm it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "charmres": {
+          "description": "How well it resists charming.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "createspell": {
+          "description": "The spell cast as it arrives.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "death": {
+          "description": "The line as it dies.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deathspell": {
+          "description": "The spell cast as it dies.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "desc": {
+          "description": "What LOOK shows: a string, which is filled into lines, or a list of lines (up to 4 of 70 letters).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dr": {
+          "description": "Damage resistance.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "energy": {
+          "description": "What it has to spend on attacks each round: 1000 when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "exp": {
+          "description": "The experience for killing it is this times its level.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "followpct": {
+          "description": "The chance it follows somebody who leaves, in percent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "friendly_spells": {
+          "description": "Whether spells meant for friends work on it.",
+          "type": "boolean"
+        },
+        "gender": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Gender"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "genindex": {
+          "description": "The number rooms' spawn groups pick it by.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "greeting": {
+          "description": "What it says to GREET.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "group": {
+          "description": "The number its group shares.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "grouprole": {
+          "description": "Its part in a group. A leader or follower needs `group`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hpregen": {
+          "description": "The hit points it gets back at a time.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "id": {
+          "description": "Its name in the pack, and the file's: `hive_guard` is `hive_guard.json`.",
+          "type": "string"
+        },
+        "items": {
+          "description": "Up to 10 items it may have on it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Carried"
+          }
+        },
+        "level": {
+          "type": "integer",
+          "format": "int64",
+          "maximum": 1000,
+          "minimum": 1
+        },
+        "magicres": {
+          "description": "Magic resistance.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "maxalive": {
+          "description": "The most alive at once; 0 is no limit.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "maxfollow": {
+          "description": "How many follow a leader.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "maxhp": {
+          "type": "integer",
+          "format": "int64",
+          "maximum": 32767,
+          "minimum": 1
+        },
+        "montype": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonsterType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "What it's called in the game, up to 29 letters.",
+          "type": "string",
+          "maxLength": 29,
+          "minLength": 1
+        },
+        "names": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Names"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "description": "Notes for whoever edits this file. The game doesn't read them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "regenhrs": {
+          "description": "Hours until it comes back after dying.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "spells": {
+          "description": "Up to 5 spells it casts.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cast"
+          }
+        },
+        "tags": {
+          "description": "Words scripts can find it by.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "undead": {
+          "description": "Whether it counts as undead.",
+          "type": "boolean"
+        },
+        "weapon": {
+          "description": "The weapon it holds, and drops.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wornitem": {
+          "description": "What it wears.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "level",
+        "maxhp"
+      ]
+    },
+    "MonsterType": {
+      "description": "What the game does with a monster: a `Lair` monster stays home, a `Wanderer` spawns about.",
+      "type": "string",
+      "enum": [
+        "Lair",
+        "Wanderer",
+        "NPC",
+        "Living",
+        "Random",
+        "Guard",
+        "Group1",
+        "Group2",
+        "Group3",
+        "Group4",
+        "Group5",
+        "Group6",
+        "Group7",
+        "Group8",
+        "Group9",
+        "Group10",
+        "Group11",
+        "Group12",
+        "Group13",
+        "Group14",
+        "Group15",
+        "Group16",
+        "Group17",
+        "Group18",
+        "Group19",
+        "Group20",
+        "Group21",
+        "Group22",
+        "Group23",
+        "Group24",
+        "Group25",
+        "Group26",
+        "Group27",
+        "Group28",
+        "Group29",
+        "Group30",
+        "Arena",
+        "Angel",
+        "Quest"
+      ]
+    },
+    "Names": {
+      "description": "Words that make one monster differ from the next.",
+      "type": "object",
+      "properties": {
+        "after": {
+          "description": "Words put after its name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "before": {
+          "description": "Words put before its name: `angry` gives \"angry bee\".",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keep": {
+          "description": "Whether some go by the plain name.",
+          "type": "boolean"
+        },
+        "replace": {
+          "description": "Names used in place of its own.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Ref": {
+      "description": "Another record. A stock one is its number (`68`). A pack's is its name: `\"honeycomb\"` for\nthis pack's own, `\"commons:honeycomb\"` for another pack's. `{ \"lua\": \"venom.STING\" }` is one\nthat Lua works out.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Logic"
+        }
+      ]
+    },
+    "Seen": {
+      "description": "What a blow looks like to the player it's aimed at, and to everybody else in the room.",
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string"
+        },
+        "you": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "you",
+        "room"
+      ]
+    },
+    "Stub": {
+      "description": "A record written in Lua, because it's more than data. It can stand in any of the folders: the\npack still says it has the record, where it is, and why it isn't in JSON.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "lua": {
+          "description": "The Lua file that makes it: `fights.queen` is `fights/queen.lua`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What to call it in lists.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Why it's in Lua, for whoever finds this file.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lua",
+        "notes"
+      ]
+    },
+    "Text": {
+      "description": "A text: one string, or a list of lines to keep as they are.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  }
+}

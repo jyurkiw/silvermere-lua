@@ -1,0 +1,4 @@
+name = "demo_monster"
+version = "0.1.0"
+description = "Items and monsters as JSON, with one answer in Lua"
+requires = ">=1"

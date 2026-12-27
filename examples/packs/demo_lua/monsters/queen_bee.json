@@ -1,0 +1,6 @@
+{
+  "id": "queen_bee",
+  "name": "the queen bee",
+  "lua": "fights.queen",
+  "notes": "She's a fight, not a list of numbers: she changes at half her hit points and calls guards by how many players there are."
+}

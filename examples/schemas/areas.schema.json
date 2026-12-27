@@ -1,0 +1,486 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Either",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Area"
+    },
+    {
+      "$ref": "#/$defs/Stub"
+    }
+  ],
+  "$defs": {
+    "Area": {
+      "description": "Part of a zone, drawn as text: `areas/<id>.json`. Rooms are at every other letter of every other\nrow. Between them `-`, `|`, `/`, `\\\\` and `X` are the ways.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "join": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Join"
+          }
+        },
+        "legend": {
+          "description": "What each letter is.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Place"
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Link"
+          }
+        },
+        "map": {
+          "description": "The map it's on, by a name of the pack's own: the area's name when left out. Areas that share a\nmap give the same one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What the map is called.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Notes for whoever edits this file. The game doesn't read them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "description": "The drawing.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "rows",
+        "legend"
+      ]
+    },
+    "Direction": {
+      "description": "A way out of a room.",
+      "type": "string",
+      "enum": [
+        "north",
+        "south",
+        "east",
+        "west",
+        "northeast",
+        "northwest",
+        "southeast",
+        "southwest",
+        "up",
+        "down"
+      ]
+    },
+    "Join": {
+      "description": "A way in from a room of the game's own, and back.",
+      "type": "object",
+      "properties": {
+        "dir": {
+          "description": "The way to go from there.",
+          "$ref": "#/$defs/Direction"
+        },
+        "map": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "room": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "to": {
+          "description": "The room of this area it leads to.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "map",
+        "room",
+        "dir",
+        "to"
+      ]
+    },
+    "Lair": {
+      "description": "The monsters that live in a room.",
+      "type": "object",
+      "properties": {
+        "monster": {
+          "$ref": "#/$defs/Ref"
+        },
+        "most": {
+          "description": "The most of them at once.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "monster",
+        "most"
+      ]
+    },
+    "Link": {
+      "description": "A way the drawing can't show, both ways: up, down, or round a corner.",
+      "type": "object",
+      "properties": {
+        "back": {
+          "description": "And for coming back.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WayTexts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dir": {
+          "$ref": "#/$defs/Direction"
+        },
+        "from": {
+          "type": "string"
+        },
+        "texts": {
+          "description": "Lines for going this way, in place of the plain ones.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WayTexts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "dir",
+        "to"
+      ]
+    },
+    "Logic": {
+      "description": "Something written in Lua because it isn't just data: a function that decides or does\nsomething, or a value that's worked out.",
+      "type": "object",
+      "properties": {
+        "lua": {
+          "description": "The Lua file and the name in what it returns: `bees.sting` is `sting` of `bees.lua`, and\n`fights.queen.enter` is `enter` of `fights/queen.lua`. `commons:bees.sting` is another pack's.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Why it's in Lua, or what it does, for whoever reads the JSON. The game doesn't.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "texts": {
+          "description": "The lines it says, by names of your own. The function is called with these first, as a\ntable, and then with what it's always called with. A `%s` or `%d` is for the Lua to fill.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lua"
+      ]
+    },
+    "Place": {
+      "description": "What a letter of the drawing is.",
+      "type": "object",
+      "properties": {
+        "desc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "The room's name in the pack. A letter with one is drawn once; the others' rooms are named after\nthe area and where they are, `hive_2_4`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lair": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lair"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "light": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "name": {
+          "description": "What the room is called.",
+          "type": "string"
+        },
+        "npc": {
+          "description": "Somebody who is always here.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on": {
+          "description": "What happens here, in Lua.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoomLogic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peaceful": {
+          "description": "Nobody may fight here, and this is what somebody who tries is told.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shop": {
+          "description": "The shop that's here.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "texts": {
+          "description": "Descriptions to take in turn, for a letter of many rooms.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          }
+        },
+        "trainer": {
+          "description": "The trainer who is here.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Ref": {
+      "description": "Another record. A stock one is its number (`68`). A pack's is its name: `\"honeycomb\"` for\nthis pack's own, `\"commons:honeycomb\"` for another pack's. `{ \"lua\": \"venom.STING\" }` is one\nthat Lua works out.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Logic"
+        }
+      ]
+    },
+    "RoomLogic": {
+      "description": "What happens in a room. Each is called with `ctx`, then the player or monster.",
+      "type": "object",
+      "properties": {
+        "after_enter": {
+          "description": "Somebody has come in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after_exit": {
+          "description": "Somebody has left.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_enter": {
+          "description": "Somebody is about to come in. `false`, or a line, keeps them out.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_exit": {
+          "description": "Somebody is about to leave. `false`, or a line, keeps them in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_spawn": {
+          "description": "A monster is about to be made here.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tick": {
+          "description": "Every medium tick, with players in the room or not.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Stub": {
+      "description": "A record written in Lua, because it's more than data. It can stand in any of the folders: the\npack still says it has the record, where it is, and why it isn't in JSON.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "lua": {
+          "description": "The Lua file that makes it: `fights.queen` is `fights/queen.lua`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What to call it in lists.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Why it's in Lua, for whoever finds this file.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lua",
+        "notes"
+      ]
+    },
+    "Text": {
+      "description": "A text: one string, or a list of lines to keep as they are.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "WayTexts": {
+      "description": "What's seen as somebody takes a way.",
+      "type": "object",
+      "properties": {
+        "arrives": {
+          "description": "The room they come to. `%s`: the player.",
+          "type": "string"
+        },
+        "leaves": {
+          "description": "The room they leave. `%s`: the player.",
+          "type": "string"
+        },
+        "you": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "you",
+        "leaves",
+        "arrives"
+      ]
+    }
+  }
+}

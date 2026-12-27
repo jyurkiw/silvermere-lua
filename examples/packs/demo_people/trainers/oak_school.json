@@ -1,0 +1,13 @@
+{
+  "id": "oak_school",
+  "name": "The Beekeepers' School",
+  "minlevel": 1,
+  "maxlevel": 10,
+  "markup": 0,
+  "trainclass": "beekeeper",
+  "refuse": {
+    "lua": "school.refuse",
+    "notes": "Looks at the player's hit points, so it's a decision and not data.",
+    "texts": { "swollen": "You're swollen up like a loaf. Come back when you can see." }
+  }
+}
