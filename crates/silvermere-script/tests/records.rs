@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use silvermere_script::content::{File, Kind, schema};
+use silvermere_script::content::{Direction, File, Kind, schema};
 use silvermere_script::define::{StockNames, install};
 use silvermere_script::{IdLock, load_sources};
 
@@ -216,6 +216,59 @@ fn a_drawing_says_what_is_wrong_with_it() {
     }
     let d = load(&[(at, &area(r#""a-a", "|\\ ", "a a""#))]).unwrap();
     assert_eq!(d.rooms.len(), 4);
+}
+
+#[test]
+fn a_drawing_places_its_rooms_in_the_world() {
+    let area = |more: &str| {
+        let text = format!(
+            r#"{{ "id": "den", {more} "rows": ["a-b", "|", "a"],
+                 "legend": {{ "a": {{ "name": "A", "desc": "A." }},
+                              "b": {{ "id": "end", "name": "B", "desc": "B." }} }},
+                 "links": [{{ "from": "end", "dir": "up", "to": "den_0_1" }}] }}"#
+        );
+        match File::read(Kind::Area, &text).unwrap() {
+            File::Area(a) => a,
+            _ => unreachable!(),
+        }
+    };
+    let places = |more: &str| -> Vec<(String, [i64; 3], bool)> {
+        let spots = area(more).spots().unwrap();
+        spots.into_iter().map(|s| (s.id, s.at, s.placed)).collect()
+    };
+    let is = |id: &str, at: [i64; 3], placed: bool| (id.to_string(), at, placed);
+    // south is down the page, and down in y
+    let wanted = [
+        is("den_0_0", [10, 20, -3], false),
+        is("end", [11, 20, -3], false),
+        is("den_0_1", [10, 19, -3], false),
+    ];
+    assert_eq!(places(r#""at": [10, 20, -3],"#), wanted);
+    let moved = places(r#""at": [10, 20, -3], "places": { "end": [11, 20, 4] },"#);
+    assert_eq!(moved[1], is("end", [11, 20, 4], true));
+    assert_eq!(places("")[2], is("den_0_1", [0, -1, 0], false));
+
+    let spots = area("").spots().unwrap();
+    use Direction::{East, South, Up, West};
+    assert_eq!(
+        spots[0].exits,
+        [(East, "end".to_string()), (South, "den_0_1".to_string())]
+    );
+    assert_eq!(
+        spots[1].exits,
+        [(West, "den_0_0".to_string()), (Up, "den_0_1".to_string())]
+    );
+    assert_eq!(spots[1].letter, "b");
+}
+
+#[test]
+fn a_place_for_a_room_that_isnt_there_is_refused() {
+    let area = r#"{ "id": "den", "rows": ["a"], "places": { "attic": [0, 0, 1] },
+                    "legend": { "a": { "name": "A", "desc": "A." } } }"#;
+    fails(
+        &[("packs/zoo/areas/den.json", area)],
+        "`places` has `attic`",
+    );
 }
 
 fn examples() -> PathBuf {

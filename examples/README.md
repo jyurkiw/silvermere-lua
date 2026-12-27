@@ -119,6 +119,20 @@ are the ways, both ways. The legend says what each letter is. A letter with an `
 one without is as many as you draw. `links` are ways that can't be drawn, like up and down, and may
 have lines of their own. `join` ties the area to a room of the game's own.
 
+**Where it is in the world** is for maps, like the studio's. The game doesn't read it. `x` goes
+up to the east, `y` to the north and `z` upwards, and the Town Gates (1/1) are at 0, 0, 0.
+
+```json
+"at": [0, 0, -1],
+"places": { "school": [1, 0, -2] }
+```
+
+- **`at`** is where the drawing's top left corner is. The drawing places every room from there, so
+  most areas need nothing else.
+- **`places`** is for rooms that are somewhere else, by their names: up a ladder, or down a slide.
+  A room without an `id` has its area's name and its place in the drawing, `hollow_oak_1_2`.
+- Two rooms may be in one place.
+
 ## Editing by hand
 
 Open this folder in VS Code: `.vscode/settings.json` gives each kind its schema, so it completes

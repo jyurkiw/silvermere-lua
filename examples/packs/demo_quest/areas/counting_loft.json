@@ -2,6 +2,7 @@
   "id": "counting_loft",
   "notes": "One room, up a ladder from the Town Gates (1/1).",
   "name": "The Counting Loft",
+  "at": [0, 0, 1],
   "rows": ["L"],
   "legend": {
     "L": {

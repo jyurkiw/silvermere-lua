@@ -436,6 +436,11 @@ pub struct Area {
     /// What the map is called.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Where the drawing's top left corner is in the world, for maps: x to the east, y to the north, z
+    /// up. A room is a step further for each letter of a room, so the drawing places them all. The Town
+    /// Gates (1/1) are at 0, 0, 0. The game doesn't read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Point>,
     /// The drawing.
     pub rows: Vec<String>,
     /// What each letter is.
@@ -444,6 +449,28 @@ pub struct Area {
     pub join: Vec<Join>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Link>,
+    /// Rooms that are somewhere else in the world than the drawing has them: up a ladder, say. By the
+    /// room's name, and with the whole place, not one from `at`. Two rooms may be in one place.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<String, Point>,
+}
+
+/// A place in the world: x to the east, y to the north, z up.
+pub type Point = [i64; 3];
+
+/// A room of an area, and where it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
+    /// The room's name in the pack.
+    pub id: String,
+    /// Its letter in the drawing.
+    pub letter: String,
+    /// Where it is, or where it is from the drawing's corner when the area has no `at`.
+    pub at: Point,
+    /// Whether `places` puts it there. It's in the world then, `at` or not.
+    pub placed: bool,
+    /// The ways out to other rooms of the area. Those into the game's own rooms are the area's `join`.
+    pub exits: Vec<(Direction, String)>,
 }
 
 /// A way out of a room.
@@ -463,11 +490,28 @@ pub enum Direction {
 }
 
 impl Direction {
-    fn word(self) -> String {
+    pub fn word(self) -> String {
         format!("{self:?}").to_lowercase()
     }
 
-    fn back(self) -> Self {
+    /// One step this way.
+    pub fn step(self) -> Point {
+        use Direction::*;
+        match self {
+            North => [0, 1, 0],
+            South => [0, -1, 0],
+            East => [1, 0, 0],
+            West => [-1, 0, 0],
+            Northeast => [1, 1, 0],
+            Northwest => [-1, 1, 0],
+            Southeast => [1, -1, 0],
+            Southwest => [-1, -1, 0],
+            Up => [0, 0, 1],
+            Down => [0, 0, -1],
+        }
+    }
+
+    pub fn back(self) -> Self {
         use Direction::*;
         match self {
             North => South,
@@ -840,8 +884,11 @@ impl Quest {
 /// A room of a drawing: its name, its letter, and the ways out of it.
 struct Drawn<'a> {
     id: String,
+    letter: char,
     place: &'a Place,
     exits: BTreeMap<String, Value>,
+    /// The ways the drawing itself shows.
+    ways: Vec<(Direction, String)>,
 }
 
 impl Area {
@@ -876,8 +923,10 @@ impl Area {
                     (row, col),
                     Drawn {
                         id,
+                        letter: *letter,
                         place,
                         exits: BTreeMap::new(),
+                        ways: Vec::new(),
                     },
                 );
             }
@@ -922,6 +971,7 @@ impl Area {
                     for (k, d, to) in [(a, dir, b_id), (b, dir.back(), a_id)] {
                         if let Some(r) = rooms.get_mut(&k) {
                             r.exits.insert(d.word(), json!(to));
+                            r.ways.push((d, to));
                         }
                     }
                 }
@@ -930,8 +980,49 @@ impl Area {
         Ok(rooms)
     }
 
+    /// Where every room is, in the drawing's order.
+    pub fn spots(&self) -> Result<Vec<Spot>, String> {
+        let corner = self.at.unwrap_or_default();
+        let mut spots: Vec<Spot> = self
+            .drawn()?
+            .into_iter()
+            .map(|((row, col), r)| {
+                let given = self.places.get(&r.id).copied();
+                let drawn = [
+                    corner[0] + (col / 2) as i64,
+                    corner[1] - (row / 2) as i64,
+                    corner[2],
+                ];
+                Spot {
+                    at: given.unwrap_or(drawn),
+                    placed: given.is_some(),
+                    letter: r.letter.to_string(),
+                    exits: r.ways,
+                    id: r.id,
+                }
+            })
+            .collect();
+        for l in &self.links {
+            for (from, dir, to) in [(&l.from, l.dir, &l.to), (&l.to, l.dir.back(), &l.from)] {
+                if let Some(s) = spots.iter_mut().find(|s| s.id == *from) {
+                    s.exits.push((dir, to.clone()));
+                }
+            }
+        }
+        Ok(spots)
+    }
+
     pub(crate) fn defines(&self) -> Result<Vec<Define>, String> {
         let mut rooms: Vec<Drawn<'_>> = self.drawn()?.into_values().collect();
+        if let Some(id) = self
+            .places
+            .keys()
+            .find(|id| !rooms.iter().any(|r| r.id == **id))
+        {
+            return Err(format!(
+                "`places` has `{id}`, and there's no such room in the drawing"
+            ));
+        }
         let mut add = |from: &str, dir: Direction, to: Value| -> Result<(), String> {
             let room = rooms
                 .iter_mut()
