@@ -14,6 +14,7 @@ mod cli;
 mod docs_in_sync;
 mod first_start;
 mod inventory_persist;
+mod json_packs;
 mod login_e2e;
 mod login_timeout;
 mod m1_walk;

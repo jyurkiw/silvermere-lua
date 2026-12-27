@@ -1,0 +1,40 @@
+{
+  "id": "oak_swarm",
+  "notes": "The bees swarm. Kill enough of them before they settle and it was won.",
+  "name": "The swarm at the oak",
+  "when": { "every": [60, 120], "first": [5, 10], "players": 1 },
+  "limit": 20,
+  "monsters": 6,
+  "first": "humming",
+  "stages": [
+    {
+      "id": "humming",
+      "notes": "A minute of warning.",
+      "enter": {
+        "lua": "swarm.hum",
+        "notes": "Starts the count of kills, and warns whoever is there.",
+        "texts": { "warning": "The humming under your feet goes up a note." }
+      },
+      "ticks": 2,
+      "next": "swarming"
+    },
+    {
+      "id": "swarming",
+      "notes": "Bees keep coming until six have been killed, or the time is up.",
+      "enter": {
+        "lua": "swarm.rise",
+        "notes": "The first bee, and the line that says so.",
+        "texts": { "begins": "The oak lets go of its bees, all at once." }
+      },
+      "tick": { "lua": "swarm.more", "notes": "How many come depends on how many are left." }
+    }
+  ],
+  "finish": {
+    "lua": "swarm.over",
+    "notes": "Pays by what each player did.",
+    "texts": {
+      "over": "The swarm goes off to look at a chimney.",
+      "won": "The rest of them think better of it."
+    }
+  }
+}

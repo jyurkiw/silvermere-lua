@@ -1,0 +1,5 @@
+name = "demo_event"
+version = "0.1.0"
+description = "An event: its stages and clock as JSON, what happens in them in Lua"
+requires = ">=1"
+depends = [{ name = "events", source = "jyurkiw/silvermere-modules:systems/events" }, "demo_zone", "demo_monster"]

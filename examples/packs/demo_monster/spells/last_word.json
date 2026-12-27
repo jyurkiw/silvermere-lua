@@ -1,0 +1,11 @@
+{
+  "id": "last_word",
+  "notes": "Goes off around her as she dies.",
+  "like": 809,
+  "name": "last word",
+  "desc": "She always has it.",
+  "magic": "Mon-0",
+  "duration": 3,
+  "minval": -3,
+  "maxval": -1
+}

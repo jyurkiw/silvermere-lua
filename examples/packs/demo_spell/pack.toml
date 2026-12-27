@@ -1,0 +1,4 @@
+name = "demo_spell"
+version = "0.1.0"
+description = "A spell whose effect is two blocks of Lua"
+requires = ">=1"

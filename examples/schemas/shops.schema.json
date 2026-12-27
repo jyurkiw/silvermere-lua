@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Either",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Shop"
+    },
+    {
+      "$ref": "#/$defs/Stub"
+    }
+  ],
+  "$defs": {
+    "Logic": {
+      "description": "Something written in Lua because it isn't just data: a function that decides or does\nsomething, or a value that's worked out.",
+      "type": "object",
+      "properties": {
+        "lua": {
+          "description": "The Lua file and the name in what it returns: `bees.sting` is `sting` of `bees.lua`, and\n`fights.queen.enter` is `enter` of `fights/queen.lua`. `commons:bees.sting` is another pack's.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Why it's in Lua, or what it does, for whoever reads the JSON. The game doesn't.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "texts": {
+          "description": "The lines it says, by names of your own. The function is called with these first, as a\ntable, and then with what it's always called with. A `%s` or `%d` is for the Lua to fill.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lua"
+      ]
+    },
+    "Ref": {
+      "description": "Another record. A stock one is its number (`68`). A pack's is its name: `\"honeycomb\"` for\nthis pack's own, `\"commons:honeycomb\"` for another pack's. `{ \"lua\": \"venom.STING\" }` is one\nthat Lua works out.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Logic"
+        }
+      ]
+    },
+    "Shelf": {
+      "description": "Something a shop sells.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "description": "How many come.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "chance": {
+          "description": "The chance they come, in percent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "item": {
+          "$ref": "#/$defs/Ref"
+        },
+        "restock": {
+          "description": "Minutes until more come; 0 is never.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "start": {
+          "description": "How many there are at first.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "stock": {
+          "description": "How many are on the shelf, 1 when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item"
+      ]
+    },
+    "Shop": {
+      "description": "A shop: `shops/<id>.json`. An area says where it is.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Shelf"
+          }
+        },
+        "like": {
+          "description": "The shop it starts as a copy of, without its goods.",
+          "$ref": "#/$defs/Ref"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "description": "Notes for whoever edits this file. The game doesn't read them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "like",
+        "name"
+      ]
+    },
+    "Stub": {
+      "description": "A record written in Lua, because it's more than data. It can stand in any of the folders: the\npack still says it has the record, where it is, and why it isn't in JSON.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "lua": {
+          "description": "The Lua file that makes it: `fights.queen` is `fights/queen.lua`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What to call it in lists.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Why it's in Lua, for whoever finds this file.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lua",
+        "notes"
+      ]
+    },
+    "Text": {
+      "description": "A text: one string, or a list of lines to keep as they are.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  }
+}

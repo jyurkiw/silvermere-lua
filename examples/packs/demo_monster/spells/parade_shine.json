@@ -1,0 +1,20 @@
+{
+  "id": "parade_shine",
+  "notes": "Cast on herself as she arrives.",
+  "like": 4,
+  "name": "parade shine",
+  "desc": "A good brushing, both wings.",
+  "magic": "Mon-0",
+  "duration": 60,
+  "minval": 2,
+  "maxval": 2,
+  "texts": {
+    "cast": { "you": "You put a shine on.", "target": "", "room": "%s puts a shine on." },
+    "starts": "You shine.",
+    "look": "%s's been polished.",
+    "ends": "The shine goes off."
+  },
+  "abilities": [
+    { "name": "Dodge" }
+  ]
+}

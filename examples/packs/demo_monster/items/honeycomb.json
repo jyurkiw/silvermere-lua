@@ -1,0 +1,8 @@
+{
+  "id": "honeycomb",
+  "like": 486,
+  "name": "dripping honeycomb",
+  "desc": ["A slab of dark comb, heavier than it looks.", "It's dripping on your boots."],
+  "weight": 20,
+  "cost": 0
+}

@@ -208,6 +208,14 @@ pub struct ItemDef {
     pub dr: Option<i16>,
     pub classes: Option<Vec<i64>>,
     pub abilities: Vec<(Ability, i16)>,
+    /// Messages: a weapon's words for a hit and a miss, and the lines as it's used up.
+    pub hitmsg: Option<i32>,
+    pub missmsg: Option<i32>,
+    pub destroymsg: Option<i32>,
+    /// The text block LOOK shows after the description.
+    pub textnum: Option<i32>,
+    /// What a lore spell shows, up to 3 lines.
+    pub hiddesc: Option<Vec<String>>,
 }
 
 /// `sm.define.shop`.
@@ -1464,6 +1472,11 @@ impl Collector {
             dr: opt(t, w, "dr")?,
             classes,
             abilities: abilities(t, w, silvermere_types::NITEMABILS)?,
+            hitmsg: self.reference(t, w, "hitmsg", Kind::Message)?,
+            missmsg: self.reference(t, w, "missmsg", Kind::Message)?,
+            destroymsg: self.reference(t, w, "destroymsg", Kind::Message)?,
+            textnum: self.reference(t, w, "textnum", Kind::Text)?,
+            hiddesc: text_lines(t, w, "hiddesc", 3)?,
             target,
         };
         if let (Some(lo), Some(hi)) = (def.mindmg, def.maxdmg)
@@ -3084,6 +3097,21 @@ impl Definitions {
             }
             set!(mindmg => mindmg, maxdmg => maxdmg, speed => speed, accuracy => accuracy,
                  strreq => strreq, weight => weight, limit => limit, ac => ac, dr => dr);
+            for (given, field) in [
+                (i.hitmsg, &mut rec.hitmsg),
+                (i.missmsg, &mut rec.missmsg),
+                (i.destroymsg, &mut rec.destroymsg),
+            ] {
+                if let Some(n) = given {
+                    *field = MessageNo(n);
+                }
+            }
+            if let Some(n) = i.textnum {
+                rec.textnum = TextBlockNo(n);
+            }
+            if let Some(lines) = &i.hiddesc {
+                rec.hiddesc = std::array::from_fn(|k| lines.get(k).cloned().unwrap_or_default());
+            }
             if let Some(list) = &i.classes {
                 for (k, slot) in rec.classes.iter_mut().enumerate() {
                     *slot = ClassNo(list.get(k).map_or(0, |&c| c as u16));

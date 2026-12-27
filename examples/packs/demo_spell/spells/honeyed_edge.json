@@ -1,0 +1,42 @@
+{
+  "id": "honeyed_edge",
+  "notes": [
+    "The spell itself is data. What it does to a blow is two blocks in honey.lua, each run only for this spell.",
+    "The Dodge is of nothing: the game keeps no spell on a player that has no ability."
+  ],
+  "like": 129,
+  "name": "honeyed edge",
+  "short": "hney",
+  "desc": "Coats your weapon in honey. Bees take an interest in whatever it hits.",
+  "magic": "Druid-1",
+  "level": 2,
+  "mana": 4,
+  "duration": 40,
+  "minval": 0,
+  "maxval": 0,
+  "texts": {
+    "cast": {
+      "you": "You cast %s.",
+      "target": "%s casts %s on you, and it runs.",
+      "room": "%s casts %s, and something drips."
+    },
+    "starts": "Your weapon is coated in honey.",
+    "look": "%s has honey up to the elbow.",
+    "ends": "The last of the honey drips off your weapon."
+  },
+  "abilities": [
+    { "name": "Dodge" }
+  ],
+  "on": {
+    "cast_done": {
+      "lua": "honey.poured",
+      "notes": "Tells the caster how it went.",
+      "texts": { "coated": "Honey runs down to the point and stays there." }
+    },
+    "struck": {
+      "lua": "honey.stuck",
+      "notes": "One blow in four brings a bee, which stings for a few more.",
+      "texts": { "stung": "A bee arrives for the honey and stings %s for %d!" }
+    }
+  }
+}

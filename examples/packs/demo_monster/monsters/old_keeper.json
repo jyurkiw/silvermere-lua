@@ -1,0 +1,69 @@
+{
+  "id": "old_keeper",
+  "notes": [
+    "He talks, and he pays for honeycombs.",
+    "The talk is data. The paying isn't: it looks in the player's pack, so it's a block, and only its line is here."
+  ],
+  "name": "old beekeeper",
+  "desc": "He has a veil pushed up on his hat and no gloves. He's stung all over and doesn't seem to have noticed.",
+  "gender": "he",
+  "alignment": "lawful good",
+  "montype": "NPC",
+  "level": 20,
+  "maxhp": 300,
+  "ac": 30,
+  "dr": 4,
+  "charmlvl": 999,
+  "attacks": [
+    {
+      "name": "smoker",
+      "texts": {
+        "hit": {
+          "you": "%s bonks you with his smoker for %d damage!",
+          "room": "%s bonks %s with his smoker for %s damage!"
+        },
+        "armour": {
+          "you": "%s bonks your armour, and it rings.",
+          "room": "%s%s bonks %s on the armour, and it rings."
+        },
+        "dodge": {
+          "you": "%s swings his smoker, but you duck!",
+          "room": "%s swings his smoker at %s%s, who ducks!"
+        },
+        "miss": {
+          "you": "%s swings his smoker at a bee behind you.",
+          "room": "%s swings his smoker at a bee behind %s%s."
+        }
+      },
+      "pct": 100,
+      "accuracy": 60,
+      "min": 4,
+      "max": 9,
+      "energy": 500,
+      "hitspell": {
+        "lua": "keeper.BEES_IN_IT",
+        "notes": "Which of the game's bee stings it is, looked up by name."
+      }
+    }
+  ],
+  "arrive": "From %s, %s wanders in, trailing smoke.",
+  "death": "The old beekeeper sits down, and the bees go quiet.",
+  "greeting": "\"Mind the third step,\" says the old beekeeper. \"It's bees.\"",
+  "answers": [
+    {
+      "keyword": "BEES",
+      "text": "\"They've got big,\" he says. \"I said to them, you've got big.\""
+    },
+    {
+      "keyword": "HONEY",
+      "text": "\"Bring me a comb and I'll see you right,\" he says, and looks at your pack.",
+      "run": {
+        "lua": "keeper.buy",
+        "notes": "Takes a honeycomb, if they have one.",
+        "texts": {
+          "paid": "He takes a honeycomb out of your pack and puts %d gold in its place. It's very quick."
+        }
+      }
+    }
+  ]
+}

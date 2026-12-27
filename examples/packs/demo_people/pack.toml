@@ -1,0 +1,4 @@
+name = "demo_people"
+version = "0.1.0"
+description = "A race, a class with its help, and a trainer who decides whom to teach"
+requires = ">=1"

@@ -1,0 +1,323 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Either",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Event"
+    },
+    {
+      "$ref": "#/$defs/Stub"
+    }
+  ],
+  "$defs": {
+    "Event": {
+      "description": "Something that happens on its own, in stages: `events/<id>.json`. Needs the `events` pack.",
+      "type": "object",
+      "properties": {
+        "finish": {
+          "description": "As it's over: called with `ev` and how, `won`, `lost`, `time` or `stopped`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "first": {
+          "description": "The stage it begins in.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Its name, and the file's.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "The most long ticks (30 seconds) it lasts.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "monsters": {
+          "description": "The most monsters it has out at once.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "name": {
+          "type": "string"
+        },
+        "not_during": {
+          "description": "Events it doesn't start during.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "not_with": {
+          "description": "Events that can't go on beside it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "description": "Notes for whoever edits this file. The game doesn't read them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resume": {
+          "description": "As it goes on after a restart.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Stage"
+          }
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "limit",
+        "first",
+        "stages"
+      ]
+    },
+    "Logic": {
+      "description": "Something written in Lua because it isn't just data: a function that decides or does\nsomething, or a value that's worked out.",
+      "type": "object",
+      "properties": {
+        "lua": {
+          "description": "The Lua file and the name in what it returns: `bees.sting` is `sting` of `bees.lua`, and\n`fights.queen.enter` is `enter` of `fights/queen.lua`. `commons:bees.sting` is another pack's.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Why it's in Lua, or what it does, for whoever reads the JSON. The game doesn't.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "texts": {
+          "description": "The lines it says, by names of your own. The function is called with these first, as a\ntable, and then with what it's always called with. A `%s` or `%d` is for the Lua to fill.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lua"
+      ]
+    },
+    "Stage": {
+      "description": "A stage of an event. Its blocks are called with `ev`.",
+      "type": "object",
+      "properties": {
+        "enter": {
+          "description": "As it begins.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "leave": {
+          "description": "As it ends.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "no_limit": {
+          "description": "Whether the event's `limit` waits while it's in this stage.",
+          "type": "boolean"
+        },
+        "notes": {
+          "description": "What happens in it, for whoever edits this file.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tick": {
+          "description": "Each long tick, 30 seconds.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ticks": {
+          "description": "Long ticks until it goes on to `next` by itself.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "Stub": {
+      "description": "A record written in Lua, because it's more than data. It can stand in any of the folders: the\npack still says it has the record, where it is, and why it isn't in JSON.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Its name in the pack, and the file's.",
+          "type": "string"
+        },
+        "lua": {
+          "description": "The Lua file that makes it: `fights.queen` is `fights/queen.lua`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What to call it in lists.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Why it's in Lua, for whoever finds this file.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lua",
+        "notes"
+      ]
+    },
+    "Text": {
+      "description": "A text: one string, or a list of lines to keep as they are.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "When": {
+      "description": "When an event starts. `every` or `chance`, or neither for one that a script starts.",
+      "type": "object",
+      "properties": {
+        "chance": {
+          "description": "The chance it starts at each long tick, in percent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "every": {
+          "description": "The least and most minutes between one and the next.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "first": {
+          "description": "The least and most minutes from the server's start to the first.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "from": {
+          "description": "What `every` counts from: `end` (when left out) or `start`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "players": {
+          "description": "How many players must be on.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "id": "bee_stinger",
+  "notes": "What a hive guard leaves behind. Made like the stock dagger, so whoever may use a dagger may use this.",
+  "like": 68,
+  "name": "bee stinger",
+  "desc": "A black barb as long as your hand, and still sticky. It's best held by the blunt end.",
+  "more": ["Somebody has scratched a word along it, very small:", "", "      OUTWARDS"],
+  "lore": ["It was given up, not taken.", "It would like to go back."],
+  "texts": {
+    "hit": {
+      "you": "jab|prick|sting",
+      "target": "jabs|pricks|stings",
+      "room": "jabs|pricks|stings"
+    },
+    "miss": { "you": "jab at", "target": "jabs at", "room": "jabs at" }
+  },
+  "weight": 5,
+  "cost": 40,
+  "currency": "Gold",
+  "mindmg": 2,
+  "maxdmg": 7,
+  "speed": 950,
+  "accuracy": 4,
+  "abilities": [
+    { "name": "MinLevel", "value": 3 }
+  ]
+}

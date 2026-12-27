@@ -44,6 +44,8 @@ pub fn kept(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let upper = name.to_ascii_uppercase();
     name.ends_with(".lua")
+        // records in JSON (items/, monsters/)
+        || silvermere_script::content::Kind::inside(path).is_some()
         // the pack's tables (docs/pack-tables.md): migrations/<database>/NNNN_name.sql
         || (path.starts_with("migrations/") && name.ends_with(".sql"))
         || name == "pack.toml"

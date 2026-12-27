@@ -16,6 +16,7 @@ workspace = true
 mlua.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+silvermere-content.workspace = true
 silvermere-rules.workspace = true
 silvermere-types.workspace = true
 thiserror.workspace = true

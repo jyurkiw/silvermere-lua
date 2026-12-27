@@ -1,0 +1,86 @@
+{
+  "id": "hollow_oak",
+  "notes": [
+    "Under the Town Gates (1/1), down a hole between the roots.",
+    "The way it looks is all here. What the sticky rooms do is sticky.lua."
+  ],
+  "name": "The Hollow Oak",
+  "rows": ["R-S", "|", "c-c-c", "|X  |", "c-c T", "  |", "  Q"],
+  "legend": {
+    "Q": {
+      "id": "nursery",
+      "name": "The Nursery",
+      "desc": "It is very warm and very quiet, and the floor shines. You could lose a shoe in here.",
+      "npc": "demo_monster:hive_sergeant",
+      "on": {
+        "before_enter": {
+          "lua": "sticky.wade_in",
+          "notes": "Turns away anybody with a honeycomb in their pack.",
+          "texts": {
+            "smelt": "You've honeycomb in your pack, and they can smell it. The way in closes up with bees."
+          }
+        },
+        "tick": {
+          "lua": "sticky.drip",
+          "notes": "Picks one of three lines, now and then.",
+          "texts": {
+            "drips": [
+              "Honey drips on your hat.",
+              "Something the size of a cat walks along the ceiling.",
+              "The humming stops. It starts again."
+            ]
+          }
+        }
+      }
+    },
+    "R": {
+      "id": "roots",
+      "name": "Between the Roots",
+      "desc": "A hole goes down between the roots of an oak that the town has forgotten it has. The earth is warm, and it hums. Somebody has put up a handrail.",
+      "npc": "demo_monster:old_keeper"
+    },
+    "S": {
+      "id": "stall",
+      "name": "The Honey Stall",
+      "desc": "A plank on two buckets, with jars on it. There's nobody here, and a sign that says THEY'RE COUNTING.",
+      "shop": "honey_stall"
+    },
+    "T": {
+      "id": "school",
+      "name": "The Beekeepers' School",
+      "desc": "Six stools face a hive. It seems to be the hive that does the teaching.",
+      "peaceful": "Six stools turn round to look at you. You put it away.",
+      "trainer": "demo_people:oak_school"
+    },
+    "c": {
+      "name": "In the Comb",
+      "texts": [
+        "Cells go up on both sides, taller than you are, and most of them are full. Something behind the wax turns over in its sleep.",
+        "The floor is comb, and gives a little. There's a path worn in it, a bee and a half wide.",
+        "Honey has run down here and set. A boot is standing in it, on its own."
+      ],
+      "light": 1,
+      "lair": { "monster": "demo_monster:hive_guard", "most": 2 }
+    }
+  },
+  "join": [
+    { "map": 1, "room": 1, "dir": "down", "to": "roots" }
+  ],
+  "links": [
+    {
+      "from": "stall",
+      "dir": "down",
+      "to": "school",
+      "texts": {
+        "you": "You sit down on a run of set honey, and go.",
+        "leaves": "%s sits down on a run of set honey, and goes.",
+        "arrives": "%s comes down the honey on the seat of their trousers."
+      },
+      "back": {
+        "you": "You climb the honey, one boot at a time.",
+        "leaves": "%s climbs the honey, one boot at a time.",
+        "arrives": "%s climbs up out of the floor, sticking slightly."
+      }
+    }
+  ]
+}

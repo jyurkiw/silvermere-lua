@@ -1,0 +1,76 @@
+{
+  "json.schemas": [
+    {
+      "fileMatch": [
+        "packs/*/races/**/*.json"
+      ],
+      "url": "./schemas/races.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/classes/**/*.json"
+      ],
+      "url": "./schemas/classes.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/spells/**/*.json"
+      ],
+      "url": "./schemas/spells.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/items/**/*.json"
+      ],
+      "url": "./schemas/items.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/monsters/**/*.json"
+      ],
+      "url": "./schemas/monsters.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/shops/**/*.json"
+      ],
+      "url": "./schemas/shops.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/trainers/**/*.json"
+      ],
+      "url": "./schemas/trainers.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/areas/**/*.json"
+      ],
+      "url": "./schemas/areas.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/quests/**/*.json"
+      ],
+      "url": "./schemas/quests.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/events/**/*.json"
+      ],
+      "url": "./schemas/events.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/help/**/*.json"
+      ],
+      "url": "./schemas/help.schema.json"
+    },
+    {
+      "fileMatch": [
+        "packs/*/scripts/**/*.json"
+      ],
+      "url": "./schemas/scripts.schema.json"
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "id": "bee_counter",
+  "name": "bee counter",
+  "desc": "She has a slate, a piece of chalk, and a look of having lost her place.",
+  "gender": "she",
+  "alignment": "lawful good",
+  "montype": "NPC",
+  "level": 20,
+  "maxhp": 200,
+  "charmlvl": 999,
+  "attacks": [
+    {
+      "name": "slate",
+      "texts": {
+        "hit": {
+          "you": "%s raps you with her slate for %d damage, and counts it!",
+          "room": "%s raps %s with her slate for %s damage, and counts it!"
+        },
+        "armour": {
+          "you": "%s raps your armour with her slate. \"None,\" she says.",
+          "room": "%s%s raps %s on the armour with her slate. \"None,\" she says."
+        },
+        "dodge": {
+          "you": "%s swings her slate, but you lean back!",
+          "room": "%s swings her slate at %s%s, who leans back!"
+        },
+        "miss": {
+          "you": "%s swings her slate, and loses her place.",
+          "room": "%s swings her slate at %s%s, and loses her place."
+        }
+      },
+      "pct": 100,
+      "accuracy": 50,
+      "min": 2,
+      "max": 5,
+      "energy": 600
+    }
+  ],
+  "arrive": "From %s, %s comes in, moving her lips.",
+  "death": "The bee counter puts down her chalk. It was four hundred and twelve.",
+  "greeting": "\"Don't,\" says the bee counter. \"Four hundred and six. Four hundred and... no.\"",
+  "answers": [
+    {
+      "keyword": "BEES",
+      "text": "She looks at her slate.",
+      "run": {
+        "lua": "giver.ask",
+        "notes": "Gives the quest, or pays for it: it depends how far they are.",
+        "texts": {
+          "again": "\"It still comes out even,\" she says. \"Don't touch anything.\"",
+          "given": "\"Five too many,\" she says. \"Any five.\"",
+          "not_yet": "\"I'm still counting,\" she says.",
+          "paid": "\"Now it comes out even,\" she says, and rubs something off the slate."
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "drone",
+  "notes": "A monster's spell: `Mon-0` keeps it out of every player's book.",
+  "like": 30,
+  "name": "drone",
+  "desc": "One low note, for as long as it takes.",
+  "magic": "Mon-0",
+  "minval": 2,
+  "maxval": 6,
+  "texts": {
+    "cast": {
+      "you": "You %s at %s for %d damage!",
+      "target": "%s starts to %s, and your teeth hurt for %d damage!",
+      "room": "%s starts to %s at %s for %s damage!"
+    }
+  }
+}

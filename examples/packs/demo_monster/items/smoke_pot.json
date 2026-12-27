@@ -1,0 +1,15 @@
+{
+  "id": "smoke_pot",
+  "like": 175,
+  "name": "smoke pot",
+  "desc": "A tin pot with a spout and a small bellows. It's lit, and doesn't mean to go out.",
+  "texts": {
+    "used_up": {
+      "you": "The %s coughs twice and goes out for good.",
+      "room": "%s's %s coughs twice and goes out for good."
+    }
+  },
+  "weight": 20,
+  "cost": 2,
+  "currency": "Silver"
+}

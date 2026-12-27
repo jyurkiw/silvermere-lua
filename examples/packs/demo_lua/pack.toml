@@ -1,0 +1,5 @@
+name = "demo_lua"
+version = "0.1.0"
+description = "Records written in Lua, which the pack still lists as JSON, saying why"
+requires = ">=1"
+depends = ["demo_monster"]

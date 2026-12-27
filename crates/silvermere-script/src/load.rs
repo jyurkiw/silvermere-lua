@@ -2,12 +2,14 @@
 //!
 //! Every `*.lua` file under the directory (dot files and dot directories skipped) runs once,
 //! in order of its path (a pack's files after the packs it depends on: [`script_files`]),
-//! each under the load budget. A file can pull another in first with
+//! each under the load budget. A pack's records may also be JSON files, `items/<id>.json` and
+//! the like ([`silvermere_content`]): those run first, as the definitions they stand for. A file can pull another in first with
 //! `sm.require("classes.common")` (dots for slashes, no extension); it runs once and
 //! `sm.require` returns what it returned (or `true`), the same value every later time. A
 //! file that fails is reported and the rest still run, so `scripts check` lists every
 //! problem at once.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use mlua::chunk::ChunkMode;
@@ -50,7 +52,7 @@ pub struct DirError {
     pub source: std::io::Error,
 }
 
-/// The `*.lua` files under `dir`, in load order, as relative paths with `/` separators:
+/// The `*.lua` files under `dir`, and the packs' records in JSON, in load order, as relative paths with `/` separators:
 /// by path, except that the packs' files run pack by pack in the packs' load order
 /// ([`crate::read_packs`]), so a pack runs after the packs it depends on. Loose scripts keep
 /// their places. Packs that can't be read stay in path order; the start refuses them anyway.
@@ -78,8 +80,13 @@ fn in_pack_order(files: &mut [String], packs: &[&str]) {
         .filter(|&i| rank(&files[i]).is_some())
         .collect();
     let mut pack_files: Vec<String> = slots.iter().map(|&i| files[i].clone()).collect();
-    // stable: a pack's files keep their path order
-    pack_files.sort_by_key(|f| rank(f));
+    // stable: a pack's files keep their path order, its records in JSON before its Lua
+    pack_files.sort_by_key(|f| {
+        (
+            rank(f),
+            silvermere_content::Kind::of(f).map_or(u8::MAX, |k| k as u8),
+        )
+    });
     for (slot, f) in slots.into_iter().zip(pack_files) {
         files[slot] = f;
     }
@@ -96,13 +103,16 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
         let path = entry.path();
         if entry.file_type()?.is_dir() {
             walk(root, &path, out)?;
-        } else if name.ends_with(".lua") {
+        } else {
             let rel = path.strip_prefix(root).unwrap_or(&path);
             let parts: Vec<String> = rel
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect();
-            out.push(parts.join("/"));
+            let rel = parts.join("/");
+            if rel.ends_with(".lua") || silvermere_content::Kind::of(&rel).is_some() {
+                out.push(rel);
+            }
         }
     }
     Ok(())
@@ -191,6 +201,12 @@ pub fn load_sources(
         }
         match vm.call::<Value>(&runner, path.as_str(), vm.budget(Tier::Load), rng) {
             Ok(_) => loaded.files.push(path.clone()),
+            // where in the loader a record's file was refused is no help to its author
+            Err(ScriptError::Lua(text)) if path.ends_with(".json") => {
+                let text = text.split("\nstack traceback:").next().unwrap_or_default();
+                let text = text.trim_start_matches("runtime error: ").to_owned();
+                errors.0.push((path.clone(), ScriptError::Lua(text)));
+            }
             Err(e) => errors.0.push((path.clone(), e)),
         }
     }
@@ -209,7 +225,11 @@ fn install_require(vm: &Vm, sources: &[(String, String)]) -> mlua::Result<Functi
     for (path, text) in sources {
         src.raw_set(path.as_str(), text.as_str())?;
     }
-    let compile = lua.create_function(|lua, (path, text): (String, String)| {
+    let paths: BTreeSet<String> = sources.iter().map(|(p, _)| p.clone()).collect();
+    let compile = lua.create_function(move |lua, (path, text): (String, String)| {
+        if silvermere_content::Kind::of(&path).is_some() {
+            return records(lua, &path, &text, &paths);
+        }
         lua.load(text)
             .set_name(format!("@{path}"))
             .set_mode(ChunkMode::Text)
@@ -243,6 +263,12 @@ fn install_require(vm: &Vm, sources: &[(String, String)]) -> mlua::Result<Functi
                local ok, r = pcall(function() return compile(path, text)() end)
                sm.__file = prev
                loading[path] = nil
+               if not ok and path:sub(-5) == '.json' then
+                 -- its line numbers would be the loader's, not the file's
+                 r = tostring(r):gsub('\\nstack traceback:.*', ''):gsub('^runtime error: ', '')
+                 local at = path .. ':'
+                 if r:sub(1, #at) == at then r = r:sub(#at + 1):gsub('^%d+: ', '') end
+               end
                if not ok then
                  failed[path] = tostring(r)
                  error(r, 0)
@@ -263,6 +289,72 @@ fn install_require(vm: &Vm, sources: &[(String, String)]) -> mlua::Result<Functi
         .call((src, compile))?;
     sm.raw_set("require", require)?;
     Ok(run)
+}
+
+/// A pack's record in JSON as a function that defines it, in the file's own name, so its
+/// records are its pack's as a Lua file's are.
+fn records(
+    lua: &mlua::Lua,
+    path: &str,
+    text: &str,
+    paths: &BTreeSet<String>,
+) -> mlua::Result<Function> {
+    let pack = crate::pack::pack_of(path).unwrap_or_default();
+    let list = lua.create_table()?;
+    for d in silvermere_content::expand(path, text).map_err(mlua::Error::runtime)? {
+        let mut fields = d.fields;
+        find_lua(&mut fields, pack, paths).map_err(mlua::Error::runtime)?;
+        for (what, library) in [
+            ("event", "events/events"),
+            ("quest", "quest_tracker/tracker"),
+        ] {
+            if d.what == what && !paths.contains(&format!("packs/{library}.lua")) {
+                let needs = library.split('/').next().unwrap_or_default();
+                return Err(mlua::Error::runtime(format!(
+                    "needs the pack `{needs}`: add it to `depends` in pack.toml"
+                )));
+            }
+        }
+        let e = lua.create_table()?;
+        e.raw_set("what", d.what)?;
+        e.raw_set("fields", crate::saved::json_to_lua(lua, &fields)?)?;
+        list.raw_push(e)?;
+    }
+    lua.load(include_str!("records.lua"))
+        .set_name(format!("@{path}"))
+        .call((list, pack))
+}
+
+/// Turns the text of each `{"$lua": "bees.sting"}` into the script it names and the names after
+/// it: the longest part that is a script is the script.
+fn find_lua(v: &mut serde_json::Value, pack: &str, paths: &BTreeSet<String>) -> Result<(), String> {
+    use serde_json::{Value, json};
+    match v {
+        Value::Array(l) => l.iter_mut().try_for_each(|x| find_lua(x, pack, paths)),
+        Value::Object(m) => {
+            if let Some(Value::String(text)) = m.get("$lua") {
+                let (pack, rest) = text.split_once(':').unwrap_or((pack, text));
+                let words: Vec<&str> = rest.split('.').collect();
+                let Some(n) = (1..=words.len()).rev().find(|&n| {
+                    paths.contains(&format!("packs/{pack}/{}.lua", words[..n].join("/")))
+                }) else {
+                    return Err(format!(
+                        "\"lua\": \"{text}\": the pack `{pack}` has no {}.lua",
+                        words[..words.len().max(2) - 1].join("/")
+                    ));
+                };
+                let from = json!({
+                    "text": text,
+                    "file": format!("packs.{pack}.{}", words[..n].join(".")),
+                    "fields": words[n..],
+                });
+                m.insert("$lua".into(), from);
+                return Ok(());
+            }
+            m.values_mut().try_for_each(|x| find_lua(x, pack, paths))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Each pack's `[settings]`, by pack name, from the manifests among the sources.

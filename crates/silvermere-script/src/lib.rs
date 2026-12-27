@@ -31,3 +31,4 @@ pub use vm::{Budget, Budgets, Host, Limits, Outcome, RngHost, Tier, Vm};
 
 /// Re-exported so callers build values and functions without naming the `mlua` version.
 pub use mlua;
+pub use silvermere_content as content;

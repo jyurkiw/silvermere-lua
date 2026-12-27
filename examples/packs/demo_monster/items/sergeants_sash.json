@@ -1,0 +1,12 @@
+{
+  "id": "sergeants_sash",
+  "notes": "What the hive sergeant wears. A monster has the abilities of its `wornitem`, and never drops it.",
+  "like": 486,
+  "name": "sergeant's sash",
+  "desc": "A strip of yellow cloth, or black, depending on where you start.",
+  "weight": 5,
+  "cost": 0,
+  "abilities": [
+    { "name": "Dodge", "value": 3 }
+  ]
+}

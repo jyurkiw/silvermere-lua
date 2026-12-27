@@ -1,0 +1,15 @@
+{
+  "id": "stings",
+  "name": "Too Many Bees",
+  "description": "The beekeeper by the oak has more bees than he has hive. He wants five fewer.",
+  "objectives": [
+    {
+      "id": "bees",
+      "kind": "kill",
+      "count": 5,
+      "monsters": ["demo_monster:hive_guard"],
+      "where": { "map": "demo_zone:hollow_oak" },
+      "text": "Bees talked to, firmly"
+    }
+  ]
+}
