@@ -53,8 +53,12 @@ function other.event(def) sm.require('packs.events.events').define(def) end
 function other.quest(def) sm.require('packs.quest_tracker.tracker').for_pack(pack).define(def) end
 
 -- what lives in a room, and its own commands: a library's to run, once the room is made
-for _, what in ipairs{ 'arena', 'den', 'room_commands' } do
-  other[what] = function(def) sm.require('packs.commons.areas')[what](def) end
+for _, what in ipairs{ 'arena', 'den', 'lair', 'room_commands' } do
+  other[what] = function(def)
+    local make = sm.require('packs.commons.areas')[what]
+    if not make then error(('this `commons` is too old for `%s`: update it'):format(what), 0) end
+    make(def)
+  end
 end
 
 function other.hook(h)

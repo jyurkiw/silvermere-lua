@@ -54,7 +54,7 @@ The server won't start if the file or the name isn't there. These are the blocks
 | a spell's `on` | `cast_done`, `struck`: called for this spell only |
 | a room's `on`, in an area's `legend`, `kinds` or `rooms` | `before_enter`, `after_enter`, `before_exit`, `after_exit`, `tick`, `before_spawn` |
 | a way out's `on`, in an area's `rooms` | `before_search`, `found`, `before_pass`, `after_pass` |
-| an area's den | `when`: whether anybody's in it now |
+| an area's den, a lair with a budget | `when`: whether anybody's in it now |
 | an event's stage | `enter`, `tick`, `leave` |
 | an event | `finish`, `resume` |
 | a trainer | `refuse` |
@@ -166,11 +166,35 @@ A road, or anything too big or too crooked to draw, is a list instead. An area m
 - **`ways`** ends the description with the room's ways out, in the order of its `exits`. Hidden ways and those with
   words aren't in it.
 - **`stock`** is one of the game's own rooms, changed: only what's given is different.
-- **Who's there** is one of four. `lair` is one monster that comes back. `spawn` is whoever the game picks by level.
+- **Who's there** is one of four. `lair` is one monster that comes back, or, with a `budget`, a lair that grows with the
+  characters who walk in (below). `spawn` is whoever the game picks by level.
   `den` is a mixed company from the area's `dens`, and `arena` is a crowd that grows with the players in it.
 - **`commands`** are words that work in that room only, like READ MAP or JUMP EAST.
 
 `den`, `arena` and `commands` need the pack `commons`, 0.9.0 or later.
+
+### A lair with a budget
+
+```json
+"lair": {
+  "monsters": ["goat", { "monster": "billy_goat", "weight": 2, "most": 1 }],
+  "budget": 120,
+  "min": 1,
+  "most": 2,
+  "cooldown": 5,
+  "window": 9,
+  "auto": 35
+}
+```
+
+Each character who walks in brings one or two of them, once. Each takes its cost from the budget, worked out from its hit
+points, armour and attacks, or given as `cost`. Nine seconds after the first, what's left of the budget is gone. Five minutes
+after the first, it all starts again, and 35 times in 100 it fills around anybody still there. Only `budget` and `monsters`
+are needed.
+
+- Rooms that share one name it: `"lair": "goats"`, from the area's `lairs`. Each has a budget of its own.
+- `band` in place of `monsters` is a type and two `genindex`: `{ "group": "Group13", "levels": [2000, 2002] }`.
+- It needs `commons` 0.10.0 or later, whose README has every field.
 
 ## Editing by hand
 

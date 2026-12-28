@@ -11,7 +11,7 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 
-use crate::kinds::{Area, Direction, Place, Room, WayTexts, blocks};
+use crate::kinds::{Area, Direction, Place, PlainLair, Room, WayTexts, blocks};
 use crate::records::{Define, MonsterType, fields, message, text};
 use crate::refs::{Logic, Ref, Text, check_line};
 
@@ -281,6 +281,158 @@ pub struct Den {
     pub when: Option<Logic>,
 }
 
+/// A monster of a lair with a budget.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Drawn {
+    pub monster: Ref,
+    /// How often it's drawn against the others: 1 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<i64>,
+    /// What one takes from the budget, in place of what's worked out from its record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<i64>,
+    /// The most of them the lair has at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<i64>,
+}
+
+/// A monster of a lair with a budget: its name alone, or with more about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum LairMonster {
+    One(Ref),
+    Drawn(Drawn),
+}
+
+impl<'de> Deserialize<'de> for LairMonster {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            v @ Value::Object(_) => serde_json::from_value(v).map(LairMonster::Drawn),
+            v => serde_json::from_value(v).map(LairMonster::One),
+        }
+        .map_err(D::Error::custom)
+    }
+}
+
+/// The game's own way of naming monsters: a type, and the least and most `genindex`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Band {
+    pub group: MonsterType,
+    pub levels: [i64; 2],
+}
+
+/// How long a lair may add monsters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Window {
+    /// Seconds from the first that came.
+    Seconds(i64),
+    /// `false`: until the cooldown is over.
+    Open(bool),
+}
+
+/// A lair that grows with the characters who walk in. Each of them brings `min` to `most` monsters, once,
+/// until the budget is spent: a harder monster takes more of it. When the cooldown is over, all of that
+/// starts again. Needs the pack `commons`, which has what's left out here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetLair {
+    /// What it draws from. Give these, or `band`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub monsters: Vec<LairMonster>,
+    /// What it draws from, by type and `genindex`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band: Option<Band>,
+    /// One of each of these comes before any other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub always: Vec<Ref>,
+    /// What all its monsters may cost together.
+    pub budget: i64,
+    /// The fewest that come for each character.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<i64>,
+    /// The most that come for each character.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<i64>,
+    /// Minutes from the first that came until the budget is whole again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooldown: Option<i64>,
+    /// Seconds from the first that came in which more characters bring more. `false`: until the cooldown is
+    /// over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<Window>,
+    /// How often it fills by itself around those still in it when a cooldown is over, in percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<i64>,
+    /// The most monsters at once, whatever the budget: 15 at most.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+    /// The type of monster that may wander in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<MonsterType>,
+    /// Numbers of the sum a monster's cost comes from, in place of the usual ones.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub formula: BTreeMap<String, serde_json::Number>,
+    /// Called with nothing: monsters come only when this answers `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<Logic>,
+}
+
+/// The monsters that live in a room: one with a `budget`, the name of one from the area's `lairs`, or the
+/// game's own sort.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Lair {
+    Named(String),
+    Budget(Box<BudgetLair>),
+    Plain(PlainLair),
+}
+
+impl<'de> Deserialize<'de> for Lair {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            Value::String(name) => Ok(Lair::Named(name)),
+            v if ["budget", "monsters", "band"]
+                .iter()
+                .any(|k| v.get(k).is_some()) =>
+            {
+                serde_json::from_value(v).map(|l| Lair::Budget(Box::new(l)))
+            }
+            v => serde_json::from_value(v).map(Lair::Plain),
+        }
+        .map_err(D::Error::custom)
+    }
+}
+
+impl BudgetLair {
+    /// What `commons` is told of it.
+    fn told(&self) -> Value {
+        let list: Vec<Value> = self
+            .monsters
+            .iter()
+            .map(|m| match m {
+                LairMonster::One(r) => json!({ "monster": r.value("monster") }),
+                LairMonster::Drawn(d) => given(json!({
+                    "monster": d.monster.value("monster"), "weight": d.weight, "cost": d.cost,
+                    "most": d.most,
+                })),
+            })
+            .collect();
+        json!({
+            "monsters": (!list.is_empty()).then_some(list),
+            "band": self.band.as_ref().map(|b| json!({
+                "group": b.group.number(), "minlevel": b.levels[0], "maxlevel": b.levels[1],
+            })),
+            "always": monsters(&self.always), "budget": self.budget, "min": self.min,
+            "most": self.most, "cooldown": self.cooldown, "window": self.window, "auto": self.auto,
+            "limit": self.limit, "formula": (!self.formula.is_empty()).then_some(&self.formula),
+            "when": self.when.as_ref().map(Logic::block),
+        })
+    }
+}
+
 /// A room a command may lead to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -386,7 +538,23 @@ fn residents(
             f.extend(more);
         }
     };
-    if let Some(l) = &p.lair {
+    let budget = match &p.lair {
+        Some(Lair::Budget(b)) => Some(&**b),
+        Some(Lair::Named(name)) => Some(
+            area.lairs
+                .get(name)
+                .ok_or_else(|| format!("the area's `lairs` have no `{name}`"))?,
+        ),
+        _ => None,
+    };
+    if let Some(b) = budget {
+        // the game itself makes nothing here
+        put(json!({
+            "mongroup": group(b.group), "minlevel": 0, "maxlevel": 0,
+            "maxmonsters": b.limit.unwrap_or(15),
+        }));
+    }
+    if let Some(Lair::Plain(l)) = &p.lair {
         put(json!({
             "room_type": "Lair", "mongroup": group(l.group).unwrap_or(1),
             "genmonster": l.monster.value("monster"), "maxmonsters": l.most,
@@ -407,6 +575,9 @@ fn residents(
         }
         after.push(Define { what, fields });
     };
+    if let Some(b) = budget {
+        tell("lair", b.told());
+    }
     if let Some(a) = &p.arena {
         put(json!({
             "mongroup": group(a.group), "minlevel": 0, "maxlevel": 0,

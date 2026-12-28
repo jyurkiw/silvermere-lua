@@ -724,6 +724,11 @@ A clause that returns `false` stops the line, as a failed check does.
   - A room the world doesn't have has nobody in it, and nothing spawns, casts or moves there.
 - **Records:**
   - `sm.item(n)`: `name`, `type`, `worn`, `weapon_type`, `armour_type`, `mindmg`, `maxdmg`, `speed`, `accuracy`, `ac`, `dr`, `strreq`, `weight`, `limit`, `cost`, and `has_tag(tag)`.
+  - `sm.monster_kind(n)`: a kind of monster, alive or not, or nil when there's none: `number`, `name`, `level`, `exp`, `maxhp`, `hpregen`, `energy`, `ac`, `dr`, `magicres`, `bsdefense`, `alignment`, `montype`, `group`, `grouprole`, `maxfollow`, `followpct`, `charmlvl`, `charmres`, `undead`, `maxalive`, `alive`, `regenhrs`, `genindex`, and two lists:
+    - `attacks`: `type` (`'normal'`, `'spell'`, `'rob'`), `pct` (each one's own), `energy`, `min`, `max`, and `accuracy` and `hitspell`, or `spell`, `chance` and `level`. A spell's `min` and `max` are the damage it does at that level, 0 for none.
+    - `spells`, cast between rounds: `spell`, `pct`, `level`, `min`, `max`.
+    - Any other field is an error.
+  - `sm.monster_pool(group, minlevel, maxlevel)`: the numbers of the kinds a room with those fields draws from, as the game's own spawning does (-1: any group, 0: no limit).
   - `sm.spell(n)`: `name`, `short`, `energy`, `mana`, `diff`, `level`, `type`, `target`, `element`, `damages`.
 - **State:**
   - `sm.saved(p)` is a table kept with the character across logoffs. Assigning a key saves it, and nil removes it. Keys are 1-64 characters, with no `:`.

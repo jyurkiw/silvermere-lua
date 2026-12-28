@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::records::{AbilityValue, Define, MonsterType, abilities, fields, message, put_ref};
 use crate::refs::{Logic, Ref, Text, check_line};
-use crate::rooms::{Arena, Den, Exits, RoomCommand, Spawn, WaysText, stock};
+use crate::rooms::{Arena, BudgetLair, Den, Exits, Lair, RoomCommand, Spawn, WaysText, stock};
 
 /// A record written in Lua, because it's more than data. It can stand in any of the folders: the
 /// pack still says it has the record, where it is, and why it isn't in JSON.
@@ -337,10 +337,10 @@ pub struct RoomLogic {
     pub before_spawn: Option<Logic>,
 }
 
-/// The monsters that live in a room.
+/// The game's own sort of lair: one monster, up to so many of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Lair {
+pub struct PlainLair {
     pub monster: Ref,
     /// The most of them at once.
     pub most: i64,
@@ -376,6 +376,7 @@ macro_rules! looks {
             pub texts: Vec<Text>,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub light: Option<i64>,
+            /// The monsters that live here.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub lair: Option<Lair>,
             /// What the game itself spawns here.
@@ -521,6 +522,9 @@ pub struct Area {
     /// room's name, and with the whole place, not one from `at`. Two rooms may be in one place.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub places: BTreeMap<String, Point>,
+    /// Lairs with a budget that rooms name in `lair`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lairs: BTreeMap<String, BudgetLair>,
     /// The lairs that rooms name in `den`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dens: BTreeMap<String, Den>,

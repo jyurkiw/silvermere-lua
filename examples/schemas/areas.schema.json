@@ -51,6 +51,13 @@
             "$ref": "#/$defs/Place"
           }
         },
+        "lairs": {
+          "description": "Lairs with a budget that rooms name in `lair`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/BudgetLair"
+          }
+        },
         "legend": {
           "description": "What each letter is.",
           "type": "object",
@@ -183,6 +190,149 @@
       "additionalProperties": false,
       "required": [
         "most"
+      ]
+    },
+    "Band": {
+      "description": "The game's own way of naming monsters: a type, and the least and most `genindex`.",
+      "type": "object",
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/MonsterType"
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "group",
+        "levels"
+      ]
+    },
+    "BudgetLair": {
+      "description": "A lair that grows with the characters who walk in. Each of them brings `min` to `most` monsters, once,\nuntil the budget is spent: a harder monster takes more of it. When the cooldown is over, all of that\nstarts again. Needs the pack `commons`, which has what's left out here.",
+      "type": "object",
+      "properties": {
+        "always": {
+          "description": "One of each of these comes before any other.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ref"
+          }
+        },
+        "auto": {
+          "description": "How often it fills by itself around those still in it when a cooldown is over, in percent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "band": {
+          "description": "What it draws from, by type and `genindex`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Band"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "budget": {
+          "description": "What all its monsters may cost together.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "cooldown": {
+          "description": "Minutes from the first that came until the budget is whole again.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "formula": {
+          "description": "Numbers of the sum a monster's cost comes from, in place of the usual ones.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "group": {
+          "description": "The type of monster that may wander in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonsterType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "description": "The most monsters at once, whatever the budget: 15 at most.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "min": {
+          "description": "The fewest that come for each character.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "monsters": {
+          "description": "What it draws from. Give these, or `band`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LairMonster"
+          }
+        },
+        "most": {
+          "description": "The most that come for each character.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "when": {
+          "description": "Called with nothing: monsters come only when this answers `true`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "window": {
+          "description": "Seconds from the first that came in which more characters bring more. `false`: until the cooldown is\nover.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Window"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "budget"
       ]
     },
     "Chance": {
@@ -354,6 +504,43 @@
         "down"
       ]
     },
+    "Drawn": {
+      "description": "A monster of a lair with a budget.",
+      "type": "object",
+      "properties": {
+        "cost": {
+          "description": "What one takes from the budget, in place of what's worked out from its record.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "monster": {
+          "$ref": "#/$defs/Ref"
+        },
+        "most": {
+          "description": "The most of them the lair has at once.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "weight": {
+          "description": "How often it's drawn against the others: 1 when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "monster"
+      ]
+    },
     "Exit": {
       "description": "Where a way out leads.",
       "anyOf": [
@@ -402,41 +589,28 @@
       ]
     },
     "Lair": {
-      "description": "The monsters that live in a room.",
-      "type": "object",
-      "properties": {
-        "delay": {
-          "description": "Minutes after a kill until the next.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
+      "description": "The monsters that live in a room: one with a `budget`, the name of one from the area's `lairs`, or the\ngame's own sort.",
+      "anyOf": [
+        {
+          "type": "string"
         },
-        "group": {
-          "description": "The type of monster that may wander in: `Wanderer` when left out.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/MonsterType"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        {
+          "$ref": "#/$defs/BudgetLair"
         },
-        "monster": {
+        {
+          "$ref": "#/$defs/PlainLair"
+        }
+      ]
+    },
+    "LairMonster": {
+      "description": "A monster of a lair with a budget: its name alone, or with more about it.",
+      "anyOf": [
+        {
           "$ref": "#/$defs/Ref"
         },
-        "most": {
-          "description": "The most of them at once.",
-          "type": "integer",
-          "format": "int64"
+        {
+          "$ref": "#/$defs/Drawn"
         }
-      },
-      "additionalProperties": false,
-      "required": [
-        "monster",
-        "most"
       ]
     },
     "Landing": {
@@ -639,6 +813,7 @@
           ]
         },
         "lair": {
+          "description": "The monsters that live here.",
           "anyOf": [
             {
               "$ref": "#/$defs/Lair"
@@ -757,6 +932,44 @@
         "name"
       ]
     },
+    "PlainLair": {
+      "description": "The game's own sort of lair: one monster, up to so many of it.",
+      "type": "object",
+      "properties": {
+        "delay": {
+          "description": "Minutes after a kill until the next.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "group": {
+          "description": "The type of monster that may wander in: `Wanderer` when left out.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonsterType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "monster": {
+          "$ref": "#/$defs/Ref"
+        },
+        "most": {
+          "description": "The most of them at once.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "monster",
+        "most"
+      ]
+    },
     "Ref": {
       "description": "Another record. A stock one is its number (`68`). A pack's is its name: `\"honeycomb\"` for\nthis pack's own, `\"commons:honeycomb\"` for another pack's. `{ \"lua\": \"venom.STING\" }` is one\nthat Lua works out.",
       "anyOf": [
@@ -851,6 +1064,7 @@
           ]
         },
         "lair": {
+          "description": "The monsters that live here.",
           "anyOf": [
             {
               "$ref": "#/$defs/Lair"
@@ -1339,6 +1553,20 @@
       "required": [
         "text",
         "verbs"
+      ]
+    },
+    "Window": {
+      "description": "How long a lair may add monsters.",
+      "anyOf": [
+        {
+          "description": "Seconds from the first that came.",
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "description": "`false`: until the cooldown is over.",
+          "type": "boolean"
+        }
       ]
     }
   }

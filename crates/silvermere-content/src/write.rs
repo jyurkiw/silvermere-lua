@@ -98,6 +98,9 @@ impl<'de> Deserialize<'de> for Tree {
             fn visit_u64<E>(self, n: u64) -> Result<Tree, E> {
                 Ok(Tree::Leaf(n.to_string()))
             }
+            fn visit_f64<E>(self, n: f64) -> Result<Tree, E> {
+                Ok(Tree::Leaf(serde_json::json!(n).to_string()))
+            }
             fn visit_str<E>(self, s: &str) -> Result<Tree, E> {
                 Ok(Tree::Leaf(quoted(s)))
             }

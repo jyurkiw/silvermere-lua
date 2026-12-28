@@ -368,6 +368,60 @@ fn what_lives_in_a_room_is_told_to_the_library() {
 }
 
 #[test]
+fn a_lair_with_a_budget_is_the_librarys() {
+    let commons = "return { lair = function(d) sm.define.text { id = 'lair', text = table.concat({
+        #d.monsters, d.monsters[1].monster, d.monsters[2].weight, d.monsters[2].cost, d.budget,
+        tostring(d.window), d.formula.damage, d.min or 'none', d.always[1] }, ' ') } end }";
+    let old = "return { den = function() end }";
+    let lair = r#"{ "monsters": [50, { "monster": 12, "weight": 3, "cost": 7 }], "always": [9],
+                    "budget": 90, "window": false, "formula": { "damage": 12.5 } }"#;
+    let room = |lair: &str| {
+        listed(&format!(
+            r#"{{ "id": "a", "at": [0, 0, 0], "kind": "road", "lair": {lair} }}"#
+        ))
+    };
+    let try_with = |commons: &str, text: &str| {
+        load(&[
+            (
+                "packs/commons/pack.toml",
+                "name = \"commons\"\nversion = \"1.0.0\"\nrequires = \">=1\"\n",
+            ),
+            ("packs/commons/areas.lua", commons),
+            (ROAD, text),
+        ])
+    };
+    let named = room("\"dogs\"").replacen(
+        "\"dens\"",
+        &format!("\"lairs\": {{ \"dogs\": {lair} }}, \"dens\""),
+        1,
+    );
+    for text in [room(lair), named] {
+        let d = try_with(commons, &text).unwrap();
+        let said = format!("{:?}", d.texts);
+        assert!(said.contains("2 50 3 7 90 false 12.5 none 9"), "{said}");
+        // the game makes nothing there itself, and it's in place of the kind's spawning
+        let made = format!("{:?}", d.rooms[0]);
+        assert!(made.contains("maxlevel: Some(0)"), "{made}");
+        assert!(made.contains("maxmonsters: Some(15)"), "{made}");
+        // and it's written as it was read
+        let file = File::read(Kind::Area, &text).unwrap();
+        assert_eq!(File::read(Kind::Area, &file.write()).unwrap(), file);
+    }
+    fails(&[(ROAD, &room(lair))], "needs the pack `commons`");
+    fails(&[(ROAD, &room("\"cats\""))], "`lairs` have no `cats`");
+    fails(
+        &[(ROAD, &room(r#"{ "monsters": [50] }"#))],
+        "missing field `budget`",
+    );
+    fails(
+        &[(ROAD, &room(r#"{ "budget": 5, "coldown": 5 }"#))],
+        "unknown field `coldown`",
+    );
+    let e = try_with(old, &room(lair)).unwrap_err();
+    assert!(e.to_string().contains("too old for `lair`"), "{e}");
+}
+
+#[test]
 fn a_listed_room_says_what_is_wrong_with_it() {
     for (room, wanted) in [
         (r#"{ "id": "a" }"#, "the room `a`: it has no `name`"),
