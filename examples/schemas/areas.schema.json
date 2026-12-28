@@ -11,7 +11,7 @@
   ],
   "$defs": {
     "Area": {
-      "description": "Part of a zone, drawn as text: `areas/<id>.json`. Rooms are at every other letter of every other\nrow. Between them `-`, `|`, `/`, `\\\\` and `X` are the ways.",
+      "description": "Part of a zone: `areas/<id>.json`. Its rooms are drawn as text, or listed in `rooms`. In a drawing\nthey're at every other letter of every other row. Between them `-`, `|`, `/`, `\\\\` and `X` are the\nways.",
       "type": "object",
       "properties": {
         "at": {
@@ -27,6 +27,13 @@
           "maxItems": 3,
           "minItems": 3
         },
+        "dens": {
+          "description": "The lairs that rooms name in `den`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Den"
+          }
+        },
         "id": {
           "description": "Its name in the pack, and the file's.",
           "type": "string"
@@ -35,6 +42,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Join"
+          }
+        },
+        "kinds": {
+          "description": "What rooms of `rooms` share, by a name of its own: a stretch of road, a cornfield.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Place"
           }
         },
         "legend": {
@@ -88,6 +102,13 @@
             "minItems": 3
           }
         },
+        "rooms": {
+          "description": "Rooms one by one, each with its place in the world and its ways out.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Room"
+          }
+        },
         "rows": {
           "description": "The drawing.",
           "type": "array",
@@ -98,9 +119,223 @@
       },
       "additionalProperties": false,
       "required": [
-        "id",
-        "rows",
-        "legend"
+        "id"
+      ]
+    },
+    "Arena": {
+      "description": "Monsters that are here whenever a player is: a shop's keeper, a gate's guards. Each round of combat it\nfills up from the list, until it holds one for each player, from `least` to `most`. Needs the\npack `commons`.",
+      "type": "object",
+      "properties": {
+        "always": {
+          "description": "One of each of these is here before any from `monsters`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ref"
+          }
+        },
+        "delay": {
+          "description": "Minutes after a kill until the next.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "group": {
+          "description": "The type of monster that may wander in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonsterType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "least": {
+          "description": "1 when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "monsters": {
+          "description": "What it draws from: those in `always` when left out.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Chance"
+          }
+        },
+        "most": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "per_round": {
+          "description": "The most that come in one round: 1 when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "most"
+      ]
+    },
+    "Chance": {
+      "description": "A monster of a list to draw from.",
+      "type": "object",
+      "properties": {
+        "monster": {
+          "$ref": "#/$defs/Ref"
+        },
+        "weight": {
+          "description": "How often it's drawn against the others: 1 when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "monster"
+      ]
+    },
+    "CommandWay": {
+      "description": "What a room's command does with the word after it.",
+      "type": "object",
+      "properties": {
+        "arrive": {
+          "description": "What the room they come to sees. `%s`: the player.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "damage": {
+          "description": "The least and most hit points it costs them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "land": {
+          "description": "What the player sees once they're there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "room": {
+          "description": "What the room sees. `%s`: the player.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "Where it takes them. Left out, it only tells them something.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Landing"
+          }
+        },
+        "you": {
+          "description": "What the player sees.",
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "you"
+      ]
+    },
+    "Den": {
+      "description": "A lair drawn anew each time: empty until a player walks in, and drawn again when all it held are\ndead and `delay` minutes have passed. Needs the pack `commons`.",
+      "type": "object",
+      "properties": {
+        "always": {
+          "description": "One of each of these is always in it, counted in `count`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ref"
+          }
+        },
+        "chance": {
+          "description": "How often it holds anything, in percent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "count": {
+          "description": "How many it holds, and how often against the others: `{ \"2\": 1, \"3\": 2 }` is 2, or twice as often 3.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "delay": {
+          "description": "Minutes after the last one's death until it may fill again.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "few": {
+          "description": "At most half of it, rounded up, are of these.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ref"
+          }
+        },
+        "group": {
+          "description": "The type of monster that may wander in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonsterType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "monsters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Chance"
+          }
+        },
+        "when": {
+          "description": "Called with nothing: it fills only when this answers `true`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "monsters",
+        "count"
       ]
     },
     "Direction": {
@@ -118,6 +353,24 @@
         "up",
         "down"
       ]
+    },
+    "Exit": {
+      "description": "Where a way out leads.",
+      "anyOf": [
+        {
+          "description": "A plain way: a room of the pack's by name, or one of the game's own as `1/47`.",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Way"
+        }
+      ]
+    },
+    "Exits": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Exit"
+      }
     },
     "Join": {
       "description": "A way in from a room of the game's own, and back.",
@@ -152,6 +405,25 @@
       "description": "The monsters that live in a room.",
       "type": "object",
       "properties": {
+        "delay": {
+          "description": "Minutes after a kill until the next.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "group": {
+          "description": "The type of monster that may wander in: `Wanderer` when left out.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonsterType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "monster": {
           "$ref": "#/$defs/Ref"
         },
@@ -165,6 +437,28 @@
       "required": [
         "monster",
         "most"
+      ]
+    },
+    "Landing": {
+      "description": "A room a command may lead to.",
+      "type": "object",
+      "properties": {
+        "room": {
+          "description": "A name of the pack's on this map, or a room of the game's own as `1/2377`.",
+          "type": "string"
+        },
+        "weight": {
+          "description": "How often against the others: 1 when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "room"
       ]
     },
     "Link": {
@@ -242,11 +536,92 @@
         "lua"
       ]
     },
+    "MonsterType": {
+      "description": "What the game does with a monster: a `Lair` monster stays home, a `Wanderer` spawns about.",
+      "type": "string",
+      "enum": [
+        "Lair",
+        "Wanderer",
+        "NPC",
+        "Living",
+        "Random",
+        "Guard",
+        "Group1",
+        "Group2",
+        "Group3",
+        "Group4",
+        "Group5",
+        "Group6",
+        "Group7",
+        "Group8",
+        "Group9",
+        "Group10",
+        "Group11",
+        "Group12",
+        "Group13",
+        "Group14",
+        "Group15",
+        "Group16",
+        "Group17",
+        "Group18",
+        "Group19",
+        "Group20",
+        "Group21",
+        "Group22",
+        "Group23",
+        "Group24",
+        "Group25",
+        "Group26",
+        "Group27",
+        "Group28",
+        "Group29",
+        "Group30",
+        "Arena",
+        "Angel",
+        "Quest"
+      ]
+    },
     "Place": {
-      "description": "What a letter of the drawing is.",
+      "description": "What a letter of the drawing is, or a kind of room in `rooms`.",
       "type": "object",
       "properties": {
+        "arena": {
+          "description": "Monsters that are here whenever a player is.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arena"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commands": {
+          "description": "Commands of the room's own, by their word: `jump`, `read`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RoomCommand"
+          }
+        },
+        "den": {
+          "description": "The lair here, by its name in the area's `dens`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "desc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "More about this one room, after `desc`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Text"
@@ -274,6 +649,14 @@
           ]
         },
         "light": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "most": {
+          "description": "The most monsters at once, when it isn't what the lair says.",
           "type": [
             "integer",
             "null"
@@ -328,6 +711,17 @@
             }
           ]
         },
+        "spawn": {
+          "description": "What the game itself spawns here.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Spawn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "texts": {
           "description": "Descriptions to take in turn, for a letter of many rooms.",
           "type": "array",
@@ -340,6 +734,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ways": {
+          "description": "The sentence naming the ways out, after that. For the rooms of `rooms`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaysText"
             },
             {
               "type": "null"
@@ -365,6 +770,237 @@
         {
           "$ref": "#/$defs/Logic"
         }
+      ]
+    },
+    "Room": {
+      "description": "A room on its own, with its place in the world and its ways out. What it doesn't say, its `kind`\ndoes.",
+      "type": "object",
+      "properties": {
+        "arena": {
+          "description": "Monsters that are here whenever a player is.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arena"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "description": "Where it is in the world, for maps: x to the east, y to the north, z up. The game doesn't\nread it.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "commands": {
+          "description": "Commands of the room's own, by their word: `jump`, `read`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RoomCommand"
+          }
+        },
+        "den": {
+          "description": "The lair here, by its name in the area's `dens`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "desc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "More about this one room, after `desc`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exits": {
+          "description": "The ways out, one way each: the other room gives the way back.",
+          "$ref": "#/$defs/Exits"
+        },
+        "id": {
+          "description": "The room's name in the pack.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Its name in the area's `kinds`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lair": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lair"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "light": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "most": {
+          "description": "The most monsters at once, when it isn't what the lair says.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "name": {
+          "description": "What the room is called.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "npc": {
+          "description": "Somebody who is always here.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on": {
+          "description": "What happens here, in Lua.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoomLogic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peaceful": {
+          "description": "Nobody may fight here, and this is what somebody who tries is told.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shop": {
+          "description": "The shop that's here.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spawn": {
+          "description": "What the game itself spawns here.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Spawn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stock": {
+          "description": "A room of the game's own to change, `1/47`, in place of making one. It keeps what isn't given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "texts": {
+          "description": "Descriptions to take in turn, for a letter of many rooms.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          }
+        },
+        "trainer": {
+          "description": "The trainer who is here.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ways": {
+          "description": "The sentence naming the ways out, after that. For the rooms of `rooms`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaysText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "RoomCommand": {
+      "description": "A command of a room's own, such as JUMP. Needs the pack `commons`.",
+      "type": "object",
+      "properties": {
+        "usage": {
+          "description": "What's said when the word after it is missing or none of these.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ways": {
+          "description": "By the word after it: `east`, `sign`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CommandWay"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ways"
       ]
     },
     "RoomLogic": {
@@ -440,6 +1076,60 @@
       },
       "additionalProperties": false
     },
+    "Spawn": {
+      "description": "What the game itself spawns in a room, now and then while players are in it.",
+      "type": "object",
+      "properties": {
+        "delay": {
+          "description": "Minutes after a kill until the next.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "group": {
+          "description": "The type of monster that spawns here and may wander in.",
+          "$ref": "#/$defs/MonsterType"
+        },
+        "levels": {
+          "description": "The least and most `genindex` of those that spawn. Both 0: nothing does.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "monster": {
+          "description": "The one monster that spawns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "most": {
+          "description": "The most at once.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "group"
+      ]
+    },
     "Stub": {
       "description": "A record written in Lua, because it's more than data. It can stand in any of the folders: the\npack still says it has the record, where it is, and why it isn't in JSON.",
       "type": "object",
@@ -485,6 +1175,111 @@
         }
       ]
     },
+    "Way": {
+      "description": "A way out that's more than a direction: hidden, taken by words of its own, or with lines of its own.",
+      "type": "object",
+      "properties": {
+        "hidden": {
+          "description": "Nobody sees it until they find it with SEARCH.",
+          "type": "boolean"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WayLogic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "search_bonus": {
+          "description": "Added to the chance that a search finds it, -100 to 100.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "texts": {
+          "description": "Lines for taking it, in place of the plain ones.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WayTexts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "description": "The room it leads to: a name of the pack's, or a room of the game's own as `1/47`.",
+          "type": "string"
+        },
+        "words": {
+          "description": "What to type to take it, one to three lines such as `go path`. It's never listed among the ways out,\nand it needs `texts`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "to"
+      ]
+    },
+    "WayLogic": {
+      "description": "What happens at a way out. Each is called with `ctx`, then the player or monster.",
+      "type": "object",
+      "properties": {
+        "after_pass": {
+          "description": "Somebody has gone through.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_pass": {
+          "description": "Somebody is about to go through. `false`, or a line, stops them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_search": {
+          "description": "Somebody searches for it. `true` finds it, `false` doesn't.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "found": {
+          "description": "Somebody has found it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "WayTexts": {
       "description": "What's seen as somebody takes a way.",
       "type": "object",
@@ -506,6 +1301,44 @@
         "you",
         "leaves",
         "arrives"
+      ]
+    },
+    "WaysText": {
+      "description": "The sentence at the end of a description that names the ways out. A hidden way isn't named, nor one\ntaken by words.",
+      "type": "object",
+      "properties": {
+        "between": {
+          "description": "Between two ways: `, the ` when left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last": {
+          "description": "Before the last: `, and the ` when left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "The sentence. The first `%s` is the verb, the second the ways: `The road %s to the %s.`",
+          "type": "string"
+        },
+        "verbs": {
+          "description": "The verb for one way or two, and the one for more.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "verbs"
       ]
     }
   }

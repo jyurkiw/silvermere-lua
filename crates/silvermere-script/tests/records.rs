@@ -13,10 +13,12 @@ use crate::support::{rng, vm};
 
 const PANTHER: &str = r#"{ "id": "panther", "name": "panther", "desc": "A cat.", "level": 1, "maxhp": 9, "attacks": [] }"#;
 
-/// Loads these files with nothing in the stock world but what's made up here.
+/// Loads these files with nothing in the stock world but the room 1/47.
 fn load(files: &[(&str, &str)]) -> Result<silvermere_script::define::Definitions, String> {
     let vm = vm();
-    let defs = install(vm.lua(), IdLock::default(), StockNames::default()).unwrap();
+    let mut stock = StockNames::default();
+    stock.add_room(1, 47);
+    let defs = install(vm.lua(), IdLock::default(), stock).unwrap();
     let files: Vec<(String, String)> = files
         .iter()
         .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
@@ -258,7 +260,7 @@ fn a_drawing_places_its_rooms_in_the_world() {
         spots[1].exits,
         [(West, "den_0_0".to_string()), (Up, "den_0_1".to_string())]
     );
-    assert_eq!(spots[1].letter, "b");
+    assert_eq!(spots[1].place.name, "B");
 }
 
 #[test]
@@ -269,6 +271,132 @@ fn a_place_for_a_room_that_isnt_there_is_refused() {
         &[("packs/zoo/areas/den.json", area)],
         "`places` has `attic`",
     );
+}
+
+/// An area with these rooms: `road` is a kind with a sentence for its ways.
+fn listed(rooms: &str) -> String {
+    format!(
+        r#"{{ "id": "road", "map": "west",
+             "dens": {{ "dogs": {{ "monsters": [{{ "monster": 50, "weight": 2 }}, {{ "monster": 12 }}],
+                                   "count": {{ "2": 1, "3": 2 }}, "delay": 5 }} }},
+             "kinds": {{ "road": {{ "name": "The Road", "desc": "It's a road.",
+                                    "ways": {{ "text": "The road %s to the %s.", "verbs": ["runs", "spreads"] }},
+                                    "spawn": {{ "group": "Wanderer", "levels": [1, 4], "most": 2 }} }} }},
+             "rooms": [{rooms}] }}"#
+    )
+}
+
+const ROAD: &str = "packs/zoo/areas/road.json";
+
+#[test]
+fn listed_rooms_are_their_kind_with_their_own_in_place() {
+    let text = listed(
+        r#"{ "id": "first", "at": [0, 0, 0], "kind": "road", "detail": "It's muddy.",
+             "exits": { "west": "last", "east": "last", "north": "1/47",
+                        "south": { "to": "last", "words": ["go hole"],
+                                   "texts": { "you": "You go.", "leaves": "%s goes.", "arrives": "%s comes." } },
+                        "up": { "to": "last", "hidden": true, "search_bonus": 5 } } },
+           { "id": "last", "at": [-1, 0, 0], "kind": "road", "desc": "It ends.",
+             "lair": { "monster": "panther", "most": 3, "delay": 2 }, "exits": { "east": "first" } }"#,
+    );
+    let cat = ("packs/zoo/monsters/panther.json", PANTHER);
+    let d = load(&[(ROAD, &text), cat]).unwrap();
+    let room = |n: usize| format!("{:?}", d.rooms[n]);
+    let (first, last) = (room(0), room(1));
+    for has in [
+        // in the file's order, and neither the hidden way nor the one with words
+        "It's a road. It's muddy. The road spreads to the west, the east, and",
+        "\"the north.\"",
+        "mongroup: Some(1), minlevel: Some(1), maxlevel: Some(4)",
+        "Room { map: 1, room: 47 }",
+        "search_bonus: 5",
+    ] {
+        assert!(first.contains(has), "{first} hasn't {has}");
+    }
+    for has in [
+        "[\"It ends.\"]",
+        "minlevel: None",
+        "genmonster: Some(",
+        "regendelay: Some(2)",
+        "name: Some(\"The Road\")",
+    ] {
+        assert!(last.contains(has), "{last} hasn't {has}");
+    }
+
+    let File::Area(a) = File::read(Kind::Area, &text).unwrap() else {
+        unreachable!()
+    };
+    let spots = a.spots().unwrap();
+    assert_eq!((spots[1].at, spots[1].placed), ([-1, 0, 0], true));
+    assert_eq!(spots[0].exits[2], (Direction::North, "1/47".to_string()));
+}
+
+#[test]
+fn a_room_of_the_games_own_is_changed_not_made() {
+    let text = listed(
+        r#"{ "id": "gate", "stock": "1/47", "desc": "A gate.", "exits": { "west": "gate2" } },
+                         { "id": "gate2", "at": [0, 0, 0], "kind": "road", "exits": { "east": "1/47" } }"#,
+    );
+    let File::Area(a) = File::read(Kind::Area, &text).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(a.ways_in(), [(1, 47, Direction::West, "gate2")]);
+    assert_eq!(a.spots().unwrap().len(), 1);
+    let defines = File::Area(a).defines().unwrap();
+    assert_eq!(defines[0].fields["change"]["room"], 47);
+    assert!(defines[0].fields.get("name").is_none());
+}
+
+#[test]
+fn what_lives_in_a_room_is_told_to_the_library() {
+    let commons = "return { den = function(d) sm.define.text { id = 'den', text = d.count[2][1] .. ' ' .. d.monsters[1].weight } end }";
+    let room = r#"{ "id": "lair", "at": [0, 0, 0], "kind": "road", "den": "dogs" }"#;
+    let text = listed(room);
+    fails(&[(ROAD, &text)], "needs the pack `commons`");
+    let files = [
+        (
+            "packs/commons/pack.toml",
+            "name = \"commons\"\nversion = \"1.0.0\"\nrequires = \">=1\"\n",
+        ),
+        ("packs/commons/areas.lua", commons),
+        (ROAD, &text),
+    ];
+    let d = load(&files).unwrap();
+    assert!(format!("{:?}", d.texts).contains("3 2"), "{:?}", d.texts);
+    // the den's in place of the kind's spawning
+    assert!(format!("{:?}", d.rooms[0]).contains("maxlevel: Some(0)"));
+}
+
+#[test]
+fn a_listed_room_says_what_is_wrong_with_it() {
+    for (room, wanted) in [
+        (r#"{ "id": "a" }"#, "the room `a`: it has no `name`"),
+        (r#"{ "id": "a", "kind": "path" }"#, "`kinds` have no `path`"),
+        (r#"{ "id": "a", "kind": "road" }"#, "it needs `at`"),
+        (
+            r#"{ "id": "a", "at": [0, 0, 0], "kind": "road", "den": "cats" }"#,
+            "`dens` have no `cats`",
+        ),
+        (
+            r#"{ "id": "a", "at": [0, 0, 0], "name": "A" }"#,
+            "it has no `desc`",
+        ),
+        (
+            r#"{ "id": "a", "at": [0, 0, 0], "kind": "road", "exits": { "up": { "to": "a", "words": ["go up"] } } }"#,
+            "the way up: one with `words` needs `texts`",
+        ),
+        (
+            r#"{ "id": "a", "exits": { "up": "b", "up": "c" } }"#,
+            "two ways up",
+        ),
+        (r#"{ "id": "a", "exits": { "up": 5 } }"#, "a way out: "),
+        (
+            r#"{ "id": "a", "at": [0, 0, 0], "kind": "road" }, { "id": "a", "at": [0, 0, 0], "kind": "road" }"#,
+            "it's here twice",
+        ),
+    ] {
+        fails(&[(ROAD, &listed(room))], wanted);
+    }
 }
 
 fn examples() -> PathBuf {

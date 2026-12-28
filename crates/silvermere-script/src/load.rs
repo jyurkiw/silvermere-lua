@@ -307,6 +307,9 @@ fn records(
         for (what, library) in [
             ("event", "events/events"),
             ("quest", "quest_tracker/tracker"),
+            ("arena", "commons/areas"),
+            ("den", "commons/areas"),
+            ("room_commands", "commons/areas"),
         ] {
             if d.what == what && !paths.contains(&format!("packs/{library}.lua")) {
                 let needs = library.split('/').next().unwrap_or_default();

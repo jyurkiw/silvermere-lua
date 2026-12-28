@@ -10,8 +10,8 @@ use crate::refs::{Logic, Ref, Text, check_line};
 /// The longest line of an item's description.
 const ITEM_DESC_WIDTH: usize = 58;
 
-/// One `sm.define.<what> { fields }`, or one of the few things that aren't: `event` and `quest`
-/// (a library pack's), `hook` (a spell's block), `clause` (an answer's) and `stub` (a record its
+/// One `sm.define.<what> { fields }`, or one of the few things that aren't: `event`, `quest`,
+/// `arena`, `den` and `room_commands` (a library pack's), `hook` (a spell's block), `clause` (an answer's) and `stub` (a record its
 /// Lua file defines).
 ///
 /// In the fields, `{"$id": [kind, name]}` stands for the number of a pack's record,
@@ -504,6 +504,13 @@ pub enum MonsterType {
     Arena,
     Angel,
     Quest,
+}
+
+impl MonsterType {
+    /// Its number in the game's records. The types are in their order.
+    pub(crate) fn number(self) -> i64 {
+        self as i64
+    }
 }
 
 /// Its part in a group.

@@ -21,6 +21,7 @@ mod kinds;
 mod read;
 mod records;
 mod refs;
+mod rooms;
 mod write;
 
 pub use kinds::*;
@@ -30,6 +31,10 @@ pub use records::{
     WeaponType,
 };
 pub use refs::{Logic, Ref, Text};
+pub use rooms::{
+    Arena, Chance, CommandWay, Den, Exit, Exits, Landing, RoomCommand, Spawn, Way, WayLogic,
+    WaysText,
+};
 
 macro_rules! kinds {
     ($($kind:ident $folder:literal $lua:expr;)*) => {
