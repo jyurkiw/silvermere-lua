@@ -11,8 +11,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::records::{AbilityValue, Define, abilities, fields, message, put_ref, text};
+use crate::records::{AbilityValue, Define, MonsterType, abilities, fields, message, put_ref};
 use crate::refs::{Logic, Ref, Text, check_line};
+use crate::rooms::{Arena, Den, Exits, RoomCommand, Spawn, WaysText, stock};
 
 /// A record written in Lua, because it's more than data. It can stand in any of the folders: the
 /// pack still says it has the record, where it is, and why it isn't in JSON.
@@ -343,42 +344,106 @@ pub struct Lair {
     pub monster: Ref,
     /// The most of them at once.
     pub most: i64,
+    /// Minutes after a kill until the next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay: Option<i64>,
+    /// The type of monster that may wander in: `Wanderer` when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<MonsterType>,
 }
 
-/// What a letter of the drawing is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Place {
-    /// The room's name in the pack. A letter with one is drawn once; the others' rooms are named after
-    /// the area and where they are, `hive_2_4`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    /// What the room is called.
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub desc: Option<Text>,
-    /// Nobody may fight here, and this is what somebody who tries is told.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub peaceful: Option<Text>,
-    /// Descriptions to take in turn, for a letter of many rooms.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub texts: Vec<Text>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub light: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lair: Option<Lair>,
-    /// Somebody who is always here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub npc: Option<Ref>,
-    /// The shop that's here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shop: Option<Ref>,
-    /// The trainer who is here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trainer: Option<Ref>,
-    /// What happens here, in Lua.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<RoomLogic>,
+/// A record with the fields of its own, and then those every sort of room has.
+macro_rules! looks {
+    ($(#[$doc:meta])* $name:ident { $($own:tt)* }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name {
+            $($own)*
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub desc: Option<Text>,
+            /// More about this one room, after `desc`.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub detail: Option<Text>,
+            /// The sentence naming the ways out, after that. For the rooms of `rooms`.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub ways: Option<WaysText>,
+            /// Nobody may fight here, and this is what somebody who tries is told.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub peaceful: Option<Text>,
+            /// Descriptions to take in turn, for a letter of many rooms.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub texts: Vec<Text>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub light: Option<i64>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub lair: Option<Lair>,
+            /// What the game itself spawns here.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub spawn: Option<Spawn>,
+            /// Monsters that are here whenever a player is.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub arena: Option<Arena>,
+            /// The lair here, by its name in the area's `dens`.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub den: Option<String>,
+            /// The most monsters at once, when it isn't what the lair says.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub most: Option<i64>,
+            /// Somebody who is always here.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub npc: Option<Ref>,
+            /// The shop that's here.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub shop: Option<Ref>,
+            /// The trainer who is here.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub trainer: Option<Ref>,
+            /// Commands of the room's own, by their word: `jump`, `read`.
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            pub commands: BTreeMap<String, RoomCommand>,
+            /// What happens here, in Lua.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub on: Option<RoomLogic>,
+        }
+    };
+}
+
+looks! {
+    /// What a letter of the drawing is, or a kind of room in `rooms`.
+    Place {
+        /// The room's name in the pack. A letter with one is drawn once; the others' rooms are named after
+        /// the area and where they are, `hive_2_4`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub id: Option<String>,
+        /// What the room is called.
+        pub name: String,
+    }
+}
+
+looks! {
+    /// A room on its own, with its place in the world and its ways out. What it doesn't say, its `kind`
+    /// does.
+    Room {
+        /// The room's name in the pack.
+        pub id: String,
+        /// Where it is in the world, for maps: x to the east, y to the north, z up. The game doesn't
+        /// read it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub at: Option<Point>,
+        /// A room of the game's own to change, `1/47`, in place of making one. It keeps what isn't given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub stock: Option<String>,
+        /// The ways out, one way each: the other room gives the way back.
+        #[serde(default, skip_serializing_if = "Exits::is_empty")]
+        pub exits: Exits,
+        /// Its name in the area's `kinds`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kind: Option<String>,
+        /// What the room is called.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub name: Option<String>,
+    }
 }
 
 /// A way in from a room of the game's own, and back.
@@ -419,8 +484,9 @@ pub struct Link {
     pub back: Option<WayTexts>,
 }
 
-/// Part of a zone, drawn as text: `areas/<id>.json`. Rooms are at every other letter of every other
-/// row. Between them `-`, `|`, `/`, `\\` and `X` are the ways.
+/// Part of a zone: `areas/<id>.json`. Its rooms are drawn as text, or listed in `rooms`. In a drawing
+/// they're at every other letter of every other row. Between them `-`, `|`, `/`, `\\` and `X` are the
+/// ways.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Area {
@@ -442,8 +508,10 @@ pub struct Area {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Point>,
     /// The drawing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<String>,
     /// What each letter is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub legend: BTreeMap<String, Place>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub join: Vec<Join>,
@@ -453,6 +521,15 @@ pub struct Area {
     /// room's name, and with the whole place, not one from `at`. Two rooms may be in one place.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub places: BTreeMap<String, Point>,
+    /// The lairs that rooms name in `den`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dens: BTreeMap<String, Den>,
+    /// What rooms of `rooms` share, by a name of its own: a stretch of road, a cornfield.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kinds: BTreeMap<String, Place>,
+    /// Rooms one by one, each with its place in the world and its ways out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rooms: Vec<Room>,
 }
 
 /// A place in the world: x to the east, y to the north, z up.
@@ -463,13 +540,14 @@ pub type Point = [i64; 3];
 pub struct Spot {
     /// The room's name in the pack.
     pub id: String,
-    /// Its letter in the drawing.
-    pub letter: String,
+    /// What it is. One from `rooms` has its kind's fields too.
+    pub place: Place,
     /// Where it is, or where it is from the drawing's corner when the area has no `at`.
     pub at: Point,
-    /// Whether `places` puts it there. It's in the world then, `at` or not.
+    /// Whether `places` or its own `at` puts it there. It's in the world then, the area's `at` or not.
     pub placed: bool,
-    /// The ways out to other rooms of the area. Those into the game's own rooms are the area's `join`.
+    /// The ways out, each to a room of the pack's by name, or to one of the game's own as `1/47`. Those
+    /// of the area's `join` aren't among them.
     pub exits: Vec<(Direction, String)>,
 }
 
@@ -673,7 +751,7 @@ pub struct Quest {
 }
 
 /// The blocks of an `on`, by event.
-fn blocks<T: Serialize>(on: &T) -> Vec<(String, Value)> {
+pub(crate) fn blocks<T: Serialize>(on: &T) -> Vec<(String, Value)> {
     fields(on, &[])
         .into_iter()
         .filter_map(|(event, l)| {
@@ -881,10 +959,9 @@ impl Quest {
     }
 }
 
-/// A room of a drawing: its name, its letter, and the ways out of it.
+/// A room of a drawing: its name, and the ways out of it.
 struct Drawn<'a> {
     id: String,
-    letter: char,
     place: &'a Place,
     exits: BTreeMap<String, Value>,
     /// The ways the drawing itself shows.
@@ -923,7 +1000,6 @@ impl Area {
                     (row, col),
                     Drawn {
                         id,
-                        letter: *letter,
                         place,
                         exits: BTreeMap::new(),
                         ways: Vec::new(),
@@ -996,7 +1072,7 @@ impl Area {
                 Spot {
                     at: given.unwrap_or(drawn),
                     placed: given.is_some(),
-                    letter: r.letter.to_string(),
+                    place: r.place.clone(),
                     exits: r.ways,
                     id: r.id,
                 }
@@ -1009,7 +1085,33 @@ impl Area {
                 }
             }
         }
+        for r in self.rooms.iter().filter(|r| r.stock.is_none()) {
+            let at = |e: String| format!("the room `{}`: {e}", r.id);
+            let ways = r.exits.0.iter();
+            spots.push(Spot {
+                id: r.id.clone(),
+                place: r.place(self).map_err(at)?,
+                at: r
+                    .at
+                    .ok_or_else(|| at("it needs `at`, its place in the world".into()))?,
+                placed: true,
+                exits: ways.map(|(d, e)| (*d, e.to().to_string())).collect(),
+            });
+        }
         Ok(spots)
+    }
+
+    /// The ways in from the game's own rooms: the map and room, the way, and the room it leads to.
+    pub fn ways_in(&self) -> Vec<(i64, i64, Direction, &str)> {
+        let joins = self
+            .join
+            .iter()
+            .map(|j| (j.map, j.room, j.dir, j.to.as_str()));
+        let changed = self.rooms.iter().filter_map(|r| {
+            let (map, room) = stock(r.stock.as_deref()?)?;
+            Some(r.exits.0.iter().map(move |(d, e)| (map, room, *d, e.to())))
+        });
+        joins.chain(changed.flatten()).collect()
     }
 
     pub(crate) fn defines(&self) -> Result<Vec<Define>, String> {
@@ -1062,7 +1164,8 @@ impl Area {
                 fields: json!({ "change": change, "exits": exits }),
             });
         }
-        let map = Ref::Name(self.map.clone().unwrap_or_else(|| self.id.clone())).value("map");
+        let map_name = self.map.as_deref().unwrap_or(&self.id);
+        let map = Ref::Name(map_name.to_string()).value("map");
         if let Some(name) = &self.name {
             out.push(Define {
                 what: "map",
@@ -1073,6 +1176,7 @@ impl Area {
         let mut turns: BTreeMap<&str, usize> = BTreeMap::new();
         for r in &rooms {
             let p = r.place;
+            let in_room = |e: String| format!("the room `{}`: {e}", r.id);
             let mut f = json!({ "id": r.id, "map": map, "name": p.name, "exits": r.exits });
             let turn = turns.entry(p.name.as_str()).or_default();
             let desc = p
@@ -1080,45 +1184,33 @@ impl Area {
                 .as_ref()
                 .or_else(|| p.texts.get(*turn % p.texts.len().max(1)));
             *turn += 1;
-            match desc {
-                Some(d) => f["desc"] = json!(d),
-                None => return Err(format!("`{}` has no `desc` or `texts`", r.id)),
-            }
-            if let Some(t) = &p.peaceful {
-                let n = text(&mut out, format!("{}_peaceful", r.id), t.joined());
-                f["flags"] = json!(["Protected"]);
-                f["protmsg"] = n;
-            }
-            if let Some(l) = p.light {
-                f["light"] = json!(l);
-            }
-            if let Some(l) = &p.lair {
-                f["room_type"] = json!("Lair");
-                f["mongroup"] = json!(1);
-                f["genmonster"] = l.monster.value("monster");
-                f["maxmonsters"] = json!(l.most);
-            }
-            if let Some(n) = &p.npc {
-                f["specmon"] = n.value("monster");
-                if p.lair.is_none() {
-                    f["maxmonsters"] = json!(1);
+            match (desc, &p.detail) {
+                (Some(d), None) => f["desc"] = json!(d),
+                (Some(d), Some(more)) => {
+                    f["desc"] = json!(format!("{} {}", d.joined(), more.joined()));
                 }
+                (None, _) => return Err(format!("`{}` has no `desc` or `texts`", r.id)),
             }
-            if let Some(s) = &p.shop {
-                f["room_type"] = json!("Shop");
-                f["shopnum"] = s.value("shop");
+            if p.ways.is_some() {
+                return Err(in_room("`ways` is for the rooms of `rooms`".into()));
             }
-            if let Some(t) = &p.trainer {
-                f["trainer"] = t.value("shop");
-            }
-            let on = p.on.as_ref().map(blocks).unwrap_or_default();
-            if !on.is_empty() {
-                f["on"] = Value::Object(on.into_iter().collect());
-            }
+            let at = json!({ "map": map, "room": { "$room": [map_name, r.id] } });
+            let mut after = Vec::new();
+            p.fill(self, map_name, &r.id, &at, &mut f, &mut out, &mut after)
+                .map_err(in_room)?;
             out.push(Define {
                 what: "room",
                 fields: f,
             });
+            out.append(&mut after);
+        }
+        for (i, r) in self.rooms.iter().enumerate() {
+            let in_room = |e: String| format!("the room `{}`: {e}", r.id);
+            let same = |id: &str| id == r.id;
+            if rooms.iter().any(|d| same(&d.id)) || self.rooms[..i].iter().any(|o| same(&o.id)) {
+                return Err(in_room("it's here twice".into()));
+            }
+            r.defines(self, map_name, &mut out).map_err(in_room)?;
         }
         Ok(out)
     }
