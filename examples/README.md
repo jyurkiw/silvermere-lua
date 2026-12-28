@@ -52,7 +52,9 @@ The server won't start if the file or the name isn't there. These are the blocks
 | In | Blocks |
 |---|---|
 | a spell's `on` | `cast_done`, `struck`: called for this spell only |
-| a room's `on`, in an area's legend | `before_enter`, `after_enter`, `before_exit`, `after_exit`, `tick`, `before_spawn` |
+| a room's `on`, in an area's `legend`, `kinds` or `rooms` | `before_enter`, `after_enter`, `before_exit`, `after_exit`, `tick`, `before_spawn` |
+| a way out's `on`, in an area's `rooms` | `before_search`, `found`, `before_pass`, `after_pass` |
+| an area's den | `when`: whether anybody's in it now |
 | an event's stage | `enter`, `tick`, `leave` |
 | an event | `finish`, `resume` |
 | a trainer | `refuse` |
@@ -132,6 +134,43 @@ up to the east, `y` to the north and `z` upwards, and the Town Gates (1/1) are a
 - **`places`** is for rooms that are somewhere else, by their names: up a ladder, or down a slide.
   A room without an `id` has its area's name and its place in the drawing, `hollow_oak_1_2`.
 - Two rooms may be in one place.
+
+### A list of rooms
+
+A road, or anything too big or too crooked to draw, is a list instead. An area may have both.
+
+```json
+"kinds": {
+  "lane": {
+    "name": "The Goat Lane",
+    "desc": "Goats have been here, and mean to come back.",
+    "ways": { "text": "The lane %s to the %s.", "verbs": ["runs", "goes on"] },
+    "den": "goats"
+  }
+},
+"dens": {
+  "goats": { "monsters": [{ "monster": "goat", "weight": 3 }, { "monster": "billy_goat" }], "count": { "1": 2, "2": 1 }, "delay": 5 }
+},
+"rooms": [
+  { "id": "town_gates", "stock": "1/1", "exits": { "north": "lane_1" } },
+  { "id": "lane_1", "at": [0, 1, 0], "kind": "lane", "exits": { "south": "1/1", "north": "lane_2" } },
+  { "id": "lane_2", "at": [0, 2, 0], "kind": "lane", "exits": { "south": "lane_1" }, "detail": "One of them has left a boot." }
+]
+```
+
+- **`at`** is each room's own place in the world.
+- **`exits`** are the ways out: a room of the pack's by name, or one of the game's by map and number, `"1/47"`. A way
+  goes one way only, so the other room has the way back. A way may be more than a name: `to`, with `hidden`, or
+  `words` that take you there (GO HOLE), with lines and Lua of its own.
+- **`kind`** is a look many rooms share, from `kinds`. What a room says itself is used in place of its kind's.
+- **`ways`** ends the description with the room's ways out, in the order of its `exits`. Hidden ways and those with
+  words aren't in it.
+- **`stock`** is one of the game's own rooms, changed: only what's given is different.
+- **Who's there** is one of four. `lair` is one monster that comes back. `spawn` is whoever the game picks by level.
+  `den` is a mixed company from the area's `dens`, and `arena` is a crowd that grows with the players in it.
+- **`commands`** are words that work in that room only, like READ MAP or JUMP EAST.
+
+`den`, `arena` and `commands` need the pack `commons`, 0.9.0 or later.
 
 ## Editing by hand
 
