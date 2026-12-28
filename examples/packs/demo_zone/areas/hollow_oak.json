@@ -5,6 +5,7 @@
     "The way it looks is all here. What the sticky rooms do is sticky.lua."
   ],
   "name": "The Hollow Oak",
+  "at": [0, 0, -1],
   "rows": ["R-S", "|", "c-c-c", "|X  |", "c-c T", "  |", "  Q"],
   "legend": {
     "Q": {
@@ -82,5 +83,6 @@
         "arrives": "%s climbs up out of the floor, sticking slightly."
       }
     }
-  ]
+  ],
+  "places": { "school": [1, 0, -2] }
 }

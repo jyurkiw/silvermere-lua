@@ -14,6 +14,19 @@
       "description": "Part of a zone, drawn as text: `areas/<id>.json`. Rooms are at every other letter of every other\nrow. Between them `-`, `|`, `/`, `\\\\` and `X` are the ways.",
       "type": "object",
       "properties": {
+        "at": {
+          "description": "Where the drawing's top left corner is in the world, for maps: x to the east, y to the north, z\nup. A room is a step further for each letter of a room, so the drawing places them all. The Town\nGates (1/1) are at 0, 0, 0. The game doesn't read it.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
         "id": {
           "description": "Its name in the pack, and the file's.",
           "type": "string"
@@ -61,6 +74,19 @@
               "type": "null"
             }
           ]
+        },
+        "places": {
+          "description": "Rooms that are somewhere else in the world than the drawing has them: up a ladder, say. By the\nroom's name, and with the whole place, not one from `at`. Two rooms may be in one place.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
         },
         "rows": {
           "description": "The drawing.",
