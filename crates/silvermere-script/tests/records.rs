@@ -371,10 +371,10 @@ fn what_lives_in_a_room_is_told_to_the_library() {
 fn a_lair_with_a_budget_is_the_librarys() {
     let commons = "return { lair = function(d) sm.define.text { id = 'lair', text = table.concat({
         #d.monsters, d.monsters[1].monster, d.monsters[2].weight, d.monsters[2].cost, d.budget,
-        tostring(d.window), d.formula.damage, d.min or 'none', d.always[1] }, ' ') } end }";
+        tostring(d.window), d.formula.damage, d.min or 'none', d.always[1], d.shares[2], tostring(d.miss), d.spend }, ' ') } end }";
     let old = "return { den = function() end }";
     let lair = r#"{ "monsters": [50, { "monster": 12, "weight": 3, "cost": 7 }], "always": [9],
-                    "budget": 90, "window": false, "formula": { "damage": 12.5 } }"#;
+                    "budget": 90, "window": false, "shares": [30, 60], "spend": 45, "formula": { "damage": 12.5 } }"#;
     let room = |lair: &str| {
         listed(&format!(
             r#"{{ "id": "a", "at": [0, 0, 0], "kind": "road", "lair": {lair} }}"#
@@ -409,10 +409,12 @@ fn a_lair_with_a_budget_is_the_librarys() {
     }
     fails(&[(ROAD, &room(lair))], "needs the pack `commons`");
     fails(&[(ROAD, &room("\"cats\""))], "`lairs` have no `cats`");
-    fails(
-        &[(ROAD, &room(r#"{ "monsters": [50] }"#))],
-        "missing field `budget`",
-    );
+    // its budget is the library's to work out when it's left out
+    try_with(
+        "return { lair = function(d) assert(d.budget == nil and d.shares == nil) end }",
+        &room(r#"{ "monsters": [50] }"#),
+    )
+    .unwrap();
     fails(
         &[(ROAD, &room(r#"{ "budget": 5, "coldown": 5 }"#))],
         "unknown field `coldown`",

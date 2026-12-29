@@ -166,7 +166,7 @@ A road, or anything too big or too crooked to draw, is a list instead. An area m
 - **`ways`** ends the description with the room's ways out, in the order of its `exits`. Hidden ways and those with
   words aren't in it.
 - **`stock`** is one of the game's own rooms, changed: only what's given is different.
-- **Who's there** is one of four. `lair` is one monster that comes back, or, with a `budget`, a lair that grows with the
+- **Who's there** is one of four. `lair` is one monster that comes back, or, with `monsters`, a lair that grows with the
   characters who walk in (below). `spawn` is whoever the game picks by level.
   `den` is a mixed company from the area's `dens`, and `arena` is a crowd that grows with the players in it.
 - **`commands`** are words that work in that room only, like READ MAP or JUMP EAST.
@@ -187,10 +187,10 @@ A road, or anything too big or too crooked to draw, is a list instead. An area m
 }
 ```
 
-Each character who walks in brings one or two of them, once. Each takes its cost from the budget, worked out from its hit
-points, armour and attacks, or given as `cost`. Nine seconds after the first, what's left of the budget is gone. Five minutes
-after the first, it all starts again, and 35 times in 100 it fills around anybody still there. Only `budget` and `monsters`
-are needed.
+The first character who walks in finds one or two of them, and those who follow bring more. Each takes its cost from the
+budget, worked out from its hit points, armour and attacks, or given as `cost`. Nine seconds after the first, what's left of
+the budget is gone. Five minutes after the first, it all starts again, and 35 times in 100 it fills around anybody still
+there. Only `monsters` is needed: a budget that's left out is worked out from them.
 
 - Rooms that share one name it: `"lair": "goats"`, from the area's `lairs`. Each has a budget of its own.
 - `band` in place of `monsters` is a type and two `genindex`: `{ "group": "Group13", "levels": [2000, 2002] }`.

@@ -333,9 +333,9 @@ pub enum Window {
     Open(bool),
 }
 
-/// A lair that grows with the characters who walk in. Each of them brings `min` to `most` monsters, once,
-/// until the budget is spent: a harder monster takes more of it. When the cooldown is over, all of that
-/// starts again. Needs the pack `commons`, which has what's left out here.
+/// A lair that grows with the characters who walk in. The first brings `min` to `most` monsters, and each one
+/// after that another or more, once, until the budget is spent: a harder monster takes more of it. When the
+/// cooldown is over, all of that starts again. Needs the pack `commons`, which has what's left out here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetLair {
@@ -348,14 +348,24 @@ pub struct BudgetLair {
     /// One of each of these comes before any other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub always: Vec<Ref>,
-    /// What all its monsters may cost together.
-    pub budget: i64,
-    /// The fewest that come for each character.
+    /// What all its monsters may cost together. Left out: worked out from its monsters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<i64>,
+    /// The fewest that come for the first character.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<i64>,
-    /// The most that come for each character.
+    /// The most that come for the first character.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub most: Option<i64>,
+    /// How much of the budget is open to the first, the second and each later character, in percent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<i64>,
+    /// How often the first (0), the second and each later character brings none, in percent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub miss: Vec<i64>,
+    /// How often a character brings all that their share pays for, in percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<i64>,
     /// Minutes from the first that came until the budget is whole again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cooldown: Option<i64>,
@@ -380,7 +390,7 @@ pub struct BudgetLair {
     pub when: Option<Logic>,
 }
 
-/// The monsters that live in a room: one with a `budget`, the name of one from the area's `lairs`, or the
+/// The monsters that live in a room: one that grows with the characters who walk in, the name of one from the area's `lairs`, or the
 /// game's own sort.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(untagged)]
@@ -427,6 +437,8 @@ impl BudgetLair {
             })),
             "always": monsters(&self.always), "budget": self.budget, "min": self.min,
             "most": self.most, "cooldown": self.cooldown, "window": self.window, "auto": self.auto,
+            "shares": (!self.shares.is_empty()).then_some(&self.shares),
+            "miss": (!self.miss.is_empty()).then_some(&self.miss), "spend": self.spend,
             "limit": self.limit, "formula": (!self.formula.is_empty()).then_some(&self.formula),
             "when": self.when.as_ref().map(Logic::block),
         })

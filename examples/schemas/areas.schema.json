@@ -216,7 +216,7 @@
       ]
     },
     "BudgetLair": {
-      "description": "A lair that grows with the characters who walk in. Each of them brings `min` to `most` monsters, once,\nuntil the budget is spent: a harder monster takes more of it. When the cooldown is over, all of that\nstarts again. Needs the pack `commons`, which has what's left out here.",
+      "description": "A lair that grows with the characters who walk in. The first brings `min` to `most` monsters, and each one\nafter that another or more, once, until the budget is spent: a harder monster takes more of it. When the\ncooldown is over, all of that starts again. Needs the pack `commons`, which has what's left out here.",
       "type": "object",
       "properties": {
         "always": {
@@ -246,8 +246,11 @@
           ]
         },
         "budget": {
-          "description": "What all its monsters may cost together.",
-          "type": "integer",
+          "description": "What all its monsters may cost together. Left out: worked out from its monsters.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "int64"
         },
         "cooldown": {
@@ -285,12 +288,20 @@
           "format": "int64"
         },
         "min": {
-          "description": "The fewest that come for each character.",
+          "description": "The fewest that come for the first character.",
           "type": [
             "integer",
             "null"
           ],
           "format": "int64"
+        },
+        "miss": {
+          "description": "How often the first (0), the second and each later character brings none, in percent.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
         },
         "monsters": {
           "description": "What it draws from. Give these, or `band`.",
@@ -300,7 +311,23 @@
           }
         },
         "most": {
-          "description": "The most that come for each character.",
+          "description": "The most that come for the first character.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "shares": {
+          "description": "How much of the budget is open to the first, the second and each later character, in percent.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "spend": {
+          "description": "How often a character brings all that their share pays for, in percent.",
           "type": [
             "integer",
             "null"
@@ -330,10 +357,7 @@
           ]
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "budget"
-      ]
+      "additionalProperties": false
     },
     "Chance": {
       "description": "A monster of a list to draw from.",
@@ -589,7 +613,7 @@
       ]
     },
     "Lair": {
-      "description": "The monsters that live in a room: one with a `budget`, the name of one from the area's `lairs`, or the\ngame's own sort.",
+      "description": "The monsters that live in a room: one that grows with the characters who walk in, the name of one from the area's `lairs`, or the\ngame's own sort.",
       "anyOf": [
         {
           "type": "string"
