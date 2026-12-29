@@ -118,8 +118,38 @@ c-c T
 
 Rooms are at every other letter of every other row. Between them, `-`, `|`, `/`, `\` and `X`
 are the ways, both ways. The legend says what each letter is. A letter with an `id` is one room;
-one without is as many as you draw. `links` are ways that can't be drawn, like up and down, and may
-have lines of their own. `join` ties the area to a room of the game's own.
+one without is as many as you draw. `join` ties the area to a room of the game's own.
+
+```json
+"legend": {
+  "c": {
+    "name": "The Comb",
+    "texts": ["Wax, floor to roof.", "Every cell here is full.", "Something has been scraping."],
+    "details": ["It hums.", "Your boots stick."],
+    "spawn": { "group": "Living", "levels": [2, 4], "most": 2 }
+  },
+  "s": { "like": "c", "tags": ["sticky"], "lair": "bees" },
+  "T": { "id": "throne", "like": "c", "name": "The Throne", "desc": "She's bigger than you'd been told." }
+},
+"ways": { "#": { "door": { "lock": "locked", "key": "wax_key" } }, "h": { "hidden": true } },
+"links": [
+  { "from": "throne", "dir": "down", "to": "larder" },
+  { "from": "throne", "dir": "up", "to": "other_pack:attic" }
+]
+```
+
+- **`texts`** are shared out among a letter's rooms. No two rooms next to each other have the same one while there's
+  another, and all are used before one is used twice. **`details`** are sentences to go after them: two rooms in three get
+  one, or `detail_pct` in 100. Three texts and three details are nine rooms that read differently. A detail that would make
+  a description too long for the game is left out.
+- **`like`** starts from another letter: what this one doesn't say, that one does. Only its `id` isn't passed on.
+- **`tags`** are words of your own. The game doesn't read them. Lua finds the rooms by them with `sm.area_rooms()`.
+- **`peaceful`** is a room nobody may fight in: `true`, or the line for somebody who tries.
+- **`ways`** gives a letter to a way that isn't plain, to draw where `-` or `|` would be. A `door` is one from both sides.
+  A `hidden` way is hidden from the north or the west of it, and plain on the way back.
+- **`links`** are ways that can't be drawn, like up and down. One may be a `door`, `hidden`, or taken by `words`, and may
+  have `texts` of its own. The way back is made with it. A link to a room that isn't in this drawing (another area's,
+  another pack's as `pack:room`, or the game's own as `1/47`) goes there only, and the other area links back.
 
 **Where it is in the world** is for maps, like the studio's. The game doesn't read it. `x` goes
 up to the east, `y` to the north and `z` upwards, and the Town Gates (1/1) are at 0, 0, 0.

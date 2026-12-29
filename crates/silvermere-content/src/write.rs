@@ -74,7 +74,12 @@ fn open(t: &Tree, indent: usize, out: &mut String) {
         out.push_str(if i == 0 { "\n" } else { ",\n" });
         out.push_str(&pad);
         out.push_str(key);
-        put(v, indent + 1, pad.len() + key.chars().count(), out);
+        if key == "\"rows\": " && matches!(v, Tree::List(l) if l.len() > 1) {
+            // it's only a drawing with its rows under each other
+            open(v, indent + 1, out);
+        } else {
+            put(v, indent + 1, pad.len() + key.chars().count(), out);
+        }
     }
     out.push('\n');
     out.push_str(&"  ".repeat(indent));

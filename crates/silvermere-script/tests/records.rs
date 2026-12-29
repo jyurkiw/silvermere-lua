@@ -273,6 +273,166 @@ fn a_place_for_a_room_that_isnt_there_is_refused() {
     );
 }
 
+/// A drawing of six rooms, with a door, a hidden way, texts to share out and letters like others.
+const MILL: &str = r##"{ "id": "mill", "map": "zoo", "at": [5, 5, 0],
+  "rows": ["f#f-f",
+           "|   h",
+           "f-W c"],
+  "legend": {
+    "f": { "name": "A Floor", "texts": ["Flour.", "Sacks.", "Dust."], "details": ["A mouse."], "detail_pct": 100,
+           "tags": ["dry"], "peaceful": "Not in here.", "spawn": { "group": "Lair", "levels": [0, 0] } },
+    "W": { "id": "wheel", "like": "f", "name": "The Wheel", "desc": "It turns.", "tags": ["wet"] },
+    "c": { "id": "cellar", "like": "W", "desc": "It's under the wheel." }
+  },
+  "ways": { "#": { "door": { "lock": "locked", "bonus": -20 } }, "h": { "hidden": true, "search_bonus": 30 } },
+  "links": [
+    { "from": "wheel", "dir": "down", "to": "cellar", "words": ["go wheel"],
+      "texts": { "you": "You go.", "leaves": "%s goes.", "arrives": "%s comes." } },
+    { "from": "cellar", "dir": "south", "to": "loft" },
+    { "from": "mill_0_0", "dir": "north", "to": "1/47" }
+  ] }"##;
+
+const LOFT: &str = r#"{ "id": "attic", "map": "zoo", "rows": ["l"],
+  "legend": { "l": { "id": "loft", "name": "The Loft", "desc": "Up here." } },
+  "links": [{ "from": "loft", "dir": "north", "to": "cellar" }] }"#;
+
+const MILL_AT: &str = "packs/zoo/areas/mill.json";
+const LOFT_AT: &str = "packs/zoo/areas/attic.json";
+
+/// The text of a room, by its place among those defined.
+fn rooms(files: &[(&str, &str)]) -> Vec<String> {
+    let d = load(files).unwrap();
+    d.rooms.iter().map(|r| format!("{r:?}")).collect()
+}
+
+#[test]
+fn a_drawing_shares_out_its_texts_and_a_letter_may_be_like_another() {
+    let r = rooms(&[(MILL_AT, MILL), (LOFT_AT, LOFT)]);
+    let floor = |r: &str| {
+        let said = ["Flour.", "Sacks.", "Dust."].map(|t| r.contains(t));
+        assert_eq!(said.iter().filter(|s| **s).count(), 1, "{r}");
+        assert!(r.contains("A mouse."), "{r}");
+        said.iter().position(|s| *s)
+    };
+    // the floors are 0, 1, 2 and 3: neighbours never say the same, and each text is used before one is used twice
+    let said: Vec<_> = r[..4].iter().map(|r| floor(r)).collect();
+    for (a, b) in [(0, 1), (1, 2), (0, 3), (1, 3)] {
+        assert_ne!(said[a], said[b], "{said:?}");
+    }
+    let (wheel, cellar) = (&r[4], &r[5]);
+    assert!(
+        wheel.contains("It turns.") && !wheel.contains("mouse"),
+        "{wheel}"
+    );
+    assert!(
+        cellar.contains("The Wheel") && cellar.contains("under the wheel"),
+        "{cellar}"
+    );
+    for r in &r[..6] {
+        assert!(
+            r.contains("PROTECTED") && r.contains("protmsg: Some("),
+            "{r}"
+        );
+    }
+}
+
+#[test]
+fn a_drawn_way_or_a_link_may_be_a_door_hidden_or_a_word() {
+    let File::Area(mill) = File::read(Kind::Area, MILL).unwrap() else {
+        unreachable!()
+    };
+    let made: std::collections::HashMap<String, _> = File::Area(mill)
+        .defines()
+        .unwrap()
+        .into_iter()
+        .filter_map(|d| {
+            Some((
+                d.fields["id"].as_str()?.to_string(),
+                d.fields["exits"].clone(),
+            ))
+        })
+        .collect();
+    let to = |room: &str, dir: &str| made[room][dir].clone();
+    let leads = |room: &str, dir: &str| {
+        let way = to(room, dir);
+        way.get("to").cloned().unwrap_or(way)
+    };
+    // a door is one from both sides
+    assert!(to("mill_0_0", "east").to_string().contains("locked"));
+    assert!(to("mill_1_0", "west").to_string().contains("locked"));
+    // what's hidden is hidden from the north of it
+    assert!(to("mill_2_0", "south").to_string().contains("search"));
+    assert_eq!(leads("cellar", "north"), "mill_2_0");
+    // a word goes one way, and the way back is plain
+    assert!(to("wheel", "down").to_string().contains("wheel_down_words"));
+    assert_eq!(leads("cellar", "up"), "wheel");
+    // and a link to a room that isn't in the drawing goes there only
+    assert_eq!(leads("cellar", "south"), "loft");
+    assert_eq!(leads("mill_0_0", "north")["room"], 47);
+}
+
+#[test]
+fn lua_is_given_the_rooms_of_the_areas() {
+    let lua = "local out = {}
+        for _, r in ipairs(sm.area_rooms()) do
+          out[#out + 1] = r.id .. '=' .. r.area .. ',' .. r.map .. ',' .. table.concat(r.tags, '+')
+            .. ',' .. (r.at and table.concat(r.at, '/') or 'nowhere')
+        end
+        assert(#sm.area_rooms('nobody') == 0 and #sm.area_rooms('zoo') == #out)
+        sm.define.text { id = 'rooms', text = table.concat(out, ' ') }";
+    let d = load(&[(LOFT_AT, LOFT), (MILL_AT, MILL), ("packs/zoo/zoo.lua", lua)]).unwrap();
+    let said = format!("{:?}", d.texts);
+    for has in [
+        "loft=attic,zoo,,nowhere",
+        "mill_0_0=mill,zoo,dry,5/5/0",
+        "wheel=mill,zoo,wet,6/4/0",
+        "cellar=mill,zoo,wet,7/4/0",
+    ] {
+        assert!(said.contains(has), "{said} hasn't {has}");
+    }
+}
+
+#[test]
+fn a_drawing_of_many_sorts_says_what_is_wrong_with_it() {
+    for (from, to, wanted) in [
+        ("\"like\": \"W\"", "\"like\": \"Z\"", "`Z`"),
+        (
+            "\"like\": \"f\", \"name\": \"The Wheel\", ",
+            "",
+            "has no `name`",
+        ),
+        (
+            "\"desc\": \"It turns.\", ",
+            "\"texts\": [], \"like\": \"c\", ",
+            "`like`",
+        ),
+        ("\"#\": {", "\"-\": {", "is a plain way already"),
+        (
+            "\"from\": \"cellar\"",
+            "\"from\": \"celar\"",
+            "there's no room `celar`",
+        ),
+        (
+            "\"words\": [\"go wheel\"],\n      \"texts\"",
+            "\"words\": [\"go wheel\"],\n      \"back\"",
+            "needs `texts`",
+        ),
+    ] {
+        let bad = MILL.replacen(from, to, 1);
+        assert_ne!(bad, MILL, "{from}");
+        fails(&[(MILL_AT, &bad), (LOFT_AT, LOFT)], wanted);
+    }
+}
+
+#[test]
+fn a_drawings_rows_are_written_under_each_other() {
+    let text = File::read(Kind::Area, MILL).unwrap().write();
+    assert!(
+        text.contains("\"rows\": [\n    \"f#f-f\",\n    \"|   h\",\n"),
+        "{text}"
+    );
+}
+
 /// An area with these rooms: `road` is a kind with a sentence for its ways.
 fn listed(rooms: &str) -> String {
     format!(
@@ -439,7 +599,7 @@ fn a_listed_room_says_what_is_wrong_with_it() {
         ),
         (
             r#"{ "id": "a", "at": [0, 0, 0], "kind": "road", "exits": { "up": { "to": "a", "words": ["go up"] } } }"#,
-            "the way up: one with `words` needs `texts`",
+            "the way up from `a`: one with `words` needs `texts`",
         ),
         (
             r#"{ "id": "a", "exits": { "up": "b", "up": "c" } }"#,

@@ -110,10 +110,10 @@ async fn the_hollow_oak_is_there_to_walk_into() {
     );
     p.walk_ticking(&r, "u", "The Honey Stall").await;
 
-    // the drawing's ways, corner to corner, and the texts taken in turn
+    // the drawing's ways, corner to corner, and the texts shared out
     p.walk_ticking(&r, "w", "Between the Roots").await;
     let comb = p.walk_ticking(&r, "s", "In the Comb").await;
-    assert!(comb.contains("Cells go up on both sides"), "{comb}");
+    assert!(comb.contains("Honey has run down here"), "{comb}");
     assert!(comb.contains("southeast"), "{comb}");
     p.walk_ticking(&r, "se", "In the Comb").await;
     let nursery = p.walk_ticking(&r, "s", "The Nursery").await;

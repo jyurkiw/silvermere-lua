@@ -33,7 +33,53 @@ pub struct WayLogic {
     pub after_pass: Option<Logic>,
 }
 
-/// A way out that's more than a direction: hidden, taken by words of its own, or with lines of its own.
+/// How a door is when nobody has touched it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Lock {
+    Open,
+    Closed,
+    Locked,
+}
+
+/// A door in a way out. Both rooms have it: the one on the other side gives it too, with the same fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Door {
+    /// `closed` when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<Lock>,
+    /// The item that unlocks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<Ref>,
+    /// Added to the chance to bash it or pick its lock: -20 is harder, and -250 all but hopeless. One above 0
+    /// never locks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bonus: Option<i64>,
+    /// How many steps it stays open once somebody has opened it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_steps: Option<i64>,
+}
+
+/// Why nobody fights in a room: a line for whoever tries, or `true` for none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Peaceful {
+    Yes(bool),
+    Told(Text),
+}
+
+impl<'de> Deserialize<'de> for Peaceful {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            Value::Bool(b) => Ok(Peaceful::Yes(b)),
+            v => serde_json::from_value(v).map(Peaceful::Told),
+        }
+        .map_err(D::Error::custom)
+    }
+}
+
+/// A way out that's more than a direction: hidden, a door, taken by words of its own, or with lines of its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Way {
@@ -45,6 +91,9 @@ pub struct Way {
     /// Added to the chance that a search finds it, -100 to 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_bonus: Option<i64>,
+    /// There's a door in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door: Option<Door>,
     /// What to type to take it, one to three lines such as `go path`. It's never listed among the ways out,
     /// and it needs `texts`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -54,6 +103,59 @@ pub struct Way {
     pub texts: Option<WayTexts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<WayLogic>,
+}
+
+impl Way {
+    /// It as an exit of the room `from`, and in `out` the messages it needs.
+    pub(crate) fn exit(
+        &self,
+        from: &str,
+        dir: Direction,
+        out: &mut Vec<Define>,
+    ) -> Result<Value, String> {
+        let dir = dir.word();
+        let at = |what: &str| format!("the way {dir} from `{from}`: {what}");
+        let more =
+            special(self.door.as_ref(), self.hidden, self.search_bonus).map_err(|e| at(&e))?;
+        if more.is_some() && (!self.words.is_empty() || self.texts.is_some()) {
+            return Err(at("a hidden way, or a door, has no `words` or `texts`"));
+        }
+        let mut e = more.unwrap_or_else(|| json!({}));
+        e["to"] = target(&self.to);
+        if self.words.len() > 3 {
+            return Err(at("`words` are three at most"));
+        }
+        if let Some(t) = &self.texts {
+            check_line(&at("you"), &t.you, &[])?;
+            check_line(&at("leaves"), &t.leaves, &["the player"])?;
+            check_line(&at("arrives"), &t.arrives, &["the player"])?;
+            let name = format!("{from}_{dir}");
+            let way = if self.words.is_empty() {
+                e["type"] = json!("action");
+                name
+            } else {
+                let words = format!("{name}_words");
+                out.push(Define {
+                    what: "message",
+                    fields: json!({ "id": words, "texts": self.words }),
+                });
+                e["type"] = json!("text");
+                e["words"] = Ref::Name(words).value("message");
+                format!("{name}_way")
+            };
+            let texts = [t.you.clone(), t.leaves.clone(), t.arrives.clone()];
+            e["message"] = message(out, way, texts);
+        } else if !self.words.is_empty() {
+            return Err(at("one with `words` needs `texts`"));
+        }
+        if let Some(on) = &self.on {
+            e["on"] = Value::Object(blocks(on).into_iter().collect());
+            if e.get("type").is_none() {
+                e["type"] = json!("normal");
+            }
+        }
+        Ok(e)
+    }
 }
 
 /// Where a way out leads.
@@ -483,6 +585,9 @@ pub struct CommandWay {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RoomCommand {
+    /// The fewest letters of it to type: all of them when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<i64>,
     /// What's said when the word after it is missing or none of these.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<String>,
@@ -497,11 +602,74 @@ pub(crate) fn stock(room: &str) -> Option<(i64, i64)> {
 }
 
 /// Another room, for an exit.
-fn target(to: &str) -> Value {
+pub(crate) fn target(to: &str) -> Value {
     match stock(to) {
         Some((map, room)) => json!({ "map": map, "room": room }),
         None => json!(to),
     }
+}
+
+/// A way that's hidden or has a door, without where it leads: `None` for a plain one.
+pub(crate) fn special(
+    door: Option<&Door>,
+    hidden: bool,
+    search_bonus: Option<i64>,
+) -> Result<Option<Value>, String> {
+    if search_bonus.is_some() && !hidden {
+        return Err("`search_bonus` is for a `hidden` one".into());
+    }
+    let Some(d) = door else {
+        let way = json!({ "type": "hidden", "search": true, "search_bonus": search_bonus });
+        return Ok(hidden.then(|| given(way)));
+    };
+    if hidden {
+        return Err("it's `hidden` or a `door`, not both".into());
+    }
+    if d.lock == Some(Lock::Locked) && d.bonus.is_some_and(|b| b > 0) {
+        return Err("a door with a `bonus` above 0 never locks".into());
+    }
+    Ok(Some(given(json!({
+        "type": "door", "lock": d.lock.unwrap_or(Lock::Closed), "bonus": d.bonus,
+        "open_steps": d.open_steps, "key": d.key.as_ref().map(|k| k.value("item")),
+    }))))
+}
+
+/// Puts a room's or a letter's own fields in the place of those of what it's like.
+fn put(all: &mut serde_json::Map<String, Value>, own: serde_json::Map<String, Value>) {
+    // what lives here is one thing: its own takes the place of the other's
+    let homes = ["lair", "spawn", "arena", "den"];
+    if homes.iter().any(|h| own.contains_key(*h)) {
+        homes.iter().for_each(|h| _ = all.remove(*h));
+    }
+    // and so is what it says, with all that goes with that
+    if own.contains_key("desc") || own.contains_key("texts") {
+        for f in ["desc", "ways", "texts", "details", "detail_pct"] {
+            all.remove(f);
+        }
+    }
+    all.extend(own);
+}
+
+/// The look `name` in `looks`, with the fields of what it's `like` under its own. `have` begins what's said
+/// when there's none.
+pub(crate) fn look(
+    looks: &BTreeMap<String, Place>,
+    name: &str,
+    have: &str,
+) -> Result<Place, String> {
+    let find = |n: &str| looks.get(n).ok_or_else(|| format!("{have} no `{n}`"));
+    let mut place = find(name)?.clone();
+    let mut seen = vec![name.to_string()];
+    while let Some(like) = place.like.take() {
+        if seen.contains(&like) {
+            return Err(format!("`{name}` is `like` itself, by way of `{like}`"));
+        }
+        let mut all = fields(find(&like)?, &["id"]);
+        put(&mut all, fields(&place, &["like"]));
+        place = serde_json::from_value(all.into()).map_err(|e| e.to_string())?;
+        seen.push(like);
+    }
+    Ok(place)
 }
 
 /// `v` without the fields that weren't given.
@@ -567,9 +735,13 @@ fn residents(
         }));
     }
     if let Some(Lair::Plain(l)) = &p.lair {
+        if l.monster.is_some() == l.levels.is_some() {
+            return Err("a `lair` needs a `monster`, or `levels`".into());
+        }
         put(json!({
             "room_type": "Lair", "mongroup": group(l.group).unwrap_or(1),
-            "genmonster": l.monster.value("monster"), "maxmonsters": l.most,
+            "genmonster": l.monster.as_ref().map(|m| m.value("monster")), "maxmonsters": l.most,
+            "minlevel": l.levels.map(|l| l[0]), "maxlevel": l.levels.map(|l| l[1]),
             "regendelay": l.delay,
         }));
     }
@@ -671,7 +843,7 @@ fn commands(p: &Place, map: &str) -> Result<Value, String> {
         }
         out.insert(
             word.clone(),
-            given(json!({ "usage": c.usage, "ways": ways })),
+            given(json!({ "min": c.min, "usage": c.usage, "ways": ways })),
         );
     }
     Ok(Value::Object(out))
@@ -680,25 +852,18 @@ fn commands(p: &Place, map: &str) -> Result<Value, String> {
 impl Room {
     /// What the room is: its kind's fields, with its own in place of them.
     pub(crate) fn place(&self, area: &Area) -> Result<Place, String> {
-        let mut all = serde_json::Map::new();
         let own = fields(self, &["id", "kind", "at", "stock", "exits"]);
-        if let Some(kind) = &self.kind {
-            let kind = area
-                .kinds
-                .get(kind)
-                .ok_or_else(|| format!("the area's `kinds` have no `{kind}`"))?;
-            all = fields(kind, &["id"]);
-            // what lives here is one thing: a room's own takes the place of its kind's
-            let homes = ["lair", "spawn", "arena", "den"];
-            if homes.iter().any(|h| own.contains_key(*h)) {
-                homes.iter().for_each(|h| _ = all.remove(*h));
+        let mut all = match &self.kind {
+            Some(kind) => {
+                let mut kind = fields(
+                    &look(&area.kinds, kind, "the area's `kinds` have")?,
+                    &["id"],
+                );
+                put(&mut kind, own);
+                kind
             }
-            // and the kind's sentence about its ways goes with the kind's description
-            if own.contains_key("desc") {
-                all.remove("ways");
-            }
-        }
-        all.extend(own);
+            None => own,
+        };
         // one of the game's own keeps the name it has
         all.entry("name").or_insert(json!(""));
         let place: Place = serde_json::from_value(all.into()).map_err(|e| e.to_string())?;
@@ -732,61 +897,11 @@ impl Room {
     fn exits(&self, out: &mut Vec<Define>) -> Result<Value, String> {
         let mut exits = serde_json::Map::new();
         for (dir, exit) in &self.exits.0 {
-            let dir = dir.word();
-            let w = match exit {
-                Exit::To(to) => {
-                    exits.insert(dir, target(to));
-                    continue;
-                }
-                Exit::Way(w) => w,
+            let to = match exit {
+                Exit::To(to) => target(to),
+                Exit::Way(w) => w.exit(&self.id, *dir, out)?,
             };
-            let at = |what: &str| format!("the way {dir}: {what}");
-            let mut e = json!({ "to": target(&w.to) });
-            if w.hidden {
-                if !w.words.is_empty() || w.texts.is_some() {
-                    return Err(at("a hidden way has no `words` or `texts`"));
-                }
-                e["type"] = json!("hidden");
-                e["search"] = json!(true);
-                if let Some(b) = w.search_bonus {
-                    e["search_bonus"] = json!(b);
-                }
-            } else if w.search_bonus.is_some() {
-                return Err(at("`search_bonus` is for a `hidden` one"));
-            }
-            if w.words.len() > 3 {
-                return Err(at("`words` are three at most"));
-            }
-            if let Some(t) = &w.texts {
-                check_line(&at("you"), &t.you, &[])?;
-                check_line(&at("leaves"), &t.leaves, &["the player"])?;
-                check_line(&at("arrives"), &t.arrives, &["the player"])?;
-                let name = format!("{}_{dir}", self.id);
-                let way = if w.words.is_empty() {
-                    e["type"] = json!("action");
-                    name
-                } else {
-                    let words = format!("{name}_words");
-                    out.push(Define {
-                        what: "message",
-                        fields: json!({ "id": words, "texts": w.words }),
-                    });
-                    e["type"] = json!("text");
-                    e["words"] = Ref::Name(words).value("message");
-                    format!("{name}_way")
-                };
-                let texts = [t.you.clone(), t.leaves.clone(), t.arrives.clone()];
-                e["message"] = message(out, way, texts);
-            } else if !w.words.is_empty() {
-                return Err(at("one with `words` needs `texts`"));
-            }
-            if let Some(on) = &w.on {
-                e["on"] = Value::Object(blocks(on).into_iter().collect());
-                if e.get("type").is_none() {
-                    e["type"] = json!("normal");
-                }
-            }
-            exits.insert(dir, e);
+            exits.insert(dir.word(), to);
         }
         Ok(Value::Object(exits))
     }
@@ -849,10 +964,13 @@ impl Place {
         out: &mut Vec<Define>,
         after: &mut Vec<Define>,
     ) -> Result<(), String> {
-        if let Some(t) = &self.peaceful {
-            let n = text(out, format!("{id}_peaceful"), t.joined());
-            f["flags"] = json!(["Protected"]);
-            f["protmsg"] = n;
+        match &self.peaceful {
+            None | Some(Peaceful::Yes(false)) => {}
+            Some(Peaceful::Yes(true)) => f["flags"] = json!(["Protected"]),
+            Some(Peaceful::Told(t)) => {
+                f["flags"] = json!(["Protected"]);
+                f["protmsg"] = text(out, format!("{id}_peaceful"), t.joined());
+            }
         }
         if let Some(l) = self.light {
             f["light"] = json!(l);
