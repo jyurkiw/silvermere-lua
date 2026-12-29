@@ -728,6 +728,8 @@ struct State {
     /// The pack of the script making the current call (`None` for a loose script), whose
     /// names are `pack:name` in the lock.
     pack: Option<String>,
+    /// The lairs that draw from a band: which of `defs.lairs`, and its type and `genindex`.
+    bands: Vec<(usize, u16, i16, i16)>,
     /// Bare names a pack took over this load (their numbers moved to `pack:name`).
     taken_over: BTreeMap<(Kind, String), String>,
 }
@@ -2675,9 +2677,13 @@ impl Collector {
         for pair in t.pairs::<Value, Value>() {
             let (k, _) = pair?;
             let known = matches!(&k, Value::String(s)
-                if ["map", "room", "monsters", "max"].iter().any(|f| s.as_bytes() == f.as_bytes()));
+                if ["map", "room", "monsters", "band", "max"]
+                    .iter().any(|f| s.as_bytes() == f.as_bytes()));
             if !known {
-                return Err(err(w, "the fields are `map`, `room`, `monsters` and `max`"));
+                return Err(err(
+                    w,
+                    "the fields are `map`, `room`, `monsters`, `band` and `max`",
+                ));
             }
         }
         let number = |key: &str| -> mlua::Result<u32> {
@@ -2687,20 +2693,34 @@ impl Collector {
         };
         let (map, room, max) = (number("map")?, number("room")?, number("max")?);
         let mut monsters: Vec<i64> = Vec::new();
-        for n in opt::<Table>(t, w, "monsters")?
-            .ok_or_else(|| err(w, "`monsters` is a list of monster numbers"))?
-            .sequence_values::<i64>()
-        {
+        let list = opt::<Table>(t, w, "monsters")?;
+        let band = match opt::<Table>(t, w, "band")? {
+            None if list.is_none() => {
+                return Err(err(w, "`monsters` is a list of monster numbers"));
+            }
+            None => None,
+            Some(b) => {
+                let usage = "`band` is { group = number, minlevel = n, maxlevel = n }";
+                let of = |key: &str| b.get::<u16>(key).map_err(|_| err(w, usage));
+                let index = |key: &str| i16::try_from(of(key)?).map_err(|_| err(w, usage));
+                Some((of("group")?, index("minlevel")?, index("maxlevel")?))
+            }
+        };
+        for n in list.iter().flat_map(Table::sequence_values::<i64>) {
             let n = n.map_err(|_| err(w, "`monsters` is a list of monster numbers"))?;
             if !monsters.contains(&n) {
                 monsters.push(n);
             }
         }
-        if monsters.is_empty() {
+        if monsters.is_empty() && band.is_none() {
             return Err(err(w, "`monsters` is empty"));
         }
         let mut st = self.0.borrow_mut();
         let pack = st.pack.clone();
+        if let Some((group, low, high)) = band {
+            let at = st.defs.lairs.len();
+            st.bands.push((at, group, low, high));
+        }
         st.defs.lairs.push(ScriptedLair {
             map,
             room,
@@ -2778,6 +2798,19 @@ impl Collector {
             return Err(missing);
         }
         let mut defs = st.defs.clone();
+        // a band's monsters may be defined after the lair is, so they're looked up when all are
+        for &(at, group, low, high) in &st.bands {
+            for m in &defs.monsters {
+                let lair = &mut defs.lairs[at].monsters;
+                if m.montype.code() == group
+                    && (low..=high).contains(&m.genindex)
+                    && !lair.contains(&m.number)
+                {
+                    lair.push(m.number);
+                }
+            }
+        }
+        defs.lairs.retain(|l| !l.monsters.is_empty());
         let new_rooms: HashSet<(u32, u32)> = defs
             .rooms
             .iter()

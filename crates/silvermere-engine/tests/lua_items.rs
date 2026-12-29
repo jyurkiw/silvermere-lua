@@ -676,3 +676,89 @@ fn a_script_keeps_goods_back_from_a_shops_buyers() {
     assert_eq!(left, [5, 5, 4], "only what was sold is gone: {line}");
     lua::stop();
 }
+
+#[test]
+fn a_monster_kind_is_read_with_nothing_alive() {
+    use silvermere_types::enums::{
+        Ability, Element, Magery, MonsterAttackType, MonsterType, ResistMode, ResistStat,
+        SpellTarget, SpellType,
+    };
+    use silvermere_types::flags::SpellFlags;
+    use silvermere_types::ids::{MessageNo, MonsterNo, SpellNo};
+    use silvermere_types::records::Spell;
+    let mut w = world();
+    let mut abilities = [(Ability::None, 0); 10];
+    abilities[0] = (Ability::DamageArmour, 0);
+    let spell = Spell {
+        number: SpellNo(7),
+        name: "bolt".into(),
+        descs: [String::new(), String::new()],
+        resist: 0,
+        levelcap: 0,
+        flags: SpellFlags::empty(),
+        abilities,
+        energy: 0,
+        level: 0,
+        minval: 4,
+        maxval: 10,
+        spell_type: SpellType::Autocombat,
+        resmode: ResistMode::from_code(0),
+        diff: 0,
+        durlvl: 0,
+        target: SpellTarget::MonsterOrSingle,
+        duration: 0,
+        element: Element::from_code(4),
+        resstat: ResistStat::from_code(0),
+        magery: Magery::None,
+        msgnum: MessageNo(0),
+        mana: 0,
+        maxinc: 2,
+        maxlvls: 1,
+        magelvl: 0,
+        mininc: 0,
+        minlvls: 0,
+        durinc: 0,
+        durlvls: 0,
+        shortnm: "bolt".into(),
+    };
+    w.spells.insert(SpellNo(7), spell);
+    for (n, genindex) in [(900, 30), (901, 31), (902, 32)] {
+        let mut k = blank::clear_known_monster(MonsterNo(n));
+        k.name = format!("troll {n}");
+        k.montype = MonsterType::Group13;
+        k.genindex = genindex;
+        (k.maxhp, k.ac, k.dr, k.energy) = (80, 30, 2, 1000);
+        k.attacks[0].kind = MonsterAttackType::Normal;
+        (k.attacks[0].pct, k.attacks[0].min, k.attacks[0].max) = (70, 3, 9);
+        (k.attacks[0].accuracy, k.attacks[0].energy) = (50, 400);
+        k.attacks[1].kind = MonsterAttackType::Spell;
+        // spell 7, half the time, at level 5
+        (k.attacks[1].pct, k.attacks[1].min, k.attacks[1].max) = (100, 50, 5);
+        (k.attacks[1].accuracy, k.attacks[1].energy) = (7, 1000);
+        (k.spells[0].spell, k.spells[0].pct, k.spells[0].level) = (SpellNo(7), 20, 1);
+        w.monsters.insert(MonsterNo(n), k);
+    }
+    silvermere_engine::monsters::quickref::rebuild(&mut w);
+    scripted(
+        &mut w,
+        r#"sm.on('look', function()
+             local k = sm.monster_kind(900)
+             local a, b, s = k.attacks[1], k.attacks[2], k.spells[1]
+             local group = 13 + 5
+             return table.concat({ k.name, k.maxhp, k.ac, k.dr, k.energy, k.montype, k.alive,
+               #k.attacks, a.type, a.pct, a.accuracy, a.min, a.max, a.energy,
+               b.type, b.pct, b.spell, b.chance, b.level, b.min, b.max,
+               s.pct, s.spell, s.min, s.max,
+               tostring(sm.monster_kind(999)), tostring(pcall(function() return k.hitpoints end)),
+               table.concat(sm.monster_pool(group, 30, 31), '+'),
+               #sm.monster_pool(group, 0, 0) }, ' ')
+           end)"#,
+    );
+    let out = lua::fire(&mut w, "look", Tier::Blow, |_, lua| ().into_lua_multi(lua));
+    assert_eq!(
+        out[0].to_string().unwrap(),
+        "troll 900 80 30 2 1000 Group13 0 2 normal 70 50 3 9 400 spell 30 7 50 5 4 20 \
+         20 7 4 12 nil false 900+901 3"
+    );
+    lua::stop();
+}

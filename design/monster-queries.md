@@ -1,6 +1,6 @@
 # Finding monsters, and reading a kind's record
 
-Status: **proposed** (2026-12-25), for [issue #164](https://github.com/jyurkiw/silvermere-lua/issues/164). Nothing is built.
+Status: **proposed** (2026-12-25), for [issue #164](https://github.com/jyurkiw/silvermere-lua/issues/164). `sm.monster_kind` is built (2026-12-28), with `attacks` and `spells`, which lairs with a budget needed, and `sm.monster_pool`. The rest isn't.
 
 - [Summary](#summary)
 - [What's there today](#whats-there-today)

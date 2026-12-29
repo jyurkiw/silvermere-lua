@@ -32,8 +32,8 @@ pub use records::{
 };
 pub use refs::{Logic, Ref, Text};
 pub use rooms::{
-    Arena, Chance, CommandWay, Den, Exit, Exits, Landing, RoomCommand, Spawn, Way, WayLogic,
-    WaysText,
+    Arena, Band, BudgetLair, Chance, CommandWay, Den, Drawn, Exit, Exits, Lair, LairMonster,
+    Landing, RoomCommand, Spawn, Way, WayLogic, WaysText, Window,
 };
 
 macro_rules! kinds {

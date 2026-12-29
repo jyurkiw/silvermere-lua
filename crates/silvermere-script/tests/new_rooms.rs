@@ -542,9 +542,40 @@ fn a_scripted_lair_is_declared_and_changes_no_room() {
     assert!(d.rooms.is_empty() && d.origins.is_empty());
 }
 
+/// A band is the monsters scripts define in it, wherever they do.
+#[test]
+fn a_scripted_lairs_band_is_looked_up_when_all_is_loaded() {
+    let d = run_sources(&[(
+        "packs/goatpath/dens.lua",
+        "local function lair(room, low, high, monsters)
+           sm.define.lair{ map = 1, room = room, monsters = monsters, max = 4,
+             band = { group = 18, minlevel = low, maxlevel = high } }
+         end
+         lair(12, 30, 31)
+         lair(13, 31, 40, { 18 })
+         lair(14, 50, 50)
+         for i, at in ipairs{ 29, 30, 31, 31 } do
+           sm.define.monster{ id = 'goat_' .. i, name = 'goat', level = 1, maxhp = 5, montype = i < 4 and 18 or 1, genindex = at }
+         end",
+    )])
+    .unwrap();
+    let got: Vec<_> = d
+        .lairs
+        .iter()
+        .map(|l| (l.room, l.monsters.clone()))
+        .collect();
+    // nobody lives in the last one, so there's nothing to show
+    let goat = |i: usize| d.monsters[i - 1].number;
+    assert_eq!(got, [(12, vec![goat(2), goat(3)]), (13, vec![18, goat(3)])]);
+}
+
 #[test]
 fn a_scripted_lairs_fields_are_checked() {
     for (fields, why) in [
+        (
+            "map = 1, room = 1, max = 1, band = { group = 1 }",
+            "`band` is",
+        ),
         ("room = 1, monsters = { 5 }, max = 1", "`map` is a number"),
         (
             "map = 1, room = 0, monsters = { 5 }, max = 1",

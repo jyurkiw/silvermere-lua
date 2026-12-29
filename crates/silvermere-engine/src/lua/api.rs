@@ -622,6 +622,7 @@ fn tier_needed(op: &str) -> Tier {
         "player_get" | "players" | "player_group" | "tell" | "say_room" | "saved_get" | "saved_keys"
         | "saved_world_get" | "saved_world_keys" | "wearing" | "carried"
         | "item_get" | "item_has_tag" | "monster_get" | "get_mod" | "room_monsters"
+        | "kind_get" | "kind_pool"
         | "monster_owner" | "player_pets" | "monster_target" | "monster_bonus"
         | "room_players" | "room_wild_monsters" | "room_exits" | "room_flags" | "room_tell"
         | "room_items" | "room_coins"
@@ -836,6 +837,22 @@ impl Host for EngineHost<'_> {
                 let n: i64 = arg(lua, &args, 0, op)?;
                 let key: String = arg(lua, &args, 1, op)?;
                 item_field(w, lua, n, &key)?.into_lua_multi(lua)
+            }
+            "kind_get" => {
+                let n: i64 = arg(lua, &args, 0, op)?;
+                let key: String = arg(lua, &args, 1, op)?;
+                kind_field(w, lua, n, &key)?.into_lua_multi(lua)
+            }
+            "kind_pool" => {
+                let mut n = [0i16; 3];
+                for (i, n) in n.iter_mut().enumerate() {
+                    *n = arg(lua, &args, i, op)?;
+                }
+                silvermere_rules::spawn::pool(&w.monqref, n[0], n[1], n[2])
+                    .iter()
+                    .map(|k| i64::from(k.0))
+                    .collect::<Vec<i64>>()
+                    .into_lua_multi(lua)
             }
             "item_has_tag" => {
                 let n: i64 = arg(lua, &args, 0, op)?;
@@ -2088,6 +2105,128 @@ fn item_field(w: &World, lua: &Lua, n: i64, key: &str) -> silvermere_script::mlu
         "limit" => int(i64::from(it.limit)),
         "cost" => int(i64::from(it.cost)),
         _ => Ok(Value::Nil),
+    }
+}
+
+/// What a monster's spell does to whoever it hits at a cast level, least and most: its range,
+/// or the amount its damage has of its own. `(0, 0)` for one that does no damage.
+fn spell_harm(w: &World, n: silvermere_types::ids::SpellNo, level: i32) -> (i32, i32) {
+    use silvermere_types::enums::Ability;
+    let Some(s) = w.spells.get(&n) else {
+        return (0, 0);
+    };
+    let harm = s.abilities.iter().find(|(a, _)| {
+        matches!(
+            a,
+            Ability::DamageNoArmour | Ability::DamageArmour | Ability::StealHp
+        )
+    });
+    match harm {
+        None => (0, 0),
+        Some((_, 0)) => {
+            let r = silvermere_rules::spells::apply_monster::monster_amount_range(s, level);
+            (r.min, r.max)
+        }
+        Some((_, v)) => (i32::from(*v), i32::from(*v)),
+    }
+}
+
+/// One field of a monster kind's handle (`sm.monster_kind`), as `sm.define.monster` spells it.
+/// `number` is nil for a kind the world lacks; an unknown field is an error.
+fn kind_field(w: &World, lua: &Lua, n: i64, key: &str) -> silvermere_script::mlua::Result<Value> {
+    use silvermere_types::enums::MonsterAttackType;
+    let Some(k) = i32::try_from(n)
+        .ok()
+        .and_then(|n| w.monsters.get(&silvermere_types::ids::MonsterNo(n)))
+    else {
+        return Ok(Value::Nil);
+    };
+    let int = |v: i64| Ok(Value::Integer(v));
+    // the record's percents add up; a script gets each one's own
+    let share = |pct: u8, before: &mut u8| {
+        let own = pct.saturating_sub(*before);
+        *before = pct.max(*before);
+        i64::from(own)
+    };
+    match key {
+        "number" => int(i64::from(k.number.0)),
+        "name" => k.name.as_str().into_lua(lua),
+        "level" => int(i64::from(k.level)),
+        "exp" => int(i64::from(k.exp)),
+        "maxhp" => int(i64::from(k.maxhp)),
+        "hpregen" => int(i64::from(k.hpregen)),
+        "energy" => int(i64::from(k.energy)),
+        "ac" => int(i64::from(k.ac)),
+        "dr" => int(i64::from(k.dr)),
+        "magicres" => int(i64::from(k.magicres)),
+        "bsdefense" => int(i64::from(k.bsdefense)),
+        "alignment" => enum_name(k.alignment).into_lua(lua),
+        "montype" => enum_name(k.montype).into_lua(lua),
+        "group" => int(i64::from(k.group)),
+        "grouprole" => enum_name(k.grouprole).into_lua(lua),
+        "maxfollow" => int(i64::from(k.maxfollow)),
+        "followpct" => int(i64::from(k.followpct)),
+        "charmlvl" => int(i64::from(k.charmlvl)),
+        "charmres" => int(i64::from(k.charmres)),
+        "undead" => (k.undead != 0).into_lua(lua),
+        "maxalive" => int(i64::from(k.maxalive)),
+        "alive" => int(i64::from(k.curalive)),
+        "regenhrs" => int(i64::from(k.regenhrs)),
+        "genindex" => int(i64::from(k.genindex)),
+        "attacks" => {
+            let list = lua.create_table()?;
+            let mut before = 0;
+            for a in &k.attacks {
+                let pct = share(a.pct, &mut before);
+                if a.kind == MonsterAttackType::None || pct == 0 {
+                    continue;
+                }
+                let t = lua.create_table()?;
+                t.raw_set("type", enum_name(a.kind).to_ascii_lowercase())?;
+                t.raw_set("pct", pct)?;
+                t.raw_set("energy", a.energy)?;
+                if a.kind == MonsterAttackType::Spell {
+                    let spell = silvermere_types::ids::SpellNo(a.accuracy);
+                    let (min, max) = spell_harm(w, spell, i32::from(a.max));
+                    t.raw_set("spell", spell.0)?;
+                    t.raw_set("chance", a.min)?;
+                    t.raw_set("level", a.max)?;
+                    t.raw_set("min", min)?;
+                    t.raw_set("max", max)?;
+                } else {
+                    t.raw_set("accuracy", a.accuracy)?;
+                    t.raw_set("min", a.min)?;
+                    t.raw_set("max", a.max)?;
+                    if a.hitspell.0 != 0 {
+                        t.raw_set("hitspell", a.hitspell.0)?;
+                    }
+                }
+                list.raw_push(t)?;
+            }
+            list.into_lua(lua)
+        }
+        "spells" => {
+            let list = lua.create_table()?;
+            let mut before = 0;
+            for s in &k.spells {
+                let pct = share(s.pct, &mut before);
+                if s.spell.0 == 0 || pct == 0 {
+                    continue;
+                }
+                let (min, max) = spell_harm(w, s.spell, i32::from(s.level));
+                let t = lua.create_table()?;
+                t.raw_set("spell", s.spell.0)?;
+                t.raw_set("pct", pct)?;
+                t.raw_set("level", s.level)?;
+                t.raw_set("min", min)?;
+                t.raw_set("max", max)?;
+                list.raw_push(t)?;
+            }
+            list.into_lua(lua)
+        }
+        _ => Err(silvermere_script::mlua::Error::runtime(format!(
+            "a monster kind has no `{key}`"
+        ))),
     }
 }
 

@@ -65,6 +65,30 @@ function sm.item(n)
 end
 function Item.has_tag(it, tag) return op('item_has_tag', rawget(it, 'number'), tag) end
 
+-- a kind of monster, whether or not one is alive
+local kind_mt = {
+  __index = function(t, k) return op('kind_get', rawget(t, 'number'), k) end,
+  __newindex = function() error('monster kind fields are read-only', 2) end,
+  __eq = function(a, b) return rawget(a, 'number') == rawget(b, 'number') end,
+  __tostring = function(t) return 'monster kind ' .. tostring(rawget(t, 'number')) end,
+}
+-- nil when the world has no such kind
+function sm.monster_kind(n)
+  if math.type(n) ~= 'integer' then error('sm.monster_kind(number)', 2) end
+  if op('kind_get', n, 'number') == nil then return nil end
+  return setmetatable({ number = n }, kind_mt)
+end
+-- the kinds a room with this `mongroup`, `minlevel` and `maxlevel` draws from, by number: -1 is
+-- any group, and 0 no limit at that end
+function sm.monster_pool(group, minlevel, maxlevel)
+  for _, v in ipairs({ group or false, minlevel or false, maxlevel or false }) do
+    if math.type(v) ~= 'integer' or v < -1 or v > 32767 then
+      error('sm.monster_pool(group, minlevel, maxlevel): whole numbers', 2)
+    end
+  end
+  return op('kind_pool', group, minlevel, maxlevel)
+end
+
 -- coins as scripts write them, { gold = 5, silver = 2 }: copper, silver, gold, platinum and
 -- runic, as the ops take them. `usage` is the error, at the caller of the method.
 local COINS = { copper = 1, silver = 2, gold = 3, platinum = 4, runic = 5 }

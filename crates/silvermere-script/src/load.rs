@@ -309,6 +309,7 @@ fn records(
             ("quest", "quest_tracker/tracker"),
             ("arena", "commons/areas"),
             ("den", "commons/areas"),
+            ("lair", "commons/areas"),
             ("room_commands", "commons/areas"),
         ] {
             if d.what == what && !paths.contains(&format!("packs/{library}.lua")) {
