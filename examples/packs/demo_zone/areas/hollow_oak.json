@@ -6,7 +6,15 @@
   ],
   "name": "The Hollow Oak",
   "at": [0, 0, -1],
-  "rows": ["R-S", "|", "c-c-c", "|X  |", "c-c T", "  |", "  Q"],
+  "rows": [
+    "R-S",
+    "|",
+    "c-c-c",
+    "|X  |",
+    "c-c T",
+    "  |",
+    "  Q"
+  ],
   "legend": {
     "Q": {
       "id": "nursery",

@@ -11,9 +11,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::drawing::{Drawn, DrawnWay, describe};
 use crate::records::{AbilityValue, Define, MonsterType, abilities, fields, message, put_ref};
 use crate::refs::{Logic, Ref, Text, check_line};
-use crate::rooms::{Arena, BudgetLair, Den, Exits, Lair, RoomCommand, Spawn, WaysText, stock};
+use crate::rooms::{
+    Arena, BudgetLair, Den, Door, Exits, Lair, Peaceful, RoomCommand, Spawn, Way, WaysText, stock,
+};
 
 /// A record written in Lua, because it's more than data. It can stand in any of the folders: the
 /// pack still says it has the record, where it is, and why it isn't in JSON.
@@ -337,11 +340,16 @@ pub struct RoomLogic {
     pub before_spawn: Option<Logic>,
 }
 
-/// The game's own sort of lair: one monster, up to so many of it.
+/// The game's own sort of lair: one monster, or whoever the game picks by level, up to so many.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlainLair {
-    pub monster: Ref,
+    /// The one monster that lives here. Give this, or `levels`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monster: Option<Ref>,
+    /// The least and most `genindex` of those of `group` who live here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub levels: Option<[i64; 2]>,
     /// The most of them at once.
     pub most: i64,
     /// Minutes after a kill until the next.
@@ -368,10 +376,16 @@ macro_rules! looks {
             /// The sentence naming the ways out, after that. For the rooms of `rooms`.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub ways: Option<WaysText>,
-            /// Nobody may fight here, and this is what somebody who tries is told.
+            /// Nobody may fight here. A text is what somebody who tries is told; `true` leaves it to the
+            /// game.
             #[serde(default, skip_serializing_if = "Option::is_none")]
-            pub peaceful: Option<Text>,
-            /// Descriptions to take in turn, for a letter of many rooms.
+            pub peaceful: Option<Peaceful>,
+            /// Words of the pack's own about the room: `cold`, `street`. The game doesn't read them. Lua finds
+            /// a pack's rooms by them, with `sm.area_rooms`.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub tags: Vec<String>,
+            /// Descriptions to share out, for a letter of many rooms. Rooms next to each other don't get the
+            /// same one while there's another.
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             pub texts: Vec<Text>,
             #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -413,12 +427,23 @@ macro_rules! looks {
 looks! {
     /// What a letter of the drawing is, or a kind of room in `rooms`.
     Place {
+        /// Another letter of the legend, or another of the `kinds`. What this one doesn't say, that one does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub like: Option<String>,
         /// The room's name in the pack. A letter with one is drawn once; the others' rooms are named after
         /// the area and where they are, `hive_2_4`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub id: Option<String>,
-        /// What the room is called.
+        /// What the room is called. Only a letter that's `like` another may leave it out.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         pub name: String,
+        /// Sentences to put after `texts`, shared out the same way: a pool of them makes many rooms of a few
+        /// texts.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub details: Vec<Text>,
+        /// How many of the rooms have one of the `details`, in percent: 67 when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub detail_pct: Option<i64>,
     }
 }
 
@@ -476,7 +501,22 @@ pub struct WayTexts {
 pub struct Link {
     pub from: String,
     pub dir: Direction,
+    /// The room it leads to. One that isn't in this drawing gives the way back itself: a room of another of the
+    /// pack's areas by name, one of another pack's as `pack:room`, or one of the game's own as `1/47`.
     pub to: String,
+    /// There's a door in it, seen from both sides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door: Option<Door>,
+    /// Nobody sees it until they find it with SEARCH. The way back is plain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Added to the chance that a search finds it, -100 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_bonus: Option<i64>,
+    /// What to type to go this way, one to three lines such as `go path`. It's never listed among the ways out,
+    /// and it needs `texts`. The way back is plain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
     /// Lines for going this way, in place of the plain ones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texts: Option<WayTexts>,
@@ -514,6 +554,9 @@ pub struct Area {
     /// What each letter is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub legend: BTreeMap<String, Place>,
+    /// Letters of ways that are more than a way, to draw where a `-` or a `|` would be: `#` for a door.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ways: BTreeMap<char, DrawnWay>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub join: Vec<Join>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -963,103 +1006,32 @@ impl Quest {
     }
 }
 
-/// A room of a drawing: its name, and the ways out of it.
-struct Drawn<'a> {
-    id: String,
-    place: &'a Place,
-    exits: BTreeMap<String, Value>,
-    /// The ways the drawing itself shows.
-    ways: Vec<(Direction, String)>,
+impl Link {
+    /// The way there, and the way back.
+    fn ways(&self) -> (Way, Way) {
+        let there = Way {
+            to: self.to.clone(),
+            hidden: self.hidden,
+            search_bonus: self.search_bonus,
+            door: self.door.clone(),
+            words: self.words.clone(),
+            texts: self.texts.clone(),
+            on: None,
+        };
+        let back = Way {
+            to: self.from.clone(),
+            hidden: false,
+            search_bonus: None,
+            door: self.door.clone(),
+            words: Vec::new(),
+            texts: self.back.clone(),
+            on: None,
+        };
+        (there, back)
+    }
 }
 
 impl Area {
-    /// Every room of the drawing, by column and row.
-    fn drawn(&self) -> Result<BTreeMap<(usize, usize), Drawn<'_>>, String> {
-        let grid: Vec<Vec<char>> = self.rows.iter().map(|r| r.chars().collect()).collect();
-        let mut rooms = BTreeMap::new();
-        for (row, line) in grid.iter().enumerate().step_by(2) {
-            for (col, letter) in line
-                .iter()
-                .enumerate()
-                .step_by(2)
-                .filter(|(_, l)| **l != ' ')
-            {
-                let place = self.legend.get(&letter.to_string()).ok_or_else(|| {
-                    format!(
-                        "row {}, column {}: the legend has no `{letter}`",
-                        row + 1,
-                        col + 1
-                    )
-                })?;
-                let id = place
-                    .id
-                    .clone()
-                    .unwrap_or_else(|| format!("{}_{}_{}", self.id, col / 2, row / 2));
-                if rooms.values().any(|r: &Drawn<'_>| r.id == id) {
-                    return Err(format!(
-                        "`{letter}` is the room `{id}`, and it's drawn twice"
-                    ));
-                }
-                rooms.insert(
-                    (row, col),
-                    Drawn {
-                        id,
-                        place,
-                        exits: BTreeMap::new(),
-                        ways: Vec::new(),
-                    },
-                );
-            }
-        }
-        for (letter, place) in &self.legend {
-            if !rooms.values().any(|r| std::ptr::eq(r.place, place)) {
-                return Err(format!("the legend's `{letter}` isn't in the drawing"));
-            }
-        }
-        for (row, line) in grid.iter().enumerate() {
-            for (col, way) in line.iter().enumerate().filter(|(_, l)| **l != ' ') {
-                use Direction::{East, South, Southeast, Southwest};
-                // (row, column) of the end nearest the top left, or top right, and the way from it
-                let ends: &[((isize, isize), Direction)] = match (row % 2, col % 2, way) {
-                    (0, 0, _) => continue,
-                    (0, 1, '-') => &[((0, -1), East)],
-                    (1, 0, '|') => &[((-1, 0), South)],
-                    (1, 1, '\\') => &[((-1, -1), Southeast)],
-                    (1, 1, '/') => &[((-1, 1), Southwest)],
-                    (1, 1, 'X') => &[((-1, -1), Southeast), ((-1, 1), Southwest)],
-                    _ => {
-                        return Err(format!(
-                            "row {}, column {}: `{way}` isn't a way that fits there (rooms are at every other letter of every other row)",
-                            row + 1,
-                            col + 1
-                        ));
-                    }
-                };
-                for &((dr, dc), dir) in ends {
-                    let at = |r: isize, c: isize| {
-                        Some((row.checked_add_signed(r)?, col.checked_add_signed(c)?))
-                            .filter(|k| rooms.contains_key(k))
-                    };
-                    let (Some(a), Some(b)) = (at(dr, dc), at(-dr, -dc)) else {
-                        return Err(format!(
-                            "row {}, column {}: `{way}` leads nowhere",
-                            row + 1,
-                            col + 1
-                        ));
-                    };
-                    let (a_id, b_id) = (rooms[&a].id.clone(), rooms[&b].id.clone());
-                    for (k, d, to) in [(a, dir, b_id), (b, dir.back(), a_id)] {
-                        if let Some(r) = rooms.get_mut(&k) {
-                            r.exits.insert(d.word(), json!(to));
-                            r.ways.push((d, to));
-                        }
-                    }
-                }
-            }
-        }
-        Ok(rooms)
-    }
-
     /// Where every room is, in the drawing's order.
     pub fn spots(&self) -> Result<Vec<Spot>, String> {
         let corner = self.at.unwrap_or_default();
@@ -1076,7 +1048,7 @@ impl Area {
                 Spot {
                     at: given.unwrap_or(drawn),
                     placed: given.is_some(),
-                    place: r.place.clone(),
+                    place: r.place,
                     exits: r.ways,
                     id: r.id,
                 }
@@ -1119,7 +1091,7 @@ impl Area {
     }
 
     pub(crate) fn defines(&self) -> Result<Vec<Define>, String> {
-        let mut rooms: Vec<Drawn<'_>> = self.drawn()?.into_values().collect();
+        let mut rooms: Vec<Drawn> = self.drawn()?.into_values().collect();
         if let Some(id) = self
             .places
             .keys()
@@ -1129,37 +1101,35 @@ impl Area {
                 "`places` has `{id}`, and there's no such room in the drawing"
             ));
         }
-        let mut add = |from: &str, dir: Direction, to: Value| -> Result<(), String> {
-            let room = rooms
-                .iter_mut()
-                .find(|r| r.id == from)
-                .ok_or_else(|| format!("there's no room `{from}` in the drawing"))?;
+        // whether it's in the drawing
+        let mut add = |from: &str, dir: Direction, to: Value| -> Result<bool, String> {
+            let Some(room) = rooms.iter_mut().find(|r| r.id == from) else {
+                return Ok(false);
+            };
             match room.exits.insert(dir.word(), to) {
-                None => Ok(()),
+                None => Ok(true),
                 Some(_) => Err(format!("`{from}` has two ways {}", dir.word())),
             }
         };
+        let missing = |id: &str| format!("there's no room `{id}` in the drawing");
         let mut out = Vec::new();
         for l in &self.links {
-            for (from, dir, to, texts) in [
-                (&l.from, l.dir, &l.to, &l.texts),
-                (&l.to, l.dir.back(), &l.from, &l.back),
+            let (there, back) = l.ways();
+            for (from, dir, way, first) in [
+                (&l.from, l.dir, there, true),
+                (&l.to, l.dir.back(), back, false),
             ] {
-                let mut exit = json!(to);
-                if let Some(t) = texts {
-                    let at = format!("the way {} from `{from}`", dir.word());
-                    check_line(&format!("{at}: you"), &t.you, &[])?;
-                    check_line(&format!("{at}: leaves"), &t.leaves, &["the player"])?;
-                    check_line(&format!("{at}: arrives"), &t.arrives, &["the player"])?;
-                    let texts = [t.you.clone(), t.leaves.clone(), t.arrives.clone()];
-                    let n = message(&mut out, format!("{from}_{}", dir.word()), texts);
-                    exit = json!({ "to": to, "type": "action", "message": n });
+                let exit = way.exit(from, dir, &mut out)?;
+                // a room that isn't here is another area's, and has its own way back
+                if !add(from, dir, exit)? && (first || l.back.is_some()) {
+                    return Err(missing(from));
                 }
-                add(from, dir, exit)?;
             }
         }
         for j in &self.join {
-            add(&j.to, j.dir.back(), json!({ "map": j.map, "room": j.room }))?;
+            if !add(&j.to, j.dir.back(), json!({ "map": j.map, "room": j.room }))? {
+                return Err(missing(&j.to));
+            }
             let mut exits = serde_json::Map::new();
             exits.insert(j.dir.word(), json!(j.to));
             let change = json!({ "map": j.map, "room": j.room });
@@ -1176,25 +1146,12 @@ impl Area {
                 fields: json!({ "map": map, "name": name }),
             });
         }
-        // how many rooms each letter has had, for its texts in turn
-        let mut turns: BTreeMap<&str, usize> = BTreeMap::new();
-        for r in &rooms {
-            let p = r.place;
+        let descs = describe(&rooms);
+        for (r, desc) in rooms.iter().zip(descs) {
+            let p = &r.place;
             let in_room = |e: String| format!("the room `{}`: {e}", r.id);
             let mut f = json!({ "id": r.id, "map": map, "name": p.name, "exits": r.exits });
-            let turn = turns.entry(p.name.as_str()).or_default();
-            let desc = p
-                .desc
-                .as_ref()
-                .or_else(|| p.texts.get(*turn % p.texts.len().max(1)));
-            *turn += 1;
-            match (desc, &p.detail) {
-                (Some(d), None) => f["desc"] = json!(d),
-                (Some(d), Some(more)) => {
-                    f["desc"] = json!(format!("{} {}", d.joined(), more.joined()));
-                }
-                (None, _) => return Err(format!("`{}` has no `desc` or `texts`", r.id)),
-            }
+            f["desc"] = desc.ok_or_else(|| format!("`{}` has no `desc` or `texts`", r.id))?;
             if p.ways.is_some() {
                 return Err(in_room("`ways` is for the rooms of `rooms`".into()));
             }

@@ -190,6 +190,11 @@ pub fn load_sources(
             .0
             .push(("(loader)".into(), ScriptError::from_lua(&e, 0)));
     }
+    if let Err(e) = install_area_rooms(vm) {
+        errors
+            .0
+            .push(("(loader)".into(), ScriptError::from_lua(&e, 0)));
+    }
     if let Err(e) = install_settings(vm, settings) {
         errors
             .0
@@ -301,6 +306,10 @@ fn records(
 ) -> mlua::Result<Function> {
     let pack = crate::pack::pack_of(path).unwrap_or_default();
     let list = lua.create_table()?;
+    let rooms = area_rooms(path, text).map_err(mlua::Error::runtime)?;
+    if let Some(mut all) = lua.app_data_mut::<AreaRooms>() {
+        all.0.entry(pack.to_string()).or_default().extend(rooms);
+    }
     for d in silvermere_content::expand(path, text).map_err(mlua::Error::runtime)? {
         let mut fields = d.fields;
         find_lua(&mut fields, pack, paths).map_err(mlua::Error::runtime)?;
@@ -327,6 +336,54 @@ fn records(
     lua.load(include_str!("records.lua"))
         .set_name(format!("@{path}"))
         .call((list, pack))
+}
+
+/// The rooms of each pack's areas in JSON, by pack: what `sm.area_rooms` gives.
+#[derive(Default)]
+struct AreaRooms(std::collections::BTreeMap<String, Vec<serde_json::Value>>);
+
+/// The rooms the area at `path` makes; none for a file of another kind.
+fn area_rooms(path: &str, text: &str) -> Result<Vec<serde_json::Value>, String> {
+    use silvermere_content::{File, Kind};
+    if Kind::of(path) != Some(Kind::Area) {
+        return Ok(Vec::new());
+    }
+    let File::Area(area) = File::read(Kind::Area, text)? else {
+        return Ok(Vec::new());
+    };
+    let map = area.map.as_deref().unwrap_or(&area.id);
+    let room = |s: silvermere_content::Spot| {
+        let mut r = serde_json::json!({
+            "id": s.id, "area": area.id, "map": map, "name": s.place.name, "tags": s.place.tags,
+        });
+        if s.placed || area.at.is_some() {
+            r["at"] = serde_json::json!(s.at);
+        }
+        r
+    };
+    Ok(area.spots()?.into_iter().map(room).collect())
+}
+
+/// `sm.area_rooms([pack])`: the rooms of the calling pack's areas in JSON, or another pack's, as
+/// `{ id, area, map, name, tags, at }`. A pack's areas load before its Lua, and a pack it depends
+/// on before it.
+fn install_area_rooms(vm: &Vm) -> mlua::Result<()> {
+    let lua = vm.lua();
+    lua.set_app_data(AreaRooms::default());
+    let f = lua.create_function(|lua, pack: Option<String>| {
+        let out = lua.create_table()?;
+        if let (Some(pack), Some(all)) = (
+            pack.or_else(|| crate::define::script_pack(lua)),
+            lua.app_data_ref::<AreaRooms>(),
+        ) {
+            for room in all.0.get(&pack).into_iter().flatten() {
+                out.raw_push(crate::saved::json_to_lua(lua, room)?)?;
+            }
+        }
+        Ok(out)
+    })?;
+    let sm: Table = lua.globals().raw_get("sm")?;
+    sm.raw_set("area_rooms", f)
 }
 
 /// Turns the text of each `{"$lua": "bees.sting"}` into the script it names and the names after

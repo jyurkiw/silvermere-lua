@@ -17,6 +17,7 @@
 //!
 //! No Lua runs here and there's no world: whether item 68 exists is for the server to say.
 
+mod drawing;
 mod kinds;
 mod read;
 mod records;
@@ -24,6 +25,7 @@ mod refs;
 mod rooms;
 mod write;
 
+pub use drawing::DrawnWay;
 pub use kinds::*;
 pub use records::{
     AbilityValue, Alignment, Answer, Attack, AttackTexts, Carried, Cast, Coins, Currency, Define,
@@ -32,8 +34,8 @@ pub use records::{
 };
 pub use refs::{Logic, Ref, Text};
 pub use rooms::{
-    Arena, Band, BudgetLair, Chance, CommandWay, Den, Drawn, Exit, Exits, Lair, LairMonster,
-    Landing, RoomCommand, Spawn, Way, WayLogic, WaysText, Window,
+    Arena, Band, BudgetLair, Chance, CommandWay, Den, Door, Drawn, Exit, Exits, Lair, LairMonster,
+    Landing, Lock, Peaceful, RoomCommand, Spawn, Way, WayLogic, WaysText, Window,
 };
 
 macro_rules! kinds {

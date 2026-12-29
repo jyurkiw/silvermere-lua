@@ -122,6 +122,13 @@
           "items": {
             "type": "string"
           }
+        },
+        "ways": {
+          "description": "Letters of ways that are more than a way, to draw where a `-` or a `|` would be: `#` for a door.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DrawnWay"
+          }
         }
       },
       "additionalProperties": false,
@@ -528,6 +535,51 @@
         "down"
       ]
     },
+    "Door": {
+      "description": "A door in a way out. Both rooms have it: the one on the other side gives it too, with the same fields.",
+      "type": "object",
+      "properties": {
+        "bonus": {
+          "description": "Added to the chance to bash it or pick its lock: -20 is harder, and -250 all but hopeless. One above 0\nnever locks.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "key": {
+          "description": "The item that unlocks it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lock": {
+          "description": "`closed` when left out.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lock"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open_steps": {
+          "description": "How many steps it stays open once somebody has opened it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false
+    },
     "Drawn": {
       "description": "A monster of a lair with a budget.",
       "type": "object",
@@ -564,6 +616,36 @@
       "required": [
         "monster"
       ]
+    },
+    "DrawnWay": {
+      "description": "A letter for a way: a door, or one that's hidden. It takes the place of a `-` or a `|`.",
+      "type": "object",
+      "properties": {
+        "door": {
+          "description": "A door, seen from both sides.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Door"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hidden": {
+          "description": "Nobody sees it from the west of it, or from the north, until they find it with SEARCH. The way back is\nplain.",
+          "type": "boolean"
+        },
+        "search_bonus": {
+          "description": "Added to the chance that a search finds it, -100 to 100.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false
     },
     "Exit": {
       "description": "Where a way out leads.",
@@ -677,8 +759,31 @@
         "dir": {
           "$ref": "#/$defs/Direction"
         },
+        "door": {
+          "description": "There's a door in it, seen from both sides.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Door"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "from": {
           "type": "string"
+        },
+        "hidden": {
+          "description": "Nobody sees it until they find it with SEARCH. The way back is plain.",
+          "type": "boolean"
+        },
+        "search_bonus": {
+          "description": "Added to the chance that a search finds it, -100 to 100.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
         },
         "texts": {
           "description": "Lines for going this way, in place of the plain ones.",
@@ -692,7 +797,15 @@
           ]
         },
         "to": {
+          "description": "The room it leads to. One that isn't in this drawing gives the way back itself: a room of another of the\npack's areas by name, one of another pack's as `pack:room`, or one of the game's own as `1/47`.",
           "type": "string"
+        },
+        "words": {
+          "description": "What to type to go this way, one to three lines such as `go path`. It's never listed among the ways out,\nand it needs `texts`. The way back is plain.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false,
@@ -700,6 +813,15 @@
         "from",
         "dir",
         "to"
+      ]
+    },
+    "Lock": {
+      "description": "How a door is when nobody has touched it.",
+      "type": "string",
+      "enum": [
+        "open",
+        "closed",
+        "locked"
       ]
     },
     "Logic": {
@@ -779,6 +901,17 @@
         "Quest"
       ]
     },
+    "Peaceful": {
+      "description": "Why nobody fights in a room: a line for whoever tries, or `true` for none.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/Text"
+        }
+      ]
+    },
     "Place": {
       "description": "What a letter of the drawing is, or a kind of room in `rooms`.",
       "type": "object",
@@ -829,6 +962,21 @@
             }
           ]
         },
+        "detail_pct": {
+          "description": "How many of the rooms have one of the `details`, in percent: 67 when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "details": {
+          "description": "Sentences to put after `texts`, shared out the same way: a pool of them makes many rooms of a few\ntexts.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          }
+        },
         "id": {
           "description": "The room's name in the pack. A letter with one is drawn once; the others' rooms are named after\nthe area and where they are, `hive_2_4`.",
           "type": [
@@ -854,6 +1002,13 @@
           ],
           "format": "int64"
         },
+        "like": {
+          "description": "Another letter of the legend, or another of the `kinds`. What this one doesn't say, that one does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "most": {
           "description": "The most monsters at once, when it isn't what the lair says.",
           "type": [
@@ -863,7 +1018,7 @@
           "format": "int64"
         },
         "name": {
-          "description": "What the room is called.",
+          "description": "What the room is called. Only a letter that's `like` another may leave it out.",
           "type": "string"
         },
         "npc": {
@@ -889,10 +1044,10 @@
           ]
         },
         "peaceful": {
-          "description": "Nobody may fight here, and this is what somebody who tries is told.",
+          "description": "Nobody may fight here. A text is what somebody who tries is told; `true` leaves it to the\ngame.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Text"
+              "$ref": "#/$defs/Peaceful"
             },
             {
               "type": "null"
@@ -921,8 +1076,15 @@
             }
           ]
         },
+        "tags": {
+          "description": "Words of the pack's own about the room: `cold`, `street`. The game doesn't read them. Lua finds\na pack's rooms by them, with `sm.area_rooms`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "texts": {
-          "description": "Descriptions to take in turn, for a letter of many rooms.",
+          "description": "Descriptions to share out, for a letter of many rooms. Rooms next to each other don't get the\nsame one while there's another.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Text"
@@ -951,13 +1113,10 @@
           ]
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "name"
-      ]
+      "additionalProperties": false
     },
     "PlainLair": {
-      "description": "The game's own sort of lair: one monster, up to so many of it.",
+      "description": "The game's own sort of lair: one monster, or whoever the game picks by level, up to so many.",
       "type": "object",
       "properties": {
         "delay": {
@@ -979,8 +1138,29 @@
             }
           ]
         },
+        "levels": {
+          "description": "The least and most `genindex` of those of `group` who live here.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
         "monster": {
-          "$ref": "#/$defs/Ref"
+          "description": "The one monster that lives here. Give this, or `levels`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "most": {
           "description": "The most of them at once.",
@@ -990,7 +1170,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "monster",
         "most"
       ]
     },
@@ -1143,10 +1322,10 @@
           ]
         },
         "peaceful": {
-          "description": "Nobody may fight here, and this is what somebody who tries is told.",
+          "description": "Nobody may fight here. A text is what somebody who tries is told; `true` leaves it to the\ngame.",
           "anyOf": [
             {
-              "$ref": "#/$defs/Text"
+              "$ref": "#/$defs/Peaceful"
             },
             {
               "type": "null"
@@ -1182,8 +1361,15 @@
             "null"
           ]
         },
+        "tags": {
+          "description": "Words of the pack's own about the room: `cold`, `street`. The game doesn't read them. Lua finds\na pack's rooms by them, with `sm.area_rooms`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "texts": {
-          "description": "Descriptions to take in turn, for a letter of many rooms.",
+          "description": "Descriptions to share out, for a letter of many rooms. Rooms next to each other don't get the\nsame one while there's another.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Text"
@@ -1221,6 +1407,14 @@
       "description": "A command of a room's own, such as JUMP. Needs the pack `commons`.",
       "type": "object",
       "properties": {
+        "min": {
+          "description": "The fewest letters of it to type: all of them when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
         "usage": {
           "description": "What's said when the word after it is missing or none of these.",
           "type": [
@@ -1414,9 +1608,20 @@
       ]
     },
     "Way": {
-      "description": "A way out that's more than a direction: hidden, taken by words of its own, or with lines of its own.",
+      "description": "A way out that's more than a direction: hidden, a door, taken by words of its own, or with lines of its own.",
       "type": "object",
       "properties": {
+        "door": {
+          "description": "There's a door in it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Door"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "hidden": {
           "description": "Nobody sees it until they find it with SEARCH.",
           "type": "boolean"
