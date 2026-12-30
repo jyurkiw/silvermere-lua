@@ -1,4 +1,5 @@
-//! Naming where a pack comes from: `[host/]owner/repo[:folder][@ref]`, or an archive link.
+//! Naming where a pack comes from: `[host/]owner/repo[:folder][@ref]`, an archive link, or a
+//! folder on this machine.
 //!
 //! - **The host:** the first part is a host when it has a dot or a port, is an IP address
 //!   or `localhost`, or is a name under `[scripts.packs.hosts]`. Otherwise the source is
@@ -9,8 +10,12 @@
 //! - **`@ref`:** a tag, branch or commit. With none, the newest release tag, else the
 //!   default branch.
 //! - **Archive links:** an `http(s)://` source ending `.tar.gz` or `.tgz`, downloaded as is.
+//! - **Local folders:** a source starting `/`, `./`, `../`, `~/` or a drive (`E:/`) is a
+//!   checkout on this machine, with the same `:folder` and `@ref`. With no ref it's the files
+//!   as they are on disk.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use super::forge::Forge;
 use crate::config::PacksCfg;
@@ -22,6 +27,42 @@ pub enum Source {
     Repo(Repo),
     /// An archive link: no tags, no ref.
     Archive { url: String },
+    /// A folder on this machine.
+    Local(Local),
+}
+
+/// A folder on this machine, usually a checkout of a pack repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Local {
+    /// The repository's folder: absolute, with `/` separators on Windows too.
+    pub root: String,
+    /// The folder in it holding `pack.toml`; `None` for the root.
+    pub folder: Option<String>,
+    /// The tag, branch or commit asked for; `None` for the files as they are on disk.
+    pub git_ref: Option<String>,
+}
+
+impl Local {
+    /// The same checkout and ref, another folder in it.
+    pub fn at(&self, folder: &str) -> Local {
+        Local {
+            folder: Some(folder.to_string()),
+            ..self.clone()
+        }
+    }
+
+    /// The folder beside this one named `name`.
+    pub fn sibling(&self, name: &str) -> Local {
+        self.at(&beside(self.folder.as_deref(), name))
+    }
+}
+
+/// The folder `name` beside `folder` in a repository.
+fn beside(folder: Option<&str>, name: &str) -> String {
+    match folder.and_then(|f| f.rsplit_once('/')) {
+        Some((parent, _)) => format!("{parent}/{name}"),
+        None => name.to_string(),
+    }
 }
 
 /// A repository on a git host, and the pack's folder and ref in it.
@@ -51,13 +92,8 @@ impl Repo {
     /// The same repository and ref, another folder in it: where a dependency is looked for
     /// first.
     pub fn sibling(&self, folder: &str) -> Repo {
-        let parent = self
-            .folder
-            .as_deref()
-            .and_then(|f| f.rsplit_once('/'))
-            .map(|(p, _)| format!("{p}/{folder}"));
         Repo {
-            folder: Some(parent.unwrap_or_else(|| folder.to_string())),
+            folder: Some(beside(self.folder.as_deref(), folder)),
             ..self.clone()
         }
     }
@@ -74,6 +110,13 @@ impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Source::Archive { url } => f.write_str(url),
+            Source::Local(l) => {
+                f.write_str(&l.root)?;
+                match &l.folder {
+                    Some(folder) => write!(f, ":{folder}"),
+                    None => Ok(()),
+                }
+            }
             Source::Repo(r) => {
                 write!(f, "{}/{}", r.base, r.path)?;
                 if let Some(folder) = &r.folder {
@@ -100,6 +143,9 @@ pub fn parse(text: &str, cfg: &PacksCfg) -> Result<Source, SourceError> {
         problem: problem.to_string(),
     };
     let text_t = text.trim();
+    if is_local(text_t) {
+        return parse_local(text_t).map(Source::Local).map_err(|p| bad(&p));
+    }
     if text_t.is_empty() || text_t.chars().any(char::is_whitespace) {
         return Err(bad("write it like owner/repo[:folder][@ref]"));
     }
@@ -170,11 +216,7 @@ pub fn parse(text: &str, cfg: &PacksCfg) -> Result<Source, SourceError> {
         Some(f) if f.split('/').all(safe_part) => Some(f.to_string()),
         Some(_) => return Err(bad("the folder is a path inside the repository")),
     };
-    if let Some(g) = &git_ref
-        && !g
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-/+".contains(c))
-    {
+    if git_ref.as_deref().is_some_and(|g| !ref_chars(g)) {
         return Err(bad("a ref is a tag, branch or commit name"));
     }
     Ok(Source::Repo(Repo {
@@ -185,6 +227,92 @@ pub fn parse(text: &str, cfg: &PacksCfg) -> Result<Source, SourceError> {
         folder,
         git_ref,
     }))
+}
+
+/// Whether a ref has only characters a tag, branch or commit name needs.
+fn ref_chars(r: &str) -> bool {
+    r.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._-/+".contains(c))
+}
+
+/// How long the drive at the start of a path is: 2 for `E:/x` or `E:\x`, else 0. A port never
+/// follows a one-letter host this way.
+fn drive_len(text: &str) -> usize {
+    match text.as_bytes() {
+        [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic() => 2,
+        _ => 0,
+    }
+}
+
+/// Whether a source is a path on this machine.
+fn is_local(text: &str) -> bool {
+    let first = text.split(['/', '\\', ':', '@']).next().unwrap_or("");
+    drive_len(text) > 0
+        || matches!(first, "." | ".." | "~")
+        || text.starts_with('/')
+        || text.starts_with('\\')
+}
+
+/// Reads `path[:folder][@ref]`. A path inside a repository is split into the repository and
+/// the folder, so `E:/modules/classes/armsman` finds its dependencies as
+/// `E:/modules:classes/armsman` does.
+fn parse_local(text: &str) -> Result<Local, String> {
+    let (drive, rest) = text.split_at(drive_len(text));
+    let (rest, git_ref) = match rest.split_once('@') {
+        // an @ in the path's own name
+        Some(_) if Path::new(text).is_dir() => (rest, None),
+        Some((r, g)) if !g.is_empty() && !g.starts_with('-') && ref_chars(g) => {
+            (r, Some(g.to_string()))
+        }
+        Some(_) => return Err("write a tag, branch or commit after one @, at the end".into()),
+        None => (rest, None),
+    };
+    let (path, folder) = match rest.split_once(':') {
+        Some((p, f)) => (p, Some(f.replace('\\', "/"))),
+        None => (rest, None),
+    };
+    let folder = match folder.as_deref().map(|f| f.trim_matches('/')) {
+        Some("") | None => None,
+        Some(f) if f.split('/').all(safe_part) => Some(f.to_string()),
+        Some(_) => return Err("the folder is a path inside the repository".into()),
+    };
+    let path = match path.strip_prefix('~') {
+        Some(under) if drive.is_empty() => std::env::home_dir()
+            .ok_or("this machine's home folder isn't known")?
+            .join(under.trim_start_matches(['/', '\\'])),
+        _ => PathBuf::from(format!("{drive}{path}")),
+    };
+    let path = std::path::absolute(&path).map_err(|e| e.to_string())?;
+    let (root, folder) = match folder {
+        Some(f) => (path, Some(f)),
+        None => split_repository(path),
+    };
+    Ok(Local {
+        root: slashes(&root),
+        folder,
+        git_ref,
+    })
+}
+
+/// A path inside a git checkout as the checkout and the folder in it; any other path whole.
+fn split_repository(path: PathBuf) -> (PathBuf, Option<String>) {
+    // `.git` is a file in a worktree
+    let Some(root) = path.ancestors().find(|a| a.join(".git").exists()) else {
+        return (path, None);
+    };
+    let inside = path.strip_prefix(root).map(slashes).unwrap_or_default();
+    (root.to_path_buf(), (!inside.is_empty()).then_some(inside))
+}
+
+/// A path as `packs.lock` keeps it: `/` separators, none at the end.
+fn slashes(path: &Path) -> String {
+    let mut s = path.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        s = s.replace('\\', "/");
+    }
+    let end = s.trim_end_matches('/').len().max(1);
+    s.truncate(end);
+    s
 }
 
 /// A path part that can't climb out or be empty.
@@ -343,6 +471,56 @@ mod tests {
             r.sibling("weapons").folder.as_deref(),
             Some("packs/weapons")
         );
+    }
+
+    fn local(text: &str) -> Local {
+        match parse(text, &cfg()).unwrap() {
+            Source::Local(l) => l,
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_path_is_a_local_folder() {
+        let l = local("/srv/no such/modules/:classes/armsman@otr/ghost");
+        assert!(l.root.ends_with("/srv/no such/modules"), "{}", l.root);
+        assert_eq!(l.folder.as_deref(), Some("classes/armsman"));
+        assert_eq!(l.git_ref.as_deref(), Some("otr/ghost"));
+        assert_eq!(
+            l.sibling("weapons").folder.as_deref(),
+            Some("classes/weapons")
+        );
+        // relative to where the command runs, and kept whole in the lock
+        let here = slashes(&std::env::current_dir().unwrap());
+        assert_eq!(local("./no-such:a").root, format!("{here}/no-such"));
+        assert_eq!(
+            Source::Local(local("./no-such:a")).to_string(),
+            format!("{here}/no-such:a")
+        );
+        assert!(!local("~/no-such:a").root.contains('~'));
+        // one letter and a port is still a host
+        assert_eq!(repo("e:3000/jeff/classes").base, "https://e:3000");
+        for bad in [
+            "/srv/m:../etc",
+            "/srv/m@",
+            "/srv/m@--output=x",
+            "/srv/m@v1:a",
+        ] {
+            assert!(parse(bad, &cfg()).is_err(), "{bad}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_is_not_a_host() {
+        for text in [
+            "Q:/repos/modules:classes/armsman",
+            "Q:\\repos\\modules:classes\\armsman",
+        ] {
+            let l = local(text);
+            assert_eq!(l.root, "Q:/repos/modules");
+            assert_eq!(l.folder.as_deref(), Some("classes/armsman"));
+        }
     }
 
     #[test]

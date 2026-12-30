@@ -1,6 +1,7 @@
 //! `scripts update`: moves installed packs to their newest release, or to a ref given.
 //!
-//! Each pack is fetched again from the source in `packs.lock`. What would change is shown
+//! Each pack is fetched again from the source in `packs.lock`; a local folder with no ref given
+//! is read as it is on disk. What would change is shown
 //! (the version, the ref and commit, and the files added, changed and removed) and asked
 //! about first. Applying runs the start check, and a failed check puts the old folders back.
 
@@ -96,6 +97,7 @@ pub fn update(
             .map_err(|e| anyhow::anyhow!("{}: in packs.lock: {e}", locked.name))?;
         match (&mut src, git_ref) {
             (Source::Repo(r), wanted) => r.git_ref = wanted,
+            (Source::Local(l), wanted) => l.git_ref = wanted,
             (Source::Archive { .. }, Some(_)) => anyhow::bail!(
                 "{}: came from an archive link, which has no refs",
                 locked.name
@@ -202,7 +204,9 @@ fn at(l: &Locked) -> String {
     if let Some(c) = &l.commit {
         parts.push(c.chars().take(7).collect());
     }
-    if parts.is_empty() {
+    if parts.is_empty() && l.kind == "local" {
+        "the files on disk".into()
+    } else if parts.is_empty() {
         "no ref".into()
     } else {
         parts.join(", ")
@@ -238,7 +242,7 @@ mod tests {
     use super::*;
     use crate::packs::archive::tests::tar_gz;
     use crate::packs::install::install;
-    use crate::packs::install::tests::{Host, SHA, Scripts, host};
+    use crate::packs::install::tests::{Host, SHA, Scripts, checkout, host};
 
     const SHA2: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
@@ -372,6 +376,35 @@ mod tests {
         assert!(
             out.contains("armsman is up to date (v2.0.0") && !out.contains("[asked]"),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn a_local_pack_is_updated_from_the_files_on_disk() {
+        let c = checkout("update-local-src");
+        let s = Scripts::new("update-local");
+        install(
+            &s.cfg(),
+            &format!("{}:classes/armsman", c.0.display()),
+            StockNames::default(),
+            &Fetcher::default(),
+            &crate::pack_tables::SpaceArgs::default(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let (r, out) = run(&s, "", true);
+        assert!(r.unwrap().is_empty(), "{out}");
+        assert!(
+            out.contains("armsman is up to date (the files on disk)"),
+            "{out}"
+        );
+        std::fs::write(c.0.join("classes/armsman/a.lua"), "x = 'edited'").unwrap();
+        let (r, out) = run(&s, "", true);
+        assert_eq!(r.unwrap().len(), 1, "{out}");
+        assert!(out.contains("  ~ a.lua\n"), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(s.0.join("packs/armsman/a.lua")).unwrap(),
+            "x = 'edited'"
         );
     }
 

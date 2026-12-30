@@ -47,6 +47,7 @@ depends = ["armsman-weapons"]  # other packs it needs (optional)
 | `pi/jeff/classes` | a host named in silvermere.toml (below) |
 | `http://gitea/jeff/classes` | a bare hostname, as a full URL |
 | `https://example.com/packs/armsman-1.2.tar.gz` | a direct archive link: no tags, no `@` |
+| `E:/repos/modules:classes/armsman` | a checkout on this machine; with no `@ref`, its files as they are on disk |
 
 - **The host:** the first part is a host when it has a dot or a port, is an IP address or `localhost`, or is a name configured under `[scripts.packs.hosts]`. Otherwise it's an owner on the default host. Go's module paths use the same rule.
 - **`:folder`:** the folder in the repo that holds `pack.toml`, which may be nested (`classes:packs/war-mage`). A separate mark is needed because GitLab's nested groups (`group/subgroup/repo`) make a single `/` ambiguous. With no folder, the pack is the repo's root.
@@ -67,7 +68,7 @@ depends = ["armsman-weapons"]  # other packs it needs (optional)
 - **Known hosts:** `github.com`, `gitlab.com` and `bitbucket.org`.
 - **Other hosts:** silvermere asks once, trying `/api/v1/version` (Gitea and Forgejo) and `/api/v4/version` (GitLab), and records the kind in the lock file. The config can state the kind instead.
 - **Archive links:** a source ending `.tar.gz` or `.tgz` is downloaded as it is. There are no tags, so `update` only re-downloads it and compares checksums.
-- **Downloads:** the archive is downloaded over HTTP(S) with the `ureq` client silvermere already uses. No `git` is needed on the server.
+- **Downloads:** the archive is downloaded over HTTP(S) with the `ureq` client silvermere already uses. No `git` is needed on the server, except for an `@ref` in a local folder.
 - **Unpacking:** `.tar.gz` needs `flate2` and `tar`, the only dependencies packs add. Both are pure Rust and must pass `cargo deny`. Every forge above serves `.tar.gz`, so zip support isn't needed.
 
 ## silvermere.toml

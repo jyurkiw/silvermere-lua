@@ -27,10 +27,11 @@ pub enum ScriptsCmd {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
-    /// Install a script pack and the packs it needs from a git host or an archive link,
-    /// e.g. `jyurkiw/silvermere-modules:armsman`.
+    /// Install a script pack and the packs it needs from a git host, an archive link or a
+    /// local folder, e.g. `jyurkiw/silvermere-modules:armsman` or `./modules:armsman`.
     Install {
-        /// `[host/]owner/repo[:folder][@ref]`, or a link to a `.tar.gz`.
+        /// `[host/]owner/repo[:folder][@ref]`, a link to a `.tar.gz`, or
+        /// `path[:folder][@ref]` for a local folder (with no ref, its files as they are).
         source: String,
         #[command(flatten)]
         spaces: SpaceFlags,
