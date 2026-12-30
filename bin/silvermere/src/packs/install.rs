@@ -14,8 +14,9 @@ use silvermere_script::{API_VERSION, Manifest, StockNames};
 
 use super::archive::{self, ArchiveError};
 use super::fetch::Fetcher;
+use super::local;
 use super::lock::{Locked, PacksLock};
-use super::source::{self, Source};
+use super::source::{self, Local, Repo, Source};
 use crate::config::{PacksCfg, ScriptsCfg};
 use crate::script_world;
 
@@ -77,6 +78,24 @@ impl Getter<'_> {
                     "archive".to_string(),
                 )
             }
+            Source::Local(l) => {
+                let unpacked = match &l.git_ref {
+                    None => local::read(l)?,
+                    Some(r) => {
+                        let key = format!("{}@{r}", l.root);
+                        if !self.archives.contains_key(&key) {
+                            let bytes = local::archive_at(&l.root, r)?;
+                            self.archives.insert(key.clone(), bytes);
+                        }
+                        archive::unpack(&self.archives[&key], l.folder.as_deref())?
+                    }
+                };
+                (
+                    unpacked,
+                    l.git_ref.clone().unwrap_or_default(),
+                    "local".to_string(),
+                )
+            }
         };
         let Some((_, text)) = unpacked.files.iter().find(|(p, _)| p == "pack.toml") else {
             anyhow::bail!("{src}: no pack.toml there");
@@ -113,7 +132,8 @@ impl Getter<'_> {
     }
 
     /// Fetches dependency `dep` of the pack from `from`: beside it in the same repository
-    /// first, then from the source the manifest gives.
+    /// first, then from the source the manifest gives. From a local checkout, the folder that
+    /// source names is looked for in the checkout before anything is downloaded.
     pub fn fetch_dep(
         &mut self,
         from: &Source,
@@ -121,14 +141,21 @@ impl Getter<'_> {
         cfg: &PacksCfg,
     ) -> anyhow::Result<Fetched> {
         let name = dep.name();
+        if let Source::Local(l) = from {
+            return self.fetch_local_dep(l, dep, cfg);
+        }
         let beside = match from {
             Source::Repo(r) => Some(self.fetch(&Source::Repo(r.sibling(name)), Some(name))),
-            Source::Archive { .. } => None,
+            Source::Archive { .. } | Source::Local(_) => None,
         };
         match (beside, dep.source()) {
             (Some(Ok(f)), _) => Ok(f),
             (_, Some(source)) => {
                 let src = source::parse(source, cfg)?;
+                if matches!(src, Source::Local(_)) {
+                    // a downloaded pack has no say over this machine's folders
+                    anyhow::bail!("needs pack `{name}` from {src}, a folder on this machine");
+                }
                 self.fetch(&src, Some(name))
             }
             (Some(Err(e)), None)
@@ -145,6 +172,51 @@ impl Getter<'_> {
                     "needs pack `{name}`; an archive link's dependencies need a source in pack.toml"
                 )
             }
+        }
+    }
+}
+
+impl Getter<'_> {
+    /// [`Getter::fetch_dep`] for a pack from a local checkout. A pack that's in the checkout but
+    /// can't be read is an error, never a reason to download another copy of it.
+    fn fetch_local_dep(
+        &mut self,
+        from: &Local,
+        dep: &Depend,
+        cfg: &PacksCfg,
+    ) -> anyhow::Result<Fetched> {
+        let name = dep.name();
+        let given = dep.source().map(|s| source::parse(s, cfg)).transpose()?;
+        let mut places = vec![from.sibling(name)];
+        if let Some(Source::Repo(Repo {
+            folder: Some(f), ..
+        })) = &given
+        {
+            places.push(from.at(f));
+        }
+        for place in places {
+            match self.fetch(&Source::Local(place), Some(name)) {
+                Err(e)
+                    if matches!(
+                        e.downcast_ref::<ArchiveError>(),
+                        Some(ArchiveError::NoFolder(_))
+                    ) => {}
+                found => return found,
+            }
+        }
+        match given {
+            Some(src) => {
+                let _ = writeln!(
+                    self.out,
+                    "pack `{name}` isn't in {}: getting it from {src}",
+                    from.root
+                );
+                self.fetch(&src, Some(name))
+            }
+            None => anyhow::bail!(
+                "needs pack `{name}`, which isn't beside it in {} and has no source in pack.toml",
+                from.root
+            ),
         }
     }
 }
@@ -545,6 +617,127 @@ pub(crate) mod tests {
         let out = String::from_utf8(out).unwrap();
         assert!(out.contains("restart the server to load them"), "{out}");
         assert!(!out.contains("scripts are off"), "{out}");
+    }
+
+    /// A checkout in a temporary folder: `classes/armsman` needs `commons`, which its
+    /// manifest says is on a git host, and which is in the checkout under `systems/`.
+    pub(crate) fn checkout(name: &str) -> Scripts {
+        let c = Scripts::new(name);
+        let needs = "{ name = \"commons\", source = \"http://127.0.0.1:1/j/m:systems/commons\" }";
+        for (path, bytes) in [
+            ("classes/armsman/pack.toml", manifest("armsman", needs)),
+            ("classes/armsman/a.lua", b"x = 1\r\ny = 2\r\n".to_vec()),
+            ("systems/commons/pack.toml", manifest("commons", "")),
+            ("systems/commons/c.lua", b"z = 3".to_vec()),
+        ] {
+            let p = c.0.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        }
+        c
+    }
+
+    pub(crate) fn git(dir: &Path, args: &[&str]) {
+        let made = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+    }
+
+    // nothing listens on the host commons names, so a download would fail the install
+    #[test]
+    fn a_local_folder_installs_with_its_dependencies_and_no_download() {
+        let c = checkout("local-src");
+        let s = Scripts::new("local");
+        let (r, out) = run_install(&s, &format!("{}:classes/armsman", c.0.display()));
+        let installed = r.unwrap_or_else(|e| panic!("{e:#}\n{out}"));
+        let names: Vec<&str> = installed.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["armsman", "commons"]);
+        assert_eq!(installed[0].kind, "local");
+        assert!(
+            installed[1].source.ends_with(":systems/commons"),
+            "{installed:?}"
+        );
+        assert_eq!(
+            std::fs::read(s.0.join("packs/armsman/a.lua")).unwrap(),
+            b"x = 1\ny = 2\n"
+        );
+    }
+
+    #[test]
+    fn a_folder_with_no_pack_says_to_name_one() {
+        let c = checkout("local-root");
+        let s = Scripts::new("local-none");
+        let (r, _) = run_install(&s, &c.0.display().to_string());
+        let e = format!("{:#}", r.unwrap_err());
+        assert!(
+            e.contains("no pack.toml") && e.contains("name a pack's folder"),
+            "{e}"
+        );
+        let (r, _) = run_install(&s, &format!("{}/gone:a", c.0.display()));
+        assert!(format!("{:#}", r.unwrap_err()).contains("no such folder"));
+    }
+
+    // a broken copy in the checkout stops the install instead of being replaced by another
+    #[test]
+    fn a_broken_local_dependency_is_not_downloaded() {
+        let c = checkout("local-broken");
+        std::fs::write(c.0.join("systems/commons/pack.toml"), "name = 3").unwrap();
+        let s = Scripts::new("local-broken-s");
+        let (r, _) = run_install(&s, &format!("{}:classes/armsman", c.0.display()));
+        let e = format!("{:#}", r.unwrap_err());
+        assert!(e.contains("pack.toml") && !e.contains("127.0.0.1"), "{e}");
+    }
+
+    #[test]
+    fn a_ref_in_a_local_checkout_is_what_was_committed() {
+        let c = checkout("local-git");
+        git(&c.0, &["init", "-q"]);
+        git(&c.0, &["add", "."]);
+        git(&c.0, &["commit", "-qm", "one"]);
+        git(&c.0, &["tag", "v1"]);
+        std::fs::write(c.0.join("classes/armsman/a.lua"), "x = 'later'").unwrap();
+        let s = Scripts::new("local-ref");
+        // the path into the checkout, without the colon
+        let (r, out) = run_install(&s, &format!("{}/classes/armsman@v1", c.0.display()));
+        let installed = r.unwrap_or_else(|e| panic!("{e:#}\n{out}"));
+        assert_eq!(installed.len(), 2);
+        assert_eq!(installed[0].git_ref, "v1");
+        assert_eq!(installed[0].commit.as_ref().map(String::len), Some(40));
+        assert!(installed[0].source.ends_with(":classes/armsman"));
+        let lua = std::fs::read_to_string(s.0.join("packs/armsman/a.lua")).unwrap();
+        assert!(!lua.contains("later"), "{lua}");
+        let (r, _) = run_install(
+            &Scripts::new("local-noref"),
+            &format!("{}:classes/armsman@nope", c.0.display()),
+        );
+        assert!(format!("{:#}", r.unwrap_err()).contains("@nope: git:"));
+    }
+
+    #[test]
+    fn a_downloaded_pack_cant_name_a_local_folder() {
+        let c = checkout("local-reach");
+        let dep = format!(
+            "{{ name = \"commons\", source = '{}:systems/commons' }}",
+            c.0.display()
+        );
+        let h = host(vec![(
+            "/evil.tar.gz".into(),
+            tar_gz("evil", None, &[("pack.toml", &manifest("evil", &dep))]),
+        )]);
+        let s = Scripts::new("local-reach-s");
+        let (r, _) = run_install(&s, &format!("{}/evil.tar.gz", h.base));
+        let e = format!("{:#}", r.unwrap_err());
+        assert!(e.contains("a folder on this machine"), "{e}");
     }
 
     #[test]

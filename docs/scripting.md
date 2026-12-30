@@ -347,6 +347,7 @@ silvermere scripts install jyurkiw/silvermere-modules:armsman   # a folder of a 
 silvermere scripts install gitlab.com/me/packs:loot@v2.0.0      # another host, at a tag
 silvermere scripts install http://pi.lan:3000/me/classes        # a self-hosted Gitea or Forgejo
 silvermere scripts install https://example.com/armsman.tar.gz   # an archive link
+silvermere scripts install E:/repos/modules:classes/armsman     # a checkout on this machine
 silvermere scripts list
 silvermere scripts update armsman                               # to its newest release
 silvermere scripts update armsman@v1.2.0                        # to a tag, branch or commit
@@ -355,6 +356,12 @@ silvermere scripts remove armsman
 ```
 
 - **A source** is `[host/]owner/repo[:folder][@ref]`. With no host it's `scripts.packs.default_host` (GitHub). With no folder the whole repository is the pack. With no ref it's the newest release tag, or the default branch when the repository has no tags. GitHub, GitLab, Bitbucket, Gitea and Forgejo are known; a self-hosted host is recognised by asking it, or named under `[scripts.packs.hosts]` with its `kind` and a `token_env` for private repositories (see [config.md](config.md)).
+- **A local folder** is `path[:folder][@ref]`, where the path starts with `/`, `./`, `../`, `~/` or a drive (`E:/`). It's for trying a pack without publishing it.
+  - With no ref the files are taken as they are on disk, uncommitted changes and all. With one they come from that tag, branch or commit, which needs `git`.
+  - `E:/repos/modules/classes/armsman` means the same as `E:/repos/modules:classes/armsman` when `E:/repos/modules` is a git checkout.
+  - Each pack it needs also comes from the checkout: the folder beside it, else the folder its `source` names (`systems/commons` in `jyurkiw/silvermere-modules:systems/commons`). Only a pack in neither place is downloaded, and the install says so. A pack already installed stays as it is.
+  - `packs.lock` keeps the full path, so `scripts update armsman` reads the folder again. That's the way to load an edit; `@ref` works there too, and with none it's always the files on disk.
+  - A pack from a git host can't name a local folder as a `source`.
 - **What `install` does:** it asks for the repository's tags and downloads the archive once, unpacks the pack and each pack in its `depends` (a folder beside it in the same repository first, else the `source` the manifest gives) into `scripts/packs/<name>/`, then runs the same check as `scripts check`. If anything fails, the new folders are removed and nothing changes. Otherwise it writes the packs to `scripts/packs.lock` (full URL, ref, commit, checksum) and their new names to `ids.lock`. A pack already installed is refused. Restart the server to load what was installed.
 - **What's unpacked:** `.lua` files, `pack.toml`, the pack's migrations (`.sql` files under `migrations/`, [pack-tables.md](pack-tables.md)), and text files such as README and LICENSE. A path that would land outside the pack's folder stops the install, as does an archive over 64 MiB.
 - **A host's limit on requests:** GitHub answers 60 an hour to one address without a token. When they're used up, the install stops and says when it can go on. A token in `GITHUB_TOKEN` (`GITLAB_TOKEN` for GitLab, or the host's `token_env`) allows more, and any GitHub token will do for a public repository.
