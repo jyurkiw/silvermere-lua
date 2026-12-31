@@ -226,6 +226,32 @@ there. Only `monsters` is needed: a budget that's left out is worked out from th
 - `band` in place of `monsters` is a type and two `genindex`: `{ "group": "Group13", "levels": [2000, 2002] }`.
 - It needs `commons` 0.10.0 or later, whose README has every field.
 
+## Help pages
+
+A topic says what it's about, and has a `text` of its own or a `page`:
+
+```json
+{
+  "id": "armsman",
+  "words": "Armsmen Armsman",
+  "about": { "class": "armsman" },
+  "page": {
+    "title": "Armsmen",
+    "text": ["Armsmen are the front-line fighters of any party.", "A second paragraph."],
+    "stats": [{ "label": "Weapons", "value": "Anything heavy" }],
+    "abilities": "Tactics, Maneuvers. (HELP TACTICS, HELP MANEUVERS)"
+  }
+}
+```
+
+- **`about`** is the race or the class it belongs with. A topic with a `text` may have one too, so the pack editor shows
+  it beside the record.
+- **`page`** is the box the game's own races and classes have. Its numbers come from the record itself, so they're never
+  written twice. `title` is the record's name when it's left out, `stats` has words of your own in place of the worked
+  out ones, and `abilities` what to say of them. Only `text` is needed.
+- **It needs `help_format`** 0.2.0 or later in the pack's `depends`: that pack's Lua lays the page out. The race or class has to be a
+  JSON record, of this pack or one it depends on.
+
 ## Editing by hand
 
 Open this folder in VS Code: `.vscode/settings.json` gives each kind its schema, so it completes

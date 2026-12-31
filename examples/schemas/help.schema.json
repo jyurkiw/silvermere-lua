@@ -10,10 +10,48 @@
     }
   ],
   "$defs": {
-    "Help": {
-      "description": "A help topic: `help/<id>.json`.",
+    "About": {
+      "description": "The race or the class a help topic is about: one of them.",
       "type": "object",
       "properties": {
+        "class": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "race": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Help": {
+      "description": "A help topic: `help/<id>.json`. It has a `text`, or a `page`.",
+      "type": "object",
+      "properties": {
+        "about": {
+          "description": "The race or class it belongs with. The game doesn't say so, but the pack editor keeps them\ntogether, and a `page` takes its numbers from it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/About"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "description": "The file's name.",
           "type": "string"
@@ -29,8 +67,26 @@
             }
           ]
         },
+        "page": {
+          "description": "The race's or class's own page. It needs the pack `help_format`, which lays it out.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HelpPage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "text": {
-          "$ref": "#/$defs/Text"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "words": {
           "description": "The words HELP finds it by.",
@@ -40,8 +96,113 @@
       "additionalProperties": false,
       "required": [
         "id",
-        "words",
+        "words"
+      ]
+    },
+    "HelpPage": {
+      "description": "A race's or a class's page in the box the game's own have. Its numbers are the record's, so\nthey aren't written here.",
+      "type": "object",
+      "properties": {
+        "abilities": {
+          "description": "What to say of its abilities, in place of the record's. A race's has a line for each, of at\nmost 16 letters.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stats": {
+          "description": "Words of your own for a class's `HP/Level`, `Magic`, `Combat`, `Weapons` or `Armour`, or\nmore to show after them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageStat"
+          }
+        },
+        "text": {
+          "description": "What it says, a string for each paragraph. The box fills the lines.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "title": {
+          "description": "The name on top, shown in capitals: `Armsmen`. Left out, it's the record's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
         "text"
+      ]
+    },
+    "Logic": {
+      "description": "Something written in Lua because it isn't just data: a function that decides or does\nsomething, or a value that's worked out.",
+      "type": "object",
+      "properties": {
+        "lua": {
+          "description": "The Lua file and the name in what it returns: `bees.sting` is `sting` of `bees.lua`, and\n`fights.queen.enter` is `enter` of `fights/queen.lua`. `commons:bees.sting` is another pack's.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Why it's in Lua, or what it does, for whoever reads the JSON. The game doesn't.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "texts": {
+          "description": "The lines it says, by names of your own. The function is called with these first, as a\ntable, and then with what it's always called with. A `%s` or `%d` is for the Lua to fill.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lua"
+      ]
+    },
+    "PageStat": {
+      "description": "A label and what's beside it: `Weapons: One-handed blades`.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "value"
+      ]
+    },
+    "Ref": {
+      "description": "Another record. A stock one is its number (`68`). A pack's is its name: `\"honeycomb\"` for\nthis pack's own, `\"commons:honeycomb\"` for another pack's. `{ \"lua\": \"venom.STING\" }` is one\nthat Lua works out.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Logic"
+        }
       ]
     },
     "Stub": {
