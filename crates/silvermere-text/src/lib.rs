@@ -33,7 +33,7 @@ pub use component::{MAXALTS, Picked, Which, pick};
 pub use menu::{MenuInput, RaceChange, render_entry_banner, render_login_greeting, render_menu};
 pub use msg::{Msg, Piece};
 pub use prompt::{DebugInfo, PromptInput, render_prompt};
-pub use render::{Rendered, finish, render, render_into, render_with};
+pub use render::{Rendered, fill_help, finish, render, render_into, render_with};
 pub use statline::{STATLINELEN, SUBSTMAX, StatlineCtx, substitute};
 pub use strip::{strip_ansi, strip_ansi_str};
 pub use wrap::{WRAPCOLS, wrap};

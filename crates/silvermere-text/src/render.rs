@@ -37,6 +37,12 @@ pub fn render_with(msg: &Msg, palette: Palette, wrap_width: Option<u8>) -> Rende
     }
 }
 
+/// A help text with the say and yell characters in place of `{talk_char}` and `{yell_char}`.
+pub fn fill_help(text: &str, talk: char, yell: char) -> String {
+    text.replace("{talk_char}", &talk.to_string())
+        .replace("{yell_char}", &yell.to_string())
+}
+
 /// Appends the rendered message to `out`.
 pub fn render_into(out: &mut Vec<u8>, msg: &Msg, palette: Palette) {
     out.extend_from_slice(&render(msg, palette).bytes);

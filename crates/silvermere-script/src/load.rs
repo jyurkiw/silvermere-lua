@@ -310,11 +310,16 @@ fn records(
     if let Some(mut all) = lua.app_data_mut::<AreaRooms>() {
         all.0.entry(pack.to_string()).or_default().extend(rooms);
     }
+    keep_shown(lua, path, text, pack);
     for d in silvermere_content::expand(path, text).map_err(mlua::Error::runtime)? {
         let mut fields = d.fields;
+        if d.what == "help_page" {
+            show_record(lua, &mut fields, pack).map_err(mlua::Error::runtime)?;
+        }
         find_lua(&mut fields, pack, paths).map_err(mlua::Error::runtime)?;
         for (what, library) in [
             ("event", "events/events"),
+            ("help_page", "help_format/help_format"),
             ("quest", "quest_tracker/tracker"),
             ("arena", "commons/areas"),
             ("den", "commons/areas"),
@@ -336,6 +341,43 @@ fn records(
     lua.load(include_str!("records.lua"))
         .set_name(format!("@{path}"))
         .call((list, pack))
+}
+
+/// The races and classes in JSON as their files say them, by kind, pack and name: what their help
+/// pages show. Each is loaded before the topics of its pack.
+#[derive(Default)]
+struct Shown(std::collections::BTreeMap<(String, String, String), serde_json::Value>);
+
+fn keep_shown(lua: &mlua::Lua, path: &str, text: &str, pack: &str) {
+    use silvermere_content::{File, Kind};
+    let Some(kind @ (Kind::Race | Kind::Class)) = Kind::of(path) else {
+        return;
+    };
+    let record = match File::read(kind, text) {
+        Ok(File::Race(r)) => serde_json::to_value(r),
+        Ok(File::Class(c)) => serde_json::to_value(c),
+        _ => return,
+    };
+    if let (Ok(v), Some(mut all)) = (record, lua.app_data_mut::<Shown>()) {
+        let kind = if kind == Kind::Race { "race" } else { "class" };
+        let id = v["id"].as_str().unwrap_or_default().to_string();
+        all.0.insert((kind.into(), pack.into(), id), v);
+    }
+}
+
+/// Puts the record a help page is about in place of its name.
+fn show_record(lua: &mlua::Lua, page: &mut serde_json::Value, pack: &str) -> Result<(), String> {
+    let word = |k: &str| page[k].as_str().unwrap_or_default().to_string();
+    let (kind, name) = (word("kind"), word("record"));
+    let (of, id) = name.split_once(':').unwrap_or((pack, &name));
+    let key = (kind.clone(), of.to_string(), id.to_string());
+    let found = lua
+        .app_data_ref::<Shown>()
+        .and_then(|all| all.0.get(&key).cloned());
+    page["record"] = found.ok_or_else(|| {
+        format!("its page shows the {kind} `{name}`, and there's no such JSON record loaded")
+    })?;
+    Ok(())
 }
 
 /// The rooms of each pack's areas in JSON, by pack: what `sm.area_rooms` gives.
@@ -370,6 +412,7 @@ fn area_rooms(path: &str, text: &str) -> Result<Vec<serde_json::Value>, String> 
 fn install_area_rooms(vm: &Vm) -> mlua::Result<()> {
     let lua = vm.lua();
     lua.set_app_data(AreaRooms::default());
+    lua.set_app_data(Shown::default());
     let f = lua.create_function(|lua, pack: Option<String>| {
         let out = lua.create_table()?;
         if let (Some(pack), Some(all)) = (

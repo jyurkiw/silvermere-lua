@@ -302,7 +302,45 @@ pub struct Trainer {
     pub refuse: Option<Logic>,
 }
 
-/// A help topic: `help/<id>.json`.
+/// The race or the class a help topic is about: one of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct About {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub race: Option<Ref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<Ref>,
+}
+
+/// A label and what's beside it: `Weapons: One-handed blades`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PageStat {
+    pub label: String,
+    pub value: String,
+}
+
+/// A race's or a class's page in the box the game's own have. Its numbers are the record's, so
+/// they aren't written here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HelpPage {
+    /// The name on top, shown in capitals: `Armsmen`. Left out, it's the record's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What it says, a string for each paragraph. The box fills the lines.
+    pub text: Vec<String>,
+    /// Words of your own for a class's `HP/Level`, `Magic`, `Combat`, `Weapons` or `Armour`, or
+    /// more to show after them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stats: Vec<PageStat>,
+    /// What to say of its abilities, in place of the record's. A race's has a line for each, of at
+    /// most 16 letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abilities: Option<Text>,
+}
+
+/// A help topic: `help/<id>.json`. It has a `text`, or a `page`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Help {
@@ -313,7 +351,15 @@ pub struct Help {
     pub notes: Option<Text>,
     /// The words HELP finds it by.
     pub words: String,
-    pub text: Text,
+    /// The race or class it belongs with. The game doesn't say so, but the pack editor keeps them
+    /// together, and a `page` takes its numbers from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<About>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<Text>,
+    /// The race's or class's own page. It needs the pack `help_format`, which lays it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<HelpPage>,
 }
 
 /// What happens in a room. Each is called with `ctx`, then the player or monster.
@@ -941,13 +987,45 @@ impl Trainer {
 
 impl Help {
     pub(crate) fn defines(&self) -> Result<Vec<Define>, String> {
-        Ok(one(
-            "help",
-            fields(
-                &json!({ "words": self.words, "text": self.text.joined() }),
-                &[],
-            ),
-        ))
+        let about = match &self.about {
+            None => None,
+            Some(About {
+                race: Some(r),
+                class: None,
+            }) => Some(("race", r)),
+            Some(About {
+                race: None,
+                class: Some(c),
+            }) => Some(("class", c)),
+            Some(_) => return Err("`about` is one race or one class".into()),
+        };
+        match (&self.text, &self.page, about) {
+            (Some(t), None, _) => Ok(one(
+                "help",
+                fields(&json!({ "words": self.words, "text": t.joined() }), &[]),
+            )),
+            (None, Some(p), Some((kind, Ref::Name(name)))) => {
+                let mut m = fields(p, &[]);
+                if let Some(a) = &p.abilities {
+                    // a list's lines, or one
+                    let lines = match a {
+                        Text::One(s) => vec![s.clone()],
+                        Text::Lines(l) => l.clone(),
+                    };
+                    m.insert("abilities".into(), json!(lines));
+                }
+                m.insert("words".into(), json!(self.words));
+                m.insert("kind".into(), json!(kind));
+                m.insert("record".into(), json!(name));
+                Ok(one("help_page", m))
+            }
+            (None, Some(_), None) => Err("a `page` needs its `about`: whose it is".into()),
+            (None, Some(_), Some((kind, _))) => Err(format!(
+                "a `page` is about a {kind} that's a JSON record, by its name"
+            )),
+            (Some(_), Some(_), _) => Err("it has a `text` or a `page`, not both".into()),
+            (None, None, _) => Err("it needs a `text`, or a `page`".into()),
+        }
     }
 }
 

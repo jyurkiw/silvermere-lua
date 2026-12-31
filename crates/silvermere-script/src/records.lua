@@ -52,6 +52,13 @@ function other.event(def) sm.require('packs.events.events').define(def) end
 
 function other.quest(def) sm.require('packs.quest_tracker.tracker').for_pack(pack).define(def) end
 
+-- a race's or a class's help page: the library lays it out
+function other.help_page(def)
+  local page = sm.require('packs.help_format.help_format').page
+  if not page then error('this `help_format` is too old for `page`: update it', 0) end
+  sm.define.help{ words = def.words, text = page(def) }
+end
+
 -- what lives in a room, and its own commands: a library's to run, once the room is made
 for _, what in ipairs{ 'arena', 'den', 'lair', 'room_commands' } do
   other[what] = function(def)

@@ -56,8 +56,7 @@ pub fn matches_any_word(typed: &str, name: &str) -> bool {
 /// A help text with the say and yell characters in place of `{talk_char}` and
 /// `{yell_char}`.
 fn fill(world: &World, text: &str) -> String {
-    text.replace("{talk_char}", &world.config.talk_char.to_string())
-        .replace("{yell_char}", &world.config.yell_char.to_string())
+    silvermere_text::fill_help(text, world.config.talk_char, world.config.yell_char)
 }
 
 /// The TOPICS list: the first word of each topic, `, ` after each,

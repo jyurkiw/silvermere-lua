@@ -615,6 +615,89 @@ fn a_listed_room_says_what_is_wrong_with_it() {
     }
 }
 
+const HIVEBORN: &str = r#"{ "id": "hiveborn", "name": "Hiveborn", "exp": 20, "strength": "30-90",
+    "agility": "50-120", "health": "30-90", "intellect": "40-100", "willpower": "50-110",
+    "charm": "30-90", "abilities": [{ "name": "Dodge", "value": 5 }] }"#;
+/// Shows what the library is given.
+const LAYOUT: (&str, &str) = (
+    "packs/help_format/help_format.lua",
+    "return { page = function(p)
+       local r = p.record
+       return table.concat({ p.kind, r.name, r.exp, r.agility, r.abilities[1].name, p.title or '-',
+         p.text[2], (p.abilities or {})[1] or '-' }, ' ')
+     end }",
+);
+
+fn topic(rest: &str) -> String {
+    format!(r#"{{ "id": "bees", "words": "Hiveborn", {rest} }}"#)
+}
+
+/// A page's numbers are its race's, whose file is the only place they're written.
+#[test]
+fn a_help_page_shows_its_record() {
+    let race = "packs/zoo/races/hiveborn.json";
+    let at = "packs/zoo/help/bees.json";
+    let page = topic(
+        r#""about": { "race": "hiveborn" }, "page": { "text": ["One.", "Two."], "abilities": "Buzzes" }"#,
+    );
+    let d = load(&[LAYOUT, (race, HIVEBORN), (at, &page)]).unwrap();
+    assert_eq!(d.help[0].words, "Hiveborn");
+    assert_eq!(
+        d.help[0].text,
+        "race Hiveborn 20 50-120 Dodge - Two. Buzzes"
+    );
+    // another pack's race
+    let theirs = page.replace("\"hiveborn\"", "\"zoo:hiveborn\"");
+    let d = load(&[
+        LAYOUT,
+        (race, HIVEBORN),
+        ("packs/pond/help/bees.json", &theirs),
+    ])
+    .unwrap();
+    assert!(d.help[0].text.starts_with("race Hiveborn"));
+
+    fails(&[(at, &page), LAYOUT], "no such JSON record");
+    fails(&[(at, &page), (race, HIVEBORN)], "no such JSON record");
+    let old = (LAYOUT.0, "return {}");
+    let e = load(&[old, (race, HIVEBORN), (at, &page)]).unwrap_err();
+    assert!(e.contains("too old"), "{e}");
+    let e = load(&[(race, HIVEBORN), (at, &page)]).unwrap_err();
+    assert!(e.contains("needs the pack `help_format`"), "{e}");
+}
+
+#[test]
+fn a_help_topic_is_a_text_or_a_page() {
+    let at = "packs/zoo/help/bees.json";
+    let race = r#""about": { "race": "hiveborn" }"#;
+    // a text may say whom it's about, and needs no library
+    let d = load(&[(
+        at,
+        &topic(&format!(r#"{race}, "text": ["Bees.", "More."]"#)),
+    )])
+    .unwrap();
+    assert_eq!(d.help[0].text, "Bees.\nMore.");
+    let page = r#""page": { "text": ["One."] }"#;
+    for (rest, why) in [
+        (race.to_string(), "it needs a `text`, or a `page`"),
+        (page.to_string(), "a `page` needs its `about`"),
+        (format!(r#"{race}, "text": "x", {page}"#), "not both"),
+        (
+            format!(r#""about": {{ "race": 2 }}, {page}"#),
+            "a race that's a JSON record",
+        ),
+        (
+            r#""about": {}, "text": "x""#.into(),
+            "one race or one class",
+        ),
+        (
+            r#""about": { "race": "a", "class": "b" }, "text": "x""#.into(),
+            "one race or one class",
+        ),
+    ] {
+        fails(&[(at, &topic(&rest))], why);
+    }
+}
+
 fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
 }
